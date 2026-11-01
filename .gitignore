@@ -1,0 +1,31 @@
+# 构建产物
+target/
+*.class
+
+# 发布包（内置 JRE 体积大，不入库）
+release/jre/
+release（linux）/
+release/logs/
+release/*.jar
+release/*.log
+release/*.log.*
+
+# 本地临时输出
+cp.txt
+
+# 运行日志
+logs/
+*.log
+
+# IDE 配置
+.idea/
+.classpath
+.project
+.settings/
+*.iml
+.vscode/
+
+# 系统与临时文件
+.DS_Store
+Thumbs.db
+*.tmp

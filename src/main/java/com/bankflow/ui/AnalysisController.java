@@ -1,0 +1,539 @@
+package com.bankflow.ui;
+
+import com.bankflow.analysis.*;
+import com.bankflow.io.DataLoaderService;
+import com.bankflow.io.ExcelReaderImpl;
+import com.bankflow.io.ExcelWriterImpl;
+import com.bankflow.model.AnalysisResultStore;
+import com.bankflow.util.BankFlowLogger;
+import com.bankflow.util.DataDeduplicator;
+import com.bankflow.io.DataPreprocessingPipeline;
+import com.bankflow.config.ConfigUtils;
+import com.bankflow.ui.task.*;
+
+import javax.swing.*;
+import java.io.File;
+import java.math.BigDecimal;
+import java.text.SimpleDateFormat;
+import java.util.*;
+import java.util.concurrent.*;
+
+/**
+ * 分析控制器 - 协调UI与后端分析引擎的交互
+ * <p>
+ * 主要职责：
+ * <ul>
+ *   <li>加载名称列表并触发全量分析</li>
+ *   <li>编排各分析服务（异常检测、关联人、资金流向、碰撞分析等）</li>
+ *   <li>合并多源数据（国税、征信、房产、车辆、快递等）到关联人列表</li>
+ *   <li>生成Excel报告</li>
+ *   <li>管理分析进度与取消操作</li>
+ * </ul>
+ */
+public class AnalysisController {
+
+    private static final BankFlowLogger log = BankFlowLogger.getLogger(AnalysisController.class);
+
+    private AnalysisView view;
+    private AnalysisService analysisEngine;
+    private ExcelReaderImpl excelReader;
+    private ExcelWriterImpl excelWriter;
+    private AnalysisResultStore resultStore;
+    private StatisticsCalculator statisticsCalculator;
+    private DataDeduplicator dataDeduplicator;
+    private final DataPreprocessingPipeline preprocessingPipeline = new DataPreprocessingPipeline();
+    private RiskMapBuilder riskMapBuilder;
+    private MultiSourceIntegrationService multiSourceService;
+    private DataLoaderService dataLoaderService;
+    private TaskContext taskContext;
+
+    private volatile boolean isCancelled = false;
+    private SwingWorker<?, ?> currentWorker;
+    private int timeColumnIndex = -1;
+    private File caseDir;
+    private List<File> caseDirs;
+    private String lastGeneratedPath;
+    private List<List<String>> lastFinalData;
+    private java.util.Map<Integer, String> precomputedAnomalyRiskMap;
+    private String lastInputPath;
+    private List<String> allInputPaths;
+    private Runnable onNamesLoadedCallback;
+
+    public AnalysisController(AnalysisView view) {
+        this.view = view;
+        this.excelReader = new ExcelReaderImpl();
+        this.excelReader.setFastReadMode(true);
+        this.excelReader.setVerboseLogging(false);
+        this.excelWriter = new ExcelWriterImpl();
+        this.resultStore = new AnalysisResultStore();
+        this.dataDeduplicator = new DataDeduplicator();
+        this.riskMapBuilder = new RiskMapBuilder();
+        this.multiSourceService = new MultiSourceIntegrationService(resultStore);
+        this.dataLoaderService = new DataLoaderService();
+        this.excelReader.setFilePostProcessor(dataLoaderService::backfillEmptyNames);
+        this.taskContext = new TaskContext(this, view, resultStore, dataLoaderService,
+                excelReader, excelWriter, dataDeduplicator, preprocessingPipeline,
+                multiSourceService, riskMapBuilder);
+        initWriterProgress();
+    }
+
+    private void initWriterProgress() {
+        excelWriter.setGlobalProgressUpdater((progress, msg) -> {
+            if (isCancelled) return;
+            int totalProgress = 10 + (int) (progress * 0.90);
+            view.updateProgress(totalProgress, "Excel生成中：" + msg);
+        });
+    }
+
+    public void cancelAnalysis() {
+        isCancelled = true;
+        SwingWorker<?, ?> worker = currentWorker;
+        if (worker != null && !worker.isDone()) {
+            worker.cancel(true);
+        }
+        view.updateProgress(0, "正在取消操作，请稍候...");
+        view.setStartButtonEnabled(false);
+        view.setLoadNameButtonEnabled(false);
+        view.setAppendFlowButtonEnabled(false);
+    }
+
+    public boolean isCancelled() {
+        return isCancelled;
+    }
+
+    public AnalysisResultStore getResultStore() {
+        return resultStore;
+    }
+
+    public void setCaseDir(File caseDir) {
+        this.caseDir = caseDir;
+        this.caseDirs = (caseDir != null) ? Collections.singletonList(caseDir) : null;
+        dataLoaderService.setCaseDirs(effectiveCaseDirs());
+    }
+
+    public void setCaseDirs(List<File> dirs) {
+        this.caseDirs = (dirs != null && !dirs.isEmpty()) ? new ArrayList<>(dirs) : null;
+        this.caseDir = (this.caseDirs != null) ? this.caseDirs.get(0) : null;
+        multiSourceService.setCaseDirs(effectiveCaseDirs());
+        dataLoaderService.setCaseDirs(effectiveCaseDirs());
+    }
+
+    public File getCaseDir() {
+        return caseDir;
+    }
+
+    public List<File> getEffectiveCaseDirs() {
+        return effectiveCaseDirs();
+    }
+
+    private List<File> effectiveCaseDirs() {
+        if (caseDirs != null && !caseDirs.isEmpty()) {
+            return caseDirs;
+        }
+        if (caseDir != null) {
+            return Collections.singletonList(caseDir);
+        }
+        return Collections.emptyList();
+    }
+
+    public void setOnNamesLoadedCallback(Runnable callback) {
+        this.onNamesLoadedCallback = callback;
+    }
+
+    // ─────────────────── 名称加载 ───────────────────
+
+    public void loadNameList(String inputPath, String bankType) {
+        loadNameList(Collections.singletonList(inputPath), bankType);
+    }
+
+    public void loadNameList(List<String> inputPaths, String bankType) {
+        if (inputPaths == null || inputPaths.isEmpty() || inputPaths.get(0) == null || inputPaths.get(0).isEmpty()) {
+            JOptionPane.showMessageDialog(null, "请先选择Excel文件或目录！", "错误", JOptionPane.ERROR_MESSAGE);
+            return;
+        }
+
+        isCancelled = false;
+        view.setLoadNameButtonEnabled(false);
+        view.setStartButtonEnabled(false);
+        view.setAppendFlowButtonEnabled(false);
+        view.setResumeUploadEnabled(false);
+        timeColumnIndex = -1;
+        lastInputPath = inputPaths.get(0);
+        allInputPaths = new ArrayList<>(inputPaths);
+
+        view.setProgressIndeterminate(true);
+        view.updateProgress(0, "正在读取 Excel 数据（大数据量可能需要 1~2 分钟，请耐心等待）...");
+        view.appendLog("=== 开始加载名称列表 ===\n");
+        view.appendLog("选择路径：" + String.join(";\n           ", inputPaths) + "\n");
+        view.appendLog("银行类型：" + bankType + "，批次数：" + inputPaths.size() + "\n");
+        view.appendLog("读取配置：读完整数据，避免分析时重复读取\n\n");
+
+        excelReader.setFileProgressListener((doneFiles, totalFiles) ->
+                SwingUtilities.invokeLater(() -> view.appendLog("已读取 " + doneFiles + "/" + totalFiles + " 个文件\n")));
+
+        LoadNameTask task = new LoadNameTask(taskContext, inputPaths, bankType);
+
+        SwingWorker<LoadNameTask.NameListResult, Void> worker = new SwingWorker<LoadNameTask.NameListResult, Void>() {
+            @Override
+            protected LoadNameTask.NameListResult doInBackground() throws Exception {
+                return task.execute();
+            }
+
+            @Override
+            protected void done() {
+                try {
+                    LoadNameTask.NameListResult result = get();
+                    timeColumnIndex = result.timeColumnIndex;
+
+                    view.setProgressIndeterminate(false);
+                    view.updateProgress(100, "名称提取完成，共" + result.uniqueNames.size() + "个不重复名称");
+                    view.setLoadNameButtonEnabled(true);
+                    view.setStartButtonEnabled(true);
+                    view.appendLog("名称加载完成：共" + result.uniqueNames.size() + "个不重复名称\n");
+                    view.appendLog("已识别交易时间列索引：第" + (timeColumnIndex + 1) + "列\n");
+                    view.appendLog("=== 名称加载结束 ===\n\n");
+                    view.setStatusText("就绪：已加载" + result.uniqueNames.size() + "个名称");
+                    view.updateNameList(result.uniqueNames);
+
+                    if (onNamesLoadedCallback != null) {
+                        SwingUtilities.invokeLater(onNamesLoadedCallback);
+                    }
+                } catch (java.util.concurrent.CancellationException | InterruptedException e) {
+                    handleLoadNameCancelled();
+                } catch (Exception e) {
+                    Throwable cause = e.getCause();
+                    log.warning("[loadNameList.done] 异常: " + e.getClass().getName() + " - " + e.getMessage());
+                    if (cause != null) {
+                        log.warning("[loadNameList.done] 原因: " + cause.getClass().getName() + " - " + cause.getMessage());
+                    }
+                    if (cause instanceof InterruptedException || cause instanceof java.util.concurrent.CancellationException) {
+                        handleLoadNameCancelled();
+                    } else {
+                        handleLoadNameError(e);
+                    }
+                }
+            }
+        };
+
+        currentWorker = worker;
+        worker.execute();
+    }
+
+    private void handleLoadNameCancelled() {
+        resultStore.clear();
+        timeColumnIndex = -1;
+        view.setProgressIndeterminate(false);
+        String msg = "名称加载已取消";
+        view.updateProgress(0, msg);
+        view.appendLog(msg + "\n=== 操作已取消 ===\n\n");
+        view.setLoadNameButtonEnabled(true);
+        view.setStartButtonEnabled(false);
+        view.setStatusText("就绪：已停止加载");
+    }
+
+    private void handleLoadNameError(Exception e) {
+        resultStore.clear();
+        timeColumnIndex = -1;
+        view.setProgressIndeterminate(false);
+        String errorMsg = "名称加载失败：" + e.getMessage();
+        view.updateProgress(0, errorMsg);
+        view.appendLog(errorMsg + "\n=== 名称加载失败 ===\n\n");
+        JOptionPane.showMessageDialog(null, errorMsg, "错误", JOptionPane.ERROR_MESSAGE);
+        view.setLoadNameButtonEnabled(true);
+        view.setStartButtonEnabled(false);
+        view.setStatusText("就绪：加载失败，请检查数据后重试");
+    }
+
+    // ─────────────────── 追加流水 ───────────────────
+
+    public void appendDataAndAnalyze(String newInputPath, String bankType,
+            String largeAmountThresholdStr, String cashThresholdStr,
+            String splittingTimeThresholdStr, String splittingAmountThresholdStr,
+            String traceDepthStr, String anchorThresholdStr, String frequentTransactionThresholdStr) {
+        if (newInputPath == null || newInputPath.isEmpty()) {
+            JOptionPane.showMessageDialog(null, "请选择追加的Excel文件或目录！", "错误", JOptionPane.ERROR_MESSAGE);
+            return;
+        }
+        File checkFile = new File(newInputPath);
+        if (!checkFile.exists()) {
+            JOptionPane.showMessageDialog(null, "选择的路径不存在：" + newInputPath, "错误", JOptionPane.ERROR_MESSAGE);
+            return;
+        }
+        List<List<String>> existingData = resultStore.getOriginalData();
+        if (existingData == null || existingData.size() <= 1) {
+            JOptionPane.showMessageDialog(null, "无已有数据，请先使用「加载线索数据」导入初始流水", "提示", JOptionPane.INFORMATION_MESSAGE);
+            return;
+        }
+
+        isCancelled = false;
+        view.setLoadNameButtonEnabled(false);
+        view.setStartButtonEnabled(false);
+        view.setAppendFlowButtonEnabled(false);
+        view.setResumeUploadEnabled(false);
+
+        view.updateProgress(0, "开始追加流水...");
+        view.appendLog("=== 追加流水导入 ===\n");
+        view.appendLog("追加路径：" + newInputPath + "\n");
+        view.appendLog("银行类型：" + bankType + "\n");
+
+        AppendDataTask appendTask = new AppendDataTask(taskContext, newInputPath, bankType);
+
+        SwingWorker<Set<String>, Void> worker = new SwingWorker<Set<String>, Void>() {
+            @Override
+            protected Set<String> doInBackground() throws Exception {
+                return appendTask.execute();
+            }
+
+            @Override
+            protected void done() {
+                try {
+                    Set<String> uniqueNames = get();
+                    view.updateProgress(40, "追加完成，开始重新分析...");
+                    view.appendLog("\n=== 开始追加后全量分析 ===\n\n");
+                    view.updateNameList(uniqueNames);
+
+                    // 记录追加的输入路径
+                    if (allInputPaths == null) {
+                        allInputPaths = new ArrayList<>();
+                        if (lastInputPath != null) allInputPaths.add(lastInputPath);
+                    }
+                    allInputPaths.add(newInputPath);
+
+                    runAnalysisForAllPersons(
+                            largeAmountThresholdStr, cashThresholdStr,
+                            splittingTimeThresholdStr, splittingAmountThresholdStr,
+                            traceDepthStr, anchorThresholdStr, frequentTransactionThresholdStr);
+                } catch (Exception e) {
+                    Throwable cause = e.getCause();
+                    String msg = cause != null ? cause.getMessage() : e.getMessage();
+                    log.warning("[appendDataAndAnalyze] 失败: " + msg);
+                    view.appendLog("追加流水失败：" + msg + "\n");
+                    view.updateProgress(0, "追加失败");
+                    view.setLoadNameButtonEnabled(true);
+                    view.setStartButtonEnabled(true);
+                    view.setAppendFlowButtonEnabled(true);
+                }
+            }
+        };
+        worker.execute();
+    }
+
+    // ─────────────────── 全量分析 ───────────────────
+
+    public void runAnalysisForAllPersons(
+            String largeAmountThresholdStr, String cashThresholdStr,
+            String splittingTimeThresholdStr, String splittingAmountThresholdStr,
+            String traceDepthStr, String anchorThresholdStr, String frequentTransactionThresholdStr) {
+        List<List<String>> savedOriginalData = resultStore.getOriginalData();
+        List<String> savedHeaders = resultStore.getHeaders();
+        Set<String> savedUniqueNames = resultStore.getUniqueNames();
+
+        if (savedOriginalData == null || savedUniqueNames == null || savedUniqueNames.isEmpty()) {
+            view.appendLog("无数据可分析，请先加载线索数据\n");
+            return;
+        }
+
+        isCancelled = false;
+        view.setLoadNameButtonEnabled(false);
+        view.setAppendFlowButtonEnabled(false);
+        view.setResumeUploadEnabled(false);
+        resultStore.clear();
+        resultStore.setOriginalData(savedOriginalData);
+        resultStore.setHeaders(savedHeaders);
+        resultStore.setUniqueNames(savedUniqueNames);
+        List<String> allNames = new ArrayList<>(savedUniqueNames);
+        resultStore.setSelectedNames(allNames);
+        resultStore.setAnalysisTime(new SimpleDateFormat("yyyy-MM-dd HH:mm:ss").format(new Date()));
+
+        view.updateProgress(0, "开始全量分析，共" + allNames.size() + "个目标人员...");
+        view.appendLog("=== 开始全量分析流程 ===\n");
+        view.appendLog("分析模式：全量分析（" + allNames.size() + "个人员）\n\n");
+
+        // 解析阈值参数
+        int depth = 3;
+        try { depth = Integer.parseInt(traceDepthStr.trim()); } catch (NumberFormatException ignored) {}
+
+        BigDecimal largeAmountThreshold = BigDecimal.valueOf(ConfigUtils.getAnomalyLargeAmountThreshold());
+        BigDecimal cashTransactionThreshold = BigDecimal.valueOf(ConfigUtils.getCashAnomalyThreshold());
+        int splittingTimeThreshold = ConfigUtils.getSplittingWindowMinutes();
+        BigDecimal splittingAmountThreshold = BigDecimal.valueOf(ConfigUtils.getSplittingAmountThreshold());
+        int frequentTransactionThreshold = ConfigUtils.getFrequentTransactionThreshold();
+        BigDecimal fundFlowAnchorThreshold = BigDecimal.valueOf(ConfigUtils.getFundFlowAnchorThreshold());
+        try {
+            largeAmountThreshold = new BigDecimal(largeAmountThresholdStr.trim());
+            splittingTimeThreshold = Integer.parseInt(splittingTimeThresholdStr.trim());
+            splittingAmountThreshold = new BigDecimal(splittingAmountThresholdStr.trim());
+            cashTransactionThreshold = new BigDecimal(cashThresholdStr.trim());
+            frequentTransactionThreshold = Integer.parseInt(frequentTransactionThresholdStr.trim());
+            fundFlowAnchorThreshold = new BigDecimal(anchorThresholdStr.trim());
+        } catch (NumberFormatException ignored) {}
+
+        if (analysisEngine == null) {
+            analysisEngine = new AnalysisService();
+        }
+
+        FullAnalysisTask fullTask = new FullAnalysisTask(taskContext, analysisEngine, depth,
+                largeAmountThreshold, cashTransactionThreshold,
+                splittingTimeThreshold, splittingAmountThreshold,
+                frequentTransactionThreshold, fundFlowAnchorThreshold);
+
+        SwingWorker<FullAnalysisTask.AnalysisOutcome, Void> worker = new SwingWorker<FullAnalysisTask.AnalysisOutcome, Void>() {
+            @Override
+            protected FullAnalysisTask.AnalysisOutcome doInBackground() throws Exception {
+                return fullTask.execute();
+            }
+
+            @Override
+            protected void done() {
+                try {
+                    FullAnalysisTask.AnalysisOutcome outcome = get();
+                    lastFinalData = outcome.finalData;
+                    precomputedAnomalyRiskMap = outcome.anomalyRiskMap;
+
+                    view.updateProgress(100, "分析完成！点击左侧人员查看分析结果");
+                    view.appendLog("\n=== 全量分析完成 ===\n");
+                    view.appendLog("请在左侧点击人员名称查看分析结果\n");
+                    view.setGenerateReportEnabled(true);
+                    view.setLoadNameButtonEnabled(true);
+                    view.setAppendFlowButtonEnabled(true);
+                    view.setResumeUploadEnabled(true);
+                    view.setStatusText("就绪：分析完成，点击左侧人员切换");
+
+                    view.updateCollisionResult(resultStore.getCollisionResult(),
+                        resultStore.getDeduplicatedData(), resultStore.getHeaders(),
+                        resultStore.getDeduplicatedTransactions());
+
+                    view.updateSummaryFlowData(resultStore.getDeduplicatedData(), resultStore.getHeaders(),
+                        resultStore.getDeduplicatedTransactions());
+
+                    java.util.Map<Integer, String> anomalyRowRiskMap = precomputedAnomalyRiskMap;
+                    if (anomalyRowRiskMap == null) anomalyRowRiskMap = new java.util.HashMap<>();
+                    view.updateAnomalyRiskMap(anomalyRowRiskMap);
+
+                    // 完成弹窗必须在进度条刷到 100% 之后再显示：
+                    // updateProgress(100) 是通过 invokeLater 异步入队的，而 showInfo 是同步模态弹窗，
+                    // 若直接调用会抢在进度更新前弹出。这里同样用 invokeLater 排到 EDT 队列末尾，
+                    // 确保进度条先到 100% 再弹窗。
+                    SwingUtilities.invokeLater(() -> com.bankflow.ui.theme.UIComponents.showInfo(null,
+                            "全量分析完成！\n\n请在左侧点击人员名称查看分析结果",
+                            "分析完成"));
+                } catch (java.util.concurrent.CancellationException | InterruptedException e) {
+                    handleAnalysisCancelled();
+                } catch (Exception e) {
+                    Throwable cause = e.getCause();
+                    if (cause instanceof InterruptedException || cause instanceof java.util.concurrent.CancellationException) {
+                        handleAnalysisCancelled();
+                    } else {
+                        log.warning("[runAnalysisForAllPersons.done] 分析异常: " + e.getClass().getName() + " - " + e.getMessage());
+                        if (cause != null) {
+                            log.warning("[runAnalysisForAllPersons.done] 原因: " + cause.getClass().getName() + " - " + cause.getMessage());
+                        }
+                        handleAnalysisError(e);
+                    }
+                } catch (Throwable t) {
+                    log.warning("[runAnalysisForAllPersons.done] 严重错误: " + t.getClass().getName() + " - " + t.getMessage());
+                    handleAnalysisError(new Exception(t.getMessage(), t));
+                }
+            }
+        };
+
+        currentWorker = worker;
+        worker.execute();
+    }
+
+    private void handleAnalysisCancelled() {
+        String msg = "分析操作已取消";
+        view.updateProgress(0, msg);
+        view.appendLog("\n" + msg + "\n=== 操作已取消 ===\n");
+        view.setStartButtonEnabled(true);
+        view.setLoadNameButtonEnabled(true);
+        view.setAppendFlowButtonEnabled(true);
+        view.setStatusText("就绪");
+    }
+
+    private void handleAnalysisError(Exception e) {
+        String errorMsg = "分析失败：" + (e.getMessage() != null ? e.getMessage() : "未知错误");
+        view.updateProgress(0, errorMsg);
+        view.appendLog("\n=== 分析失败 ===\n");
+        view.appendLog("错误信息：" + (e.getMessage() != null ? e.getMessage() : "未知错误") + "\n");
+        JOptionPane.showMessageDialog(null, errorMsg, "错误", JOptionPane.ERROR_MESSAGE);
+        view.setStartButtonEnabled(true);
+        view.setLoadNameButtonEnabled(true);
+        view.setAppendFlowButtonEnabled(true);
+        view.setStatusText("就绪");
+    }
+
+    // ─────────────────── 报告生成 ───────────────────
+
+    public void generateReportManual(String savePath) {
+        boolean hasData = lastFinalData != null || (allInputPaths != null && !allInputPaths.isEmpty());
+        if (!hasData) {
+            view.appendLog("请先加载并分析数据，再生成Excel\n");
+            JOptionPane.showMessageDialog(null, "请先加载并分析数据，再生成Excel！", "提示", JOptionPane.INFORMATION_MESSAGE);
+            return;
+        }
+
+        log.info("[generateReportManual] 开始生成Excel, savePath=" + savePath + ", inputPaths=" + allInputPaths);
+        view.setGenerateReportEnabled(false);
+        view.appendLog("正在生成报告...\n");
+
+        ReportGenerationTask reportTask = new ReportGenerationTask(taskContext, savePath,
+                lastFinalData, allInputPaths, lastInputPath);
+
+        SwingWorker<Boolean, Void> worker = new SwingWorker<Boolean, Void>() {
+            @Override
+            protected Boolean doInBackground() throws Exception {
+                return reportTask.execute();
+            }
+
+            @Override
+            protected void done() {
+                try {
+                    boolean success = get();
+                    view.updateProgress(100, "Excel生成完成！");
+                    if (success) {
+                        lastGeneratedPath = savePath;
+                        view.appendLog("Excel文件已生成：" + savePath + "\n");
+                        JOptionPane.showMessageDialog(null,
+                                "Excel生成成功！\n\n" + savePath,
+                                "成功", JOptionPane.INFORMATION_MESSAGE);
+                    } else {
+                        JOptionPane.showMessageDialog(null,
+                                "报告生成失败，请查看日志了解详情。",
+                                "错误", JOptionPane.ERROR_MESSAGE);
+                    }
+                } catch (Exception e) {
+                    log.warning("[generateReportManual] 生成Excel失败: " + e.getMessage());
+                    view.appendLog("生成Excel失败：" + e.getMessage() + "\n");
+                    JOptionPane.showMessageDialog(null,
+                            "报告生成失败，请查看日志了解详情。",
+                            "错误", JOptionPane.ERROR_MESSAGE);
+                }
+                view.setGenerateReportEnabled(true);
+            }
+        };
+
+        worker.execute();
+    }
+
+    // ─────────────────── 人员切换 & 工具方法 ───────────────────
+
+    public void switchToPerson(String personName) {
+        if (resultStore.getPersonAnalysisMap().isEmpty()) return;
+        resultStore.loadPersonAnalysis(personName);
+        updateVisualizationData();
+    }
+
+    /** 用当前 store 重新渲染可视化页签（调用方已完成 loadPersonAnalysis 时用） */
+    public void renderCurrentSubject() {
+        updateVisualizationData();
+    }
+
+    private void updateVisualizationData() {
+        view.setVisualizationData(resultStore);
+    }
+
+    public String getLastGeneratedPath() {
+        return lastGeneratedPath;
+    }
+}

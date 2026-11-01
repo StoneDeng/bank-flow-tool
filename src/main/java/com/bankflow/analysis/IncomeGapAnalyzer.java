@@ -1,0 +1,551 @@
+package com.bankflow.analysis;
+
+import com.bankflow.model.PropertyRecord;
+import com.bankflow.model.TaxIncomeRecord;
+import com.bankflow.model.TransactionRecord;
+import com.bankflow.model.VehicleRecord;
+
+import java.math.BigDecimal;
+import java.math.RoundingMode;
+import java.time.LocalDate;
+import java.time.LocalDateTime;
+import java.time.temporal.ChronoUnit;
+import java.util.*;
+
+/**
+ * 「合法收入 vs 资产消费缺口」审计。
+ *
+ * 口径（务必与界面说明保持一致）：
+ *   未解释差额 = 消费性支出 + 现金支取 + 理财净投入 + 资产购置付款 − max(工资流水, 个税申报收入)
+ *
+ * 刻意不计入缺口的两类，单独展示以免口径被质疑：
+ *   - 其他流入（他人转账、借款、还款等）：不计为合法收入，但列出来供人工核实
+ *   - 其他转出（转给个人、贷款还款本金等）：不计为消费性支出
+ *
+ * 资产（房产/车辆）本身不计入支出，只用于和付款流水对撞；找不到付款痕迹的资产单独标记。
+ */
+public class IncomeGapAnalyzer {
+
+    // ==================== 分类关键词 ====================
+
+    /** 工资/薪金/法定福利类进账 */
+    private static final String[] SALARY_KEYS = {
+            "工资", "薪", "奖金", "绩效", "津贴", "补贴", "公积金", "住房资金", "社保",
+            "养老", "医保", "代发", "劳务报酬", "稿酬", "报销款"
+    };
+
+    /** 消费性支出（用途关键词或对手方商户特征） */
+    private static final String[] CONSUMPTION_KEYS = {
+            "消费", "购物", "餐饮", "美食", "超市", "商场", "便利店", "百货", "专卖",
+            "酒店", "宾馆", "住宿", "影院", "娱乐", "健身", "旅游", "旅行社", "机票",
+            "加油", "石化", "石油", "充电", "停车", "高速", "打车", "滴滴", "出行",
+            "美团", "饿了么", "淘宝", "天猫", "京东", "拼多多", "抖音", "电商",
+            "电信", "移动", "联通", "电力", "水费", "水务", "燃气", "物业", "供暖",
+            "医院", "医疗", "药", "诊所", "学校", "教育", "学费", "培训", "幼儿园",
+            "装修", "建材", "家居", "家电", "服饰", "服装", "美容", "理发"
+    };
+
+    /** 贷款/信用卡还款（本金不计入消费，利息无法自动拆分，整体另列） */
+    private static final String[] LOAN_KEYS = {
+            "信用卡", "贷记卡", "贷款", "按揭", "房贷", "车贷", "借呗", "花呗",
+            "白条", "分期", "小额贷款", "网贷", "还款"
+    };
+
+    /** 投资理财对手方 */
+    private static final String[] INVESTMENT_KEYS = {
+            "证券", "基金", "理财", "信托", "投资", "资管", "资产管理", "期货", "股权",
+            "申购", "赎回", "保险", "人寿", "财险", "寿险", "年金", "股票", "债券"
+    };
+
+    /** 现金支取 */
+    private static final String[] CASH_KEYS = {"取现", "取款", "提现", "ATM"};
+
+    /** 房产购置付款对手方特征 */
+    private static final String[] PROPERTY_PAYEE_KEYS = {
+            "开发", "置业", "地产", "不动产", "房产", "房管", "土地", "建设", "置业发展",
+            "中介", "经纪", "物业", "房屋"
+    };
+
+    /** 车辆购置付款对手方特征 */
+    private static final String[] VEHICLE_PAYEE_KEYS = {
+            "汽车", "车行", "机动车", "4S", "销售服务", "车辆", "汽贸"
+    };
+
+    /** 房产付款对撞窗口：登记日前 18 个月（覆盖期房分期）到后 3 个月 */
+    private static final int PROPERTY_DAYS_BEFORE = 540;
+    private static final int PROPERTY_DAYS_AFTER = 90;
+    /** 车辆付款对撞窗口：登记日前后 45 天 */
+    private static final int VEHICLE_DAYS_AROUND = 45;
+
+    /** 无成交价时的最低付款门槛（元） */
+    private static final BigDecimal MIN_ASSET_PAYMENT = new BigDecimal("50000");
+    /** 车辆付款门槛（元） */
+    private static final BigDecimal MIN_VEHICLE_PAYMENT = new BigDecimal("20000");
+
+    // ==================== 结果模型 ====================
+
+    /** 年度/月度台账行 */
+    public static class GapRow {
+        public int year;
+        public int month;              // 年度行为 0
+        public BigDecimal salaryFlow = BigDecimal.ZERO;      // 工资/薪金类流水进账
+        public BigDecimal taxIncome = BigDecimal.ZERO;       // 个税申报收入
+        public BigDecimal consumption = BigDecimal.ZERO;     // 消费性支出
+        public BigDecimal cashWithdraw = BigDecimal.ZERO;    // 现金支取
+        public BigDecimal investBuy = BigDecimal.ZERO;       // 理财申购
+        public BigDecimal investRedeem = BigDecimal.ZERO;    // 理财赎回
+        public BigDecimal assetPurchase = BigDecimal.ZERO;   // 房产/车辆购置付款（已对撞确认）
+        public BigDecimal otherInflow = BigDecimal.ZERO;     // 其他流入（不计入合法收入）
+        public BigDecimal otherOutflow = BigDecimal.ZERO;    // 其他转出（不计入消费）
+
+        public BigDecimal investNet() {
+            return investBuy.subtract(investRedeem);
+        }
+
+        public BigDecimal legalIncome() {
+            // 双口径取大：工资流水与个税申报通常指向同一笔收入，相加会重复计算、虚增合法收入
+            return salaryFlow.max(taxIncome);
+        }
+
+        public BigDecimal gap() {
+            return consumption.add(cashWithdraw).add(investNet()).add(assetPurchase).subtract(legalIncome());
+        }
+
+        public String label() {
+            return month > 0 ? String.format("%d-%02d", year, month) : String.valueOf(year);
+        }
+    }
+
+    /** 一笔对撞命中的付款 */
+    public static class AssetPayment {
+        public LocalDateTime time;
+        public String counterparty;
+        public String summary;
+        public String bank;
+        public String account;
+        public BigDecimal amount = BigDecimal.ZERO;
+    }
+
+    /** 一处房产/车辆的付款对撞结果 */
+    public static class AssetHit {
+        public String assetType;       // 房产 / 车辆
+        public String assetName;       // 坐落或品牌车牌
+        public String registerDate;    // 登记日期原文
+        public BigDecimal price;       // 成交价（车辆通常为空）
+        public boolean dateMissing;    // 登记日期缺失，无法对撞
+        public List<AssetPayment> payments = new ArrayList<>();
+
+        public BigDecimal paidTotal() {
+            BigDecimal sum = BigDecimal.ZERO;
+            for (AssetPayment p : payments) sum = sum.add(p.amount);
+            return sum;
+        }
+
+        public boolean hasPaymentTrace() {
+            return !payments.isEmpty();
+        }
+    }
+
+    /** 一笔"不明流入"（非工资、非理财赎回的他人转账等进账），供人工双击穿透核实 */
+    public static class OtherInflowEntry {
+        public LocalDateTime time;
+        public String counterparty;
+        public BigDecimal amount = BigDecimal.ZERO;
+        public String bank;
+        public String summary;
+        /** 原始行（用于在汇总流水中定位） */
+        public List<String> originalRow;
+    }
+
+    /** 审计结果 */
+    public static class Result {
+        public String person;
+        public List<GapRow> years = new ArrayList<>();
+        public List<GapRow> months = new ArrayList<>();
+        public GapRow maxGapMonth;
+        public List<AssetHit> propertyHits = new ArrayList<>();
+        public List<AssetHit> vehicleHits = new ArrayList<>();
+        public List<OtherInflowEntry> otherInflows = new ArrayList<>();
+        public int transactionCount;
+        public int accountCount;
+        public LocalDateTime earliest;
+        public LocalDateTime latest;
+        public boolean hasTaxData;
+
+        public BigDecimal totalGap() {
+            BigDecimal sum = BigDecimal.ZERO;
+            for (GapRow r : years) sum = sum.add(r.gap());
+            return sum;
+        }
+
+        public BigDecimal totalSalary() {
+            BigDecimal sum = BigDecimal.ZERO;
+            for (GapRow r : years) sum = sum.add(r.salaryFlow);
+            return sum;
+        }
+
+        public BigDecimal totalTax() {
+            BigDecimal sum = BigDecimal.ZERO;
+            for (GapRow r : years) sum = sum.add(r.taxIncome);
+            return sum;
+        }
+
+        public BigDecimal totalConsumption() {
+            BigDecimal sum = BigDecimal.ZERO;
+            for (GapRow r : years) {
+                sum = sum.add(r.consumption).add(r.cashWithdraw).add(r.investNet()).add(r.assetPurchase);
+            }
+            return sum;
+        }
+
+        public BigDecimal totalOtherInflow() {
+            BigDecimal sum = BigDecimal.ZERO;
+            for (GapRow r : years) sum = sum.add(r.otherInflow);
+            return sum;
+        }
+    }
+
+    // ==================== 分类编码 ====================
+
+    private static final int CAT_SALARY = 1;
+    private static final int CAT_INVEST_REDEEM = 2;
+    private static final int CAT_OTHER_IN = 3;
+    private static final int CAT_CONSUMPTION = 4;
+    private static final int CAT_CASH = 5;
+    private static final int CAT_INVEST_BUY = 6;
+    private static final int CAT_LOAN = 7;
+    private static final int CAT_OTHER_OUT = 8;
+    private static final int CAT_ASSET = 9;
+
+    private static class Item {
+        final TransactionRecord record;
+        final boolean income;
+        final BigDecimal amount;
+        final LocalDateTime time;
+        int cat;
+
+        Item(TransactionRecord record, boolean income, BigDecimal amount, LocalDateTime time, int cat) {
+            this.record = record;
+            this.income = income;
+            this.amount = amount;
+            this.time = time;
+            this.cat = cat;
+        }
+    }
+
+    // ==================== 主入口 ====================
+
+    /**
+     * @param person               分析主体姓名
+     * @param records              该主体本人的全部流水（已按本方名称过滤）
+     * @param salaryCounterparties 已判定为工资的对手方（来自家庭资产的薪资识别）
+     * @param taxIncomes           个税申报月度收入（全量，内部按姓名过滤）
+     * @param properties           房产记录（全量，内部按产权人过滤）
+     * @param vehicles             车辆记录（全量，内部按所有人过滤）
+     */
+    public static Result analyze(String person,
+                                 List<TransactionRecord> records,
+                                 Set<String> salaryCounterparties,
+                                 List<TaxIncomeRecord> taxIncomes,
+                                 List<PropertyRecord> properties,
+                                 List<VehicleRecord> vehicles) {
+        Result result = new Result();
+        result.person = person;
+        if (records == null) records = Collections.emptyList();
+        if (salaryCounterparties == null) salaryCounterparties = Collections.emptySet();
+
+        List<Item> items = new ArrayList<>(records.size());
+        Set<String> accounts = new LinkedHashSet<>();
+        String personClean = cleanName(person);
+
+        for (TransactionRecord r : records) {
+            if (r == null) continue;
+            if (r.time == null) continue;
+            BigDecimal amount = r.amountAbs != null ? r.amountAbs
+                    : (r.amount != null ? r.amount.abs() : BigDecimal.ZERO);
+            if (amount.compareTo(BigDecimal.ZERO) == 0) continue;
+
+            String counterparty = r.counterpartyClean != null ? r.counterpartyClean
+                    : cleanName(r.counterparty);
+            // 本人账户互转：两侧都不计入
+            if (!counterparty.isEmpty() && counterparty.equals(personClean)) continue;
+
+            String text = joinText(r.counterparty, r.summary, r.remark, r.tradeType);
+            boolean income = isIncome(r);
+            int cat = income ? classifyIncome(counterparty, text, amount, salaryCounterparties)
+                             : classifyExpense(r, counterparty, text);
+
+            items.add(new Item(r, income, amount, r.time, cat));
+            if (r.accountClean != null && !r.accountClean.isEmpty()) accounts.add(r.accountClean);
+        }
+
+        // 资产购置对撞（会把命中的支出改判为 CAT_ASSET，避免与消费重复计数）
+        result.propertyHits = matchProperties(items, properties, personClean);
+        result.vehicleHits = matchVehicles(items, vehicles, personClean);
+
+        // 个税申报收入按年/月归集
+        Map<Integer, BigDecimal> taxByYear = new HashMap<>();
+        Map<String, BigDecimal> taxByMonth = new HashMap<>();
+        if (taxIncomes != null) {
+            for (TaxIncomeRecord t : taxIncomes) {
+                if (t == null || t.getAmount().compareTo(BigDecimal.ZERO) == 0) continue;
+                if (!cleanName(t.getSubjectName()).equals(personClean)) continue;
+                result.hasTaxData = true;
+                taxByYear.merge(t.getYear(), t.getAmount(), BigDecimal::add);
+                if (t.getMonth() > 0) {
+                    // 月份零填充，保证 TreeMap 字典序与时间序一致（"2024-10" 不能排到 "2024-9" 前）
+                    taxByMonth.merge(String.format("%d-%02d", t.getYear(), t.getMonth()), t.getAmount(), BigDecimal::add);
+                }
+            }
+        }
+
+        // 归集台账
+        Map<Integer, GapRow> yearMap = new TreeMap<>();
+        Map<String, GapRow> monthMap = new TreeMap<>();
+        for (Item it : items) {
+            int year = it.time.getYear();
+            GapRow y = yearMap.computeIfAbsent(year, k -> rowOf(k, 0));
+            GapRow m = monthMap.computeIfAbsent(String.format("%d-%02d", year, it.time.getMonthValue()),
+                    k -> rowOf(year, it.time.getMonthValue()));
+            apply(y, it);
+            apply(m, it);
+            if (it.cat == CAT_OTHER_IN) result.otherInflows.add(otherInflowOf(it));
+        }
+        for (Map.Entry<Integer, BigDecimal> e : taxByYear.entrySet()) {
+            yearMap.computeIfAbsent(e.getKey(), k -> rowOf(k, 0)).taxIncome = e.getValue();
+        }
+        for (Map.Entry<String, BigDecimal> e : taxByMonth.entrySet()) {
+            String[] parts = e.getKey().split("-");
+            int y = Integer.parseInt(parts[0]);
+            int m = Integer.parseInt(parts[1]);
+            monthMap.computeIfAbsent(e.getKey(), k -> rowOf(y, m)).taxIncome = e.getValue();
+        }
+
+        result.years = new ArrayList<>(yearMap.values());
+        result.months = new ArrayList<>(monthMap.values());
+        for (GapRow row : result.months) {
+            if (row.gap().compareTo(BigDecimal.ZERO) <= 0) continue;
+            if (result.maxGapMonth == null || row.gap().compareTo(result.maxGapMonth.gap()) > 0) {
+                result.maxGapMonth = row;
+            }
+        }
+
+        result.transactionCount = items.size();
+        result.accountCount = accounts.size();
+        for (Item it : items) {
+            if (result.earliest == null || it.time.isBefore(result.earliest)) result.earliest = it.time;
+            if (result.latest == null || it.time.isAfter(result.latest)) result.latest = it.time;
+        }
+        return result;
+    }
+
+    private static GapRow rowOf(int year, int month) {
+        GapRow row = new GapRow();
+        row.year = year;
+        row.month = month;
+        return row;
+    }
+
+    private static void apply(GapRow row, Item it) {
+        switch (it.cat) {
+            case CAT_SALARY: row.salaryFlow = row.salaryFlow.add(it.amount); break;
+            case CAT_INVEST_REDEEM: row.investRedeem = row.investRedeem.add(it.amount); break;
+            case CAT_OTHER_IN: row.otherInflow = row.otherInflow.add(it.amount); break;
+            case CAT_CONSUMPTION: row.consumption = row.consumption.add(it.amount); break;
+            case CAT_CASH: row.cashWithdraw = row.cashWithdraw.add(it.amount); break;
+            case CAT_INVEST_BUY: row.investBuy = row.investBuy.add(it.amount); break;
+            case CAT_ASSET: row.assetPurchase = row.assetPurchase.add(it.amount); break;
+            case CAT_LOAN:
+            case CAT_OTHER_OUT: row.otherOutflow = row.otherOutflow.add(it.amount); break;
+            default: break;
+        }
+    }
+
+    private static OtherInflowEntry otherInflowOf(Item it) {
+        OtherInflowEntry e = new OtherInflowEntry();
+        e.time = it.time;
+        e.counterparty = it.record.counterparty;
+        e.amount = it.amount;
+        e.bank = it.record.bank;
+        e.summary = joinText(it.record.summary, it.record.tradeType, it.record.remark).trim();
+        e.originalRow = it.record.originalRow;
+        return e;
+    }
+
+    // ==================== 分类 ====================
+
+    private static boolean isIncome(TransactionRecord r) {
+        String dc = r.debitCreditClean != null ? r.debitCreditClean
+                : (r.debitCredit != null ? r.debitCredit.trim() : "");
+        if (dc.contains("进") || dc.contains("贷") || dc.contains("收") || dc.contains("入")) return true;
+        if (dc.contains("出") || dc.contains("借") || dc.contains("支") || dc.contains("付")) return false;
+        // 借贷标志缺失时按摘要兜底：存现/转入算进账
+        String text = joinText(r.summary, r.tradeType, r.remark);
+        return text.contains("存现") || text.contains("转入") || text.contains("入账") || text.contains("存入");
+    }
+
+    private static int classifyIncome(String counterparty, String text, BigDecimal amount,
+                                      Set<String> salaryCps) {
+        if (salaryCps.contains(counterparty) || containsAny(counterparty, SALARY_KEYS)
+                || containsAny(text, SALARY_KEYS)) {
+            return CAT_SALARY;
+        }
+        if (containsAny(counterparty, INVESTMENT_KEYS)) return CAT_INVEST_REDEEM;
+        return CAT_OTHER_IN;
+    }
+
+    private static int classifyExpense(TransactionRecord r, String counterparty, String text) {
+        String cashText = joinText(r.summary, r.remark, r.tradeType);
+        boolean cashOut = (r.isCashTransaction && "取款".equals(r.cashType))
+                || containsAny(cashText, CASH_KEYS);
+        if (cashOut) return CAT_CASH;
+
+        if (containsAny(counterparty, INVESTMENT_KEYS)) return CAT_INVEST_BUY;
+        if (containsAny(counterparty, LOAN_KEYS) || containsAny(text, LOAN_KEYS)) return CAT_LOAN;
+        if (containsAny(counterparty, CONSUMPTION_KEYS) || containsAny(text, CONSUMPTION_KEYS)) {
+            return CAT_CONSUMPTION;
+        }
+        return CAT_OTHER_OUT;
+    }
+
+    // ==================== 资产对撞 ====================
+
+    private static List<AssetHit> matchProperties(List<Item> items, List<PropertyRecord> properties,
+                                                  String personClean) {
+        List<AssetHit> hits = new ArrayList<>();
+        if (properties == null) return hits;
+        for (PropertyRecord p : properties) {
+            if (p == null || !cleanName(p.getOwnerName()).equals(personClean)) continue;
+            AssetHit hit = new AssetHit();
+            hit.assetType = "房产";
+            hit.assetName = (p.getLocation() != null ? p.getLocation() : "")
+                    + (p.getArea() != null ? "（" + p.getArea().stripTrailingZeros().toPlainString() + "㎡）" : "");
+            hit.registerDate = p.getRegisterDate();
+            hit.price = p.getTransactionAmount() != null
+                    ? p.getTransactionAmount().multiply(new BigDecimal("10000")) : BigDecimal.ZERO;
+            LocalDate date = parseDate(p.getRegisterDate());
+            hit.dateMissing = date == null;
+            if (date != null) {
+                matchPayments(items, hit, date.minusDays(PROPERTY_DAYS_BEFORE),
+                        date.plusDays(PROPERTY_DAYS_AFTER), PROPERTY_PAYEE_KEYS, hit.price);
+            }
+            hits.add(hit);
+        }
+        return hits;
+    }
+
+    private static List<AssetHit> matchVehicles(List<Item> items, List<VehicleRecord> vehicles,
+                                                String personClean) {
+        List<AssetHit> hits = new ArrayList<>();
+        if (vehicles == null) return hits;
+        for (VehicleRecord v : vehicles) {
+            if (v == null || !cleanName(v.getOwnerName()).equals(personClean)) continue;
+            AssetHit hit = new AssetHit();
+            hit.assetType = "车辆";
+            hit.assetName = (v.getBrand() != null ? v.getBrand() : "") + " "
+                    + (v.getPlateNumber() != null ? v.getPlateNumber() : "");
+            hit.registerDate = v.getRegisterDate();
+            LocalDate date = parseDate(v.getRegisterDate());
+            hit.dateMissing = date == null;
+            if (date != null) {
+                matchPayments(items, hit, date.minusDays(VEHICLE_DAYS_AROUND),
+                        date.plusDays(VEHICLE_DAYS_AROUND), VEHICLE_PAYEE_KEYS, null, MIN_VEHICLE_PAYMENT);
+            }
+            hits.add(hit);
+        }
+        return hits;
+    }
+
+    private static void matchPayments(List<Item> items, AssetHit hit, LocalDate from, LocalDate to,
+                                      String[] payeeKeys, BigDecimal price) {
+        matchPayments(items, hit, from, to, payeeKeys, price, MIN_ASSET_PAYMENT);
+    }
+
+    private static void matchPayments(List<Item> items, AssetHit hit, LocalDate from, LocalDate to,
+                                      String[] payeeKeys, BigDecimal price, BigDecimal minPayment) {
+        BigDecimal minAmount = price != null && price.compareTo(BigDecimal.ZERO) > 0
+                ? price.multiply(new BigDecimal("0.05")).max(minPayment) : minPayment;
+        for (Item it : items) {
+            if (it.income || it.cat == CAT_ASSET) continue;
+            LocalDate day = it.time.toLocalDate();
+            if (day.isBefore(from) || day.isAfter(to)) continue;
+            if (it.amount.compareTo(minAmount) < 0) continue;
+
+            String counterparty = it.record.counterpartyClean != null ? it.record.counterpartyClean
+                    : cleanName(it.record.counterparty);
+            boolean payeeHit = containsAny(counterparty, payeeKeys)
+                    || containsAny(joinText(it.record.summary, it.record.remark), payeeKeys);
+            boolean amountHit = price != null && price.compareTo(BigDecimal.ZERO) > 0 && (
+                    it.amount.subtract(price).abs().compareTo(price.multiply(new BigDecimal("0.05"))) <= 0
+                            || (it.amount.compareTo(price.multiply(new BigDecimal("0.10"))) >= 0
+                            && it.amount.compareTo(price.multiply(new BigDecimal("0.60"))) <= 0));
+            if (!payeeHit && !amountHit) continue;
+
+            it.cat = CAT_ASSET;
+            AssetPayment pay = new AssetPayment();
+            pay.time = it.time;
+            pay.counterparty = it.record.counterparty;
+            pay.summary = it.record.summary;
+            pay.bank = it.record.bank;
+            pay.account = it.record.account;
+            pay.amount = it.amount;
+            hit.payments.add(pay);
+        }
+        hit.payments.sort(Comparator.comparing(p -> p.time));
+    }
+
+    // ==================== 工具 ====================
+
+    private static boolean containsAny(String text, String[] keys) {
+        if (text == null || text.isEmpty()) return false;
+        for (String key : keys) {
+            if (text.contains(key)) return true;
+        }
+        return false;
+    }
+
+    private static String joinText(String... parts) {
+        StringBuilder sb = new StringBuilder();
+        for (String part : parts) {
+            if (part != null && !part.isEmpty()) sb.append(' ').append(part);
+        }
+        return sb.toString();
+    }
+
+    /** 与 TransactionRecord 的 nameClean 口径一致：去普通空格、全角空格、零宽字符 */
+    private static String cleanName(String raw) {
+        return raw == null ? "" : raw.replaceAll("[\\s\\u3000\\u200B]", "");
+    }
+
+    private static LocalDate parseDate(String raw) {
+        if (raw == null || raw.trim().isEmpty()) return null;
+        String text = raw.trim().replace('/', '-').replace('.', '-').replace("年", "-")
+                .replace("月", "-").replace("日", "");
+        java.util.regex.Matcher m = java.util.regex.Pattern
+                .compile("([\\d]{4})-([\\d]{1,2})-([\\d]{1,2})").matcher(text);
+        try {
+            if (m.find()) {
+                return LocalDate.of(Integer.parseInt(m.group(1)), Integer.parseInt(m.group(2)),
+                        Integer.parseInt(m.group(3)));
+            }
+            m = java.util.regex.Pattern.compile("([\\d]{4})-([\\d]{1,2})").matcher(text);
+            if (m.find()) {
+                return LocalDate.of(Integer.parseInt(m.group(1)), Integer.parseInt(m.group(2)), 1);
+            }
+        } catch (Exception ignored) {
+            return null;
+        }
+        return null;
+    }
+
+    /** 金额显示：元 → 万元 */
+    public static String wan(BigDecimal amount) {
+        if (amount == null) return "0.00";
+        return amount.divide(new BigDecimal("10000"), 2, RoundingMode.HALF_UP).toPlainString();
+    }
+
+    /** 天数差（供界面提示对撞窗口） */
+    public static long daysBetween(LocalDate a, LocalDate b) {
+        return ChronoUnit.DAYS.between(a, b);
+    }
+}

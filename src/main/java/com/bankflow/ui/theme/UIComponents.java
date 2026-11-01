@@ -1,0 +1,301 @@
+package com.bankflow.ui.theme;
+
+import com.bankflow.ui.UIConstants;
+
+import javax.swing.BorderFactory;
+import javax.swing.JButton;
+import javax.swing.JComponent;
+import javax.swing.JDialog;
+import javax.swing.JLabel;
+import javax.swing.JOptionPane;
+import javax.swing.JPanel;
+import javax.swing.JTable;
+import javax.swing.SwingConstants;
+import javax.swing.border.EmptyBorder;
+import javax.swing.table.DefaultTableCellRenderer;
+import javax.swing.table.JTableHeader;
+import java.awt.BorderLayout;
+import java.awt.Color;
+import java.awt.Component;
+import java.awt.Cursor;
+import java.awt.Dimension;
+import java.awt.Font;
+import java.awt.Graphics;
+import java.awt.Graphics2D;
+import java.awt.RenderingHints;
+import java.awt.event.MouseAdapter;
+import java.awt.event.MouseEvent;
+
+/**
+ * 现代化组件工厂（Ant Design / 飞书风格）
+ * 所有新页面统一从这里取按钮、卡片、表格样式，禁止各自手调背景/边框
+ */
+public final class UIComponents {
+
+    private UIComponents() {}
+
+    // ==================== 按钮 ====================
+
+    /** 主按钮：实心品牌蓝 */
+    public static JButton primaryButton(String text) {
+        return new FlatButton(text, FlatButton.Style.PRIMARY);
+    }
+
+    /** 次按钮：白底灰描边 */
+    public static JButton secondaryButton(String text) {
+        return new FlatButton(text, FlatButton.Style.SECONDARY);
+    }
+
+    /** 危险按钮：实心红 */
+    public static JButton dangerButton(String text) {
+        return new FlatButton(text, FlatButton.Style.DANGER);
+    }
+
+    /** 文字按钮：无底无边，hover 浅灰 */
+    public static JButton textButton(String text) {
+        return new FlatButton(text, FlatButton.Style.TEXT);
+    }
+
+    /**
+     * 自绘扁平按钮，四态：normal / hover / pressed / disabled
+     */
+    public static class FlatButton extends JButton {
+
+        public enum Style { PRIMARY, SECONDARY, DANGER, TEXT }
+
+        private final Style style;
+        private boolean hover = false;
+
+        public FlatButton(String text, Style style) {
+            super(text);
+            this.style = style;
+            setFont(UIConstants.CHINESE_FONT.deriveFont(Font.PLAIN, 13f));
+            setFocusPainted(false);
+            setFocusable(false);
+            setBorderPainted(false);
+            setContentAreaFilled(false);
+            setCursor(Cursor.getPredefinedCursor(Cursor.HAND_CURSOR));
+            setBorder(new EmptyBorder(6, 16, 6, 16));
+
+            addMouseListener(new MouseAdapter() {
+                @Override public void mouseEntered(MouseEvent e) { hover = true; repaint(); }
+                @Override public void mouseExited(MouseEvent e) { hover = false; repaint(); }
+            });
+        }
+
+        @Override
+        protected void paintComponent(Graphics g) {
+            Graphics2D g2 = (Graphics2D) g.create();
+            g2.setRenderingHint(RenderingHints.KEY_ANTIALIASING, RenderingHints.VALUE_ANTIALIAS_ON);
+            int arc = UIConstants.RADIUS_SM + 2;
+
+            Color bg = null;
+            Color fg;
+
+            if (!isEnabled()) {
+                if (style == Style.PRIMARY || style == Style.DANGER) {
+                    bg = new Color(0, 0, 0, 12);
+                }
+                fg = UIConstants.TEXT_DISABLED;
+            } else {
+                boolean pressed = getModel().isPressed();
+                if (style == Style.PRIMARY) {
+                    bg = pressed ? UIConstants.PRIMARY_ACTIVE
+                            : hover ? UIConstants.PRIMARY_HOVER : UIConstants.PRIMARY_COLOR;
+                    fg = Color.WHITE;
+                } else if (style == Style.DANGER) {
+                    bg = pressed ? new Color(207, 50, 52)
+                            : hover ? UIConstants.DANGER_HOVER : UIConstants.DANGER_COLOR;
+                    fg = Color.WHITE;
+                } else if (style == Style.SECONDARY) {
+                    bg = pressed ? new Color(240, 240, 240)
+                            : hover ? new Color(245, 250, 255) : Color.WHITE;
+                    fg = pressed ? UIConstants.PRIMARY_ACTIVE
+                            : hover ? UIConstants.PRIMARY_COLOR : UIConstants.TEXT_PRIMARY;
+                } else if (style == Style.TEXT) {
+                    bg = hover ? UIConstants.HOVER_BG : null;
+                    fg = hover ? UIConstants.PRIMARY_COLOR : UIConstants.TEXT_SECONDARY;
+                } else {
+                    fg = UIConstants.TEXT_PRIMARY;
+                }
+            }
+
+            if (bg != null) {
+                g2.setColor(bg);
+                g2.fillRoundRect(0, 0, getWidth(), getHeight(), arc, arc);
+            }
+            if (style == Style.SECONDARY && isEnabled()) {
+                g2.setColor(hover ? UIConstants.PRIMARY_BORDER : UIConstants.BORDER_COLOR);
+                g2.drawRoundRect(0, 0, getWidth() - 1, getHeight() - 1, arc, arc);
+            }
+
+            g2.setColor(fg);
+            g2.setFont(getFont());
+            java.awt.FontMetrics fm = g2.getFontMetrics();
+            String t = getText();
+            int tx = (getWidth() - fm.stringWidth(t)) / 2;
+            int ty = (getHeight() - fm.getHeight()) / 2 + fm.getAscent();
+            g2.drawString(t, tx, ty);
+            g2.dispose();
+        }
+    }
+
+    // ==================== 弹窗 ====================
+
+    /**
+     * 带蓝色主按钮的确认弹窗（确定=primaryButton，取消=secondaryButton）
+     * @return JOptionPane.OK_OPTION 或 JOptionPane.CANCEL_OPTION
+     */
+    public static int showConfirm(java.awt.Component parent, String message, String title) {
+        JOptionPane pane = new JOptionPane(message, JOptionPane.QUESTION_MESSAGE,
+                JOptionPane.OK_CANCEL_OPTION, null, null);
+        pane.setMessageType(JOptionPane.QUESTION_MESSAGE);
+
+        JButton okBtn = primaryButton("确定");
+        JButton cancelBtn = secondaryButton("取消");
+        okBtn.addActionListener(e -> pane.setValue(JOptionPane.YES_OPTION));
+        cancelBtn.addActionListener(e -> pane.setValue(JOptionPane.CANCEL_OPTION));
+        pane.setOptions(new Object[]{okBtn, cancelBtn});
+        pane.setInitialValue(okBtn);
+
+        JDialog dlg = pane.createDialog(parent, title);
+        dlg.setResizable(false);
+        dlg.setVisible(true);
+
+        Object val = pane.getValue();
+        if (val instanceof Integer && (Integer) val == JOptionPane.YES_OPTION) {
+            return JOptionPane.OK_OPTION;
+        }
+        return JOptionPane.CANCEL_OPTION;
+    }
+
+    /**
+     * 带蓝色主按钮的提示弹窗（确定=primaryButton，点击自动关闭）
+     */
+    public static void showInfo(java.awt.Component parent, String message, String title) {
+        JOptionPane pane = new JOptionPane(message, JOptionPane.INFORMATION_MESSAGE,
+                JOptionPane.DEFAULT_OPTION, null, null);
+
+        JButton okBtn = primaryButton("确定");
+        okBtn.addActionListener(e -> pane.setValue(JOptionPane.OK_OPTION));
+        pane.setOptions(new Object[]{okBtn});
+        pane.setInitialValue(okBtn);
+
+        JDialog dlg = pane.createDialog(parent, title);
+        dlg.setResizable(false);
+        dlg.setVisible(true);
+    }
+
+    // ==================== 卡片 ====================
+
+    /** 白色圆角卡片（浅描边，无阴影） */
+    public static JPanel card() {
+        JPanel p = new JPanel();
+        p.setBackground(UIConstants.CARD_BG);
+        p.setBorder(BorderFactory.createCompoundBorder(
+                new RoundedLineBorder(UIConstants.BORDER_LIGHT, UIConstants.RADIUS_LG),
+                new EmptyBorder(UIConstants.SPACING_LG, UIConstants.SPACING_LG,
+                        UIConstants.SPACING_LG, UIConstants.SPACING_LG)));
+        return p;
+    }
+
+    /** 白色圆角卡片（柔和阴影），外层需留至少 6px 空白 */
+    public static JPanel shadowCard() {
+        JPanel p = new JPanel();
+        p.setOpaque(false);
+        p.setBorder(ShadowBorder.card());
+        return p;
+    }
+
+    /** 区块标题：蓝色竖条 + 标题（与 UIConstants.createCardHeader 同风格，圆角卡片配套） */
+    public static JComponent sectionHeader(String title) {
+        JPanel header = new JPanel(new BorderLayout());
+        header.setOpaque(false);
+        header.setBorder(new EmptyBorder(0, 0, UIConstants.SPACING_SM, 0));
+
+        JLabel bar = new JLabel();
+        bar.setOpaque(true);
+        bar.setBackground(UIConstants.PRIMARY_COLOR);
+        bar.setPreferredSize(new Dimension(3, 14));
+
+        JLabel label = new JLabel(title);
+        label.setFont(UIConstants.SUBTITLE_FONT);
+        label.setForeground(UIConstants.TEXT_PRIMARY);
+        label.setBorder(new EmptyBorder(0, UIConstants.SPACING_SM, 0, 0));
+
+        header.add(bar, BorderLayout.WEST);
+        header.add(label, BorderLayout.CENTER);
+        return header;
+    }
+
+    // ==================== 表格 ====================
+
+    /**
+     * 应用统一的现代表格观感：30 行行高、浅灰表头、淡网格、蓝色选中
+     */
+    public static void styleTable(JTable table) {
+        table.setRowHeight(30);
+        table.setFont(UIConstants.SMALL_FONT);
+        table.setForeground(UIConstants.TEXT_PRIMARY);
+        table.setSelectionBackground(UIConstants.TABLE_SELECTED_BG);
+        table.setSelectionForeground(UIConstants.TEXT_PRIMARY);
+        table.setGridColor(UIConstants.TABLE_GRID_COLOR);
+        table.setShowHorizontalLines(true);
+        table.setShowVerticalLines(false);
+        table.setIntercellSpacing(new Dimension(0, 1));
+        table.setBorder(null);
+        table.setSelectionMode(javax.swing.ListSelectionModel.SINGLE_SELECTION);
+
+        JTableHeader header = table.getTableHeader();
+        header.setPreferredSize(new Dimension(header.getPreferredSize().width, 38));
+        header.setDefaultRenderer(new ModernHeaderRenderer());
+        header.setReorderingAllowed(false);
+
+        // 数据单元格默认渲染器：斑马纹 + 12px 内边距感
+        table.setDefaultRenderer(Object.class, new ZebraCellRenderer());
+    }
+
+    /** 浅灰表头渲染器 */
+    public static class ModernHeaderRenderer extends DefaultTableCellRenderer {
+        public ModernHeaderRenderer() {
+            setOpaque(true);
+            setFont(UIConstants.CHINESE_FONT.deriveFont(Font.BOLD, 12f));
+            setForeground(UIConstants.TABLE_HEADER_FG);
+            setBackground(UIConstants.TABLE_HEADER_BG);
+            setBorder(BorderFactory.createCompoundBorder(
+                    BorderFactory.createMatteBorder(0, 0, 1, 0, UIConstants.BORDER_LIGHT),
+                    new EmptyBorder(0, 12, 0, 12)));
+        }
+
+        @Override
+        public Component getTableCellRendererComponent(JTable table, Object value, boolean isSelected,
+                                                       boolean hasFocus, int row, int column) {
+            setText(value == null ? "" : value.toString());
+            setHorizontalAlignment(SwingConstants.LEFT);
+            return this;
+        }
+    }
+
+    /** 斑马纹单元格渲染器 */
+    public static class ZebraCellRenderer extends DefaultTableCellRenderer {
+        public ZebraCellRenderer() {
+            setOpaque(true);
+            setFont(UIConstants.SMALL_FONT);
+            setBorder(new EmptyBorder(0, 12, 0, 12));
+        }
+
+        @Override
+        public Component getTableCellRendererComponent(JTable table, Object value, boolean isSelected,
+                                                       boolean hasFocus, int row, int column) {
+            setText(value == null ? "" : value.toString());
+            if (isSelected) {
+                setBackground(UIConstants.TABLE_SELECTED_BG);
+                setForeground(UIConstants.TEXT_PRIMARY);
+            } else {
+                setBackground(row % 2 == 0 ? Color.WHITE : UIConstants.TABLE_ROW_ALT_BG);
+                setForeground(UIConstants.TEXT_PRIMARY);
+            }
+            return this;
+        }
+    }
+}

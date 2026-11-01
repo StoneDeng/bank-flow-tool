@@ -1,0 +1,12 @@
+com.bankflow.io.multisource.SameCarViolationParser
+com.bankflow.io.multisource.RailwayCompanionParser
+com.bankflow.io.multisource.FlightCompanionParser
+com.bankflow.io.multisource.TaxInfoParser
+com.bankflow.io.multisource.PropertyParser
+com.bankflow.io.multisource.VehicleParser
+com.bankflow.io.multisource.CreditReportParser
+com.bankflow.io.multisource.EntryExitCompanionParser
+com.bankflow.io.multisource.BusinessRegistrationParser
+com.bankflow.io.multisource.ExpressDeliveryParser
+com.bankflow.io.multisource.HouseholdRegistrationParser
+com.bankflow.io.multisource.BankAccountInfoParser

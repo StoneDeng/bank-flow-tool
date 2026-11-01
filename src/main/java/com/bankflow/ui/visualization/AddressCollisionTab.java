@@ -1,0 +1,277 @@
+package com.bankflow.ui.visualization;
+
+import com.bankflow.analysis.AddressAnalyzer;
+import com.bankflow.model.PropertyRecord;
+import com.bankflow.ui.UIConstants;
+
+import javax.swing.*;
+import javax.swing.border.EmptyBorder;
+import javax.swing.table.DefaultTableCellRenderer;
+import javax.swing.table.DefaultTableModel;
+import java.awt.*;
+import java.util.*;
+import java.util.List;
+import java.util.function.Consumer;
+
+import static com.bankflow.ui.visualization.TabUIHelper.*;
+
+/**
+ * 地址碰撞分析子页签
+ * 展示在人物画像分析页签下，与家庭资产面板并列
+ * 上半区：目标人员地址信息汇总（房产坐落 + 各源声明地址，统一表格）
+ * 下半区：地址碰撞结果（不同人共用同一地址）
+ */
+public class AddressCollisionTab extends JPanel {
+
+    // 地址信息汇总表
+    private DefaultTableModel addressTableModel;
+    private JTable addressTable;
+
+    // 碰撞结果表
+    private DefaultTableModel collisionTableModel;
+    private JTable collisionTable;
+
+    private JLabel summaryLabel;
+
+    // 数据
+    private List<AddressAnalyzer.AddressCollisionResult> collisionResults = new ArrayList<>();
+
+    // 回调
+    private Consumer<String> navigateCallback;
+
+    public AddressCollisionTab() {
+        setLayout(new BorderLayout());
+        setBackground(PAGE_BG);
+        initUI();
+    }
+
+    private void initUI() {
+        // 顶部统计摘要（白底小标题行）
+        JPanel topPanel = new JPanel(new BorderLayout());
+        topPanel.setBackground(PAGE_BG);
+        topPanel.setBorder(BorderFactory.createCompoundBorder(
+                BorderFactory.createMatteBorder(0, 0, 1, 0, UIConstants.BORDER_LIGHT),
+                new EmptyBorder(8, 8, 8, 8)));
+        summaryLabel = new JLabel("地址碰撞分析");
+        summaryLabel.setFont(SUBTITLE_FONT);
+        summaryLabel.setForeground(UIConstants.TEXT_PRIMARY);
+        topPanel.add(summaryLabel, BorderLayout.WEST);
+        add(topPanel, BorderLayout.NORTH);
+
+        // JSplitPane 上下分割
+        JSplitPane splitPane = new JSplitPane(JSplitPane.VERTICAL_SPLIT);
+        splitPane.setDividerSize(4);
+        splitPane.setBorder(null);
+        splitPane.setBackground(PAGE_BG);
+        splitPane.setResizeWeight(0.75);  // 上半区（地址信息汇总）占75%，下半区（碰撞结果）占25%
+
+        // ===== 上半区：地址信息汇总（统一表格） =====
+        JPanel addressArea = new JPanel(new BorderLayout(0, UIConstants.SPACING_SM));
+        addressArea.setBackground(PAGE_BG);
+        addressArea.setBorder(new EmptyBorder(8, 8, 8, 8));
+
+        JComponent addressTitle = com.bankflow.ui.theme.UIComponents.sectionHeader("地址信息汇总");
+        addressTitle.setOpaque(false);
+        addressArea.add(addressTitle, BorderLayout.NORTH);
+
+        String[] addrColumns = {"地址类型", "地址内容", "来源", "附加信息"};
+        addressTableModel = new DefaultTableModel(addrColumns, 0) {
+            @Override public boolean isCellEditable(int r, int c) { return false; }
+        };
+        addressTable = new JTable(addressTableModel);
+        addressTable.setSelectionMode(ListSelectionModel.SINGLE_SELECTION);
+        addressTable.setAutoResizeMode(JTable.AUTO_RESIZE_LAST_COLUMN);
+        styleDataTable(addressTable);
+        addressTable.getColumnModel().getColumn(0).setPreferredWidth(90);
+        addressTable.getColumnModel().getColumn(1).setPreferredWidth(280);
+        addressTable.getColumnModel().getColumn(2).setPreferredWidth(80);
+        addressTable.getColumnModel().getColumn(3).setPreferredWidth(150);
+
+        // 房产坐落整行用浅蓝色背景区分
+        DefaultTableCellRenderer addressRowRenderer = new DefaultTableCellRenderer() {
+            @Override
+            public Component getTableCellRendererComponent(JTable table, Object value, boolean isSelected, boolean hasFocus, int row, int column) {
+                Component c = super.getTableCellRendererComponent(table, value, isSelected, hasFocus, row, column);
+                if (!isSelected) {
+                    String type = String.valueOf(table.getValueAt(row, 0));
+                    if ("房产坐落".equals(type)) {
+                        c.setBackground(UIConstants.PRIMARY_LIGHT);
+                        c.setForeground(UIConstants.PRIMARY_ACTIVE);
+                    } else {
+                        c.setBackground(CARD_BG);
+                        c.setForeground(TEXT_PRIMARY);
+                    }
+                }
+                return c;
+            }
+        };
+        for (int i = 0; i < addressTable.getColumnCount(); i++) {
+            addressTable.getColumnModel().getColumn(i).setCellRenderer(addressRowRenderer);
+        }
+
+        JScrollPane addressScroll = new JScrollPane(addressTable);
+        addressScroll.setBorder(null);
+        addressScroll.getViewport().setBackground(PAGE_BG);
+        addressArea.add(addressScroll, BorderLayout.CENTER);
+
+        // ===== 下半区：地址碰撞结果 =====
+        JPanel collisionArea = new JPanel(new BorderLayout(0, UIConstants.SPACING_SM));
+        collisionArea.setBackground(PAGE_BG);
+        collisionArea.setBorder(new EmptyBorder(8, 8, 8, 8));
+
+        JComponent collisionTitle = com.bankflow.ui.theme.UIComponents.sectionHeader("地址碰撞结果（不同人共用同一地址）");
+        collisionTitle.setOpaque(false);
+        collisionArea.add(collisionTitle, BorderLayout.NORTH);
+
+        String[] collisionColumns = {"共用地址", "关联人员", "人数", "地址类型", "来源"};
+        collisionTableModel = new DefaultTableModel(collisionColumns, 0) {
+            @Override public boolean isCellEditable(int r, int c) { return false; }
+        };
+        collisionTable = new JTable(collisionTableModel);
+        collisionTable.setSelectionMode(ListSelectionModel.SINGLE_SELECTION);
+        collisionTable.setAutoResizeMode(JTable.AUTO_RESIZE_LAST_COLUMN);
+        styleDataTable(collisionTable);
+        collisionTable.getColumnModel().getColumn(0).setPreferredWidth(200);
+        collisionTable.getColumnModel().getColumn(1).setPreferredWidth(150);
+        collisionTable.getColumnModel().getColumn(2).setPreferredWidth(40);
+        collisionTable.getColumnModel().getColumn(3).setPreferredWidth(120);
+        collisionTable.getColumnModel().getColumn(4).setPreferredWidth(150);
+
+        // 人数列高亮（>=3人标红）
+        collisionTable.getColumnModel().getColumn(2).setCellRenderer(new DefaultTableCellRenderer() {
+            @Override
+            public Component getTableCellRendererComponent(JTable table, Object value, boolean isSelected, boolean hasFocus, int row, int column) {
+                Component c = super.getTableCellRendererComponent(table, value, isSelected, hasFocus, row, column);
+                setHorizontalAlignment(SwingConstants.CENTER);
+                if (!isSelected) {
+                    try {
+                        int count = Integer.parseInt(String.valueOf(value));
+                        if (count >= 3) {
+                            c.setForeground(DANGER_COLOR);
+                            c.setFont(SMALL_BOLD_FONT);
+                        } else {
+                            c.setForeground(TEXT_PRIMARY);
+                        }
+                    } catch (Exception e) {
+                        c.setForeground(TEXT_PRIMARY);
+                    }
+                }
+                return c;
+            }
+        });
+
+        // 双击跳转到关联人
+        collisionTable.addMouseListener(new java.awt.event.MouseAdapter() {
+            @Override
+            public void mouseClicked(java.awt.event.MouseEvent e) {
+                if (e.getClickCount() == 2 && navigateCallback != null) {
+                    int row = collisionTable.getSelectedRow();
+                    if (row >= 0 && row < collisionResults.size()) {
+                        AddressAnalyzer.AddressCollisionResult result = collisionResults.get(row);
+                        String firstName = result.personNames.iterator().next();
+                        navigateCallback.accept(firstName);
+                    }
+                }
+            }
+        });
+
+        JScrollPane collisionScroll = new JScrollPane(collisionTable);
+        collisionScroll.setBorder(null);
+        collisionScroll.getViewport().setBackground(PAGE_BG);
+        collisionArea.add(collisionScroll, BorderLayout.CENTER);
+
+        splitPane.setTopComponent(addressArea);
+        splitPane.setBottomComponent(collisionArea);
+        add(splitPane, BorderLayout.CENTER);
+
+        showEmptyHint();
+    }
+
+    public void setNavigateCallback(Consumer<String> callback) {
+        this.navigateCallback = callback;
+    }
+
+    /**
+     * 设置地址碰撞分析数据
+     * @param collisions 碰撞结果
+     * @param properties 目标人员的房产记录（自然资源部）
+     * @param addresses 目标人员的各源地址条目
+     */
+    public void setAddressCollisionData(List<AddressAnalyzer.AddressCollisionResult> collisions,
+                                         List<PropertyRecord> properties,
+                                         List<AddressAnalyzer.AddressEntry> addresses) {
+        this.collisionResults = collisions != null ? collisions : new ArrayList<>();
+
+        // 合并房产和各源地址到统一表格
+        addressTableModel.setRowCount(0);
+
+        // 先加房产坐落
+        if (properties != null) {
+            for (PropertyRecord p : properties) {
+                StringBuilder extra = new StringBuilder();
+                if (p.getArea() != null) extra.append("面积: ").append(p.getArea().toPlainString()).append("m²");
+                if (p.getPurpose() != null && !p.getPurpose().isEmpty()) {
+                    if (extra.length() > 0) extra.append("; ");
+                    extra.append("用途: ").append(p.getPurpose());
+                }
+                if (p.getStatus() != null && !p.getStatus().isEmpty()) {
+                    if (extra.length() > 0) extra.append("; ");
+                    extra.append("状态: ").append(p.getStatus());
+                }
+                addressTableModel.addRow(new Object[]{
+                        "房产坐落",
+                        p.getLocation(),
+                        "自然资源部",
+                        extra.toString()
+                });
+            }
+        }
+
+        // 再加各源地址
+        if (addresses != null) {
+            for (AddressAnalyzer.AddressEntry entry : addresses) {
+                addressTableModel.addRow(new Object[]{
+                        entry.addressType,
+                        entry.originalAddress,
+                        entry.source,
+                        ""
+                });
+            }
+        }
+
+        // 更新碰撞表格
+        collisionTableModel.setRowCount(0);
+        for (AddressAnalyzer.AddressCollisionResult result : this.collisionResults) {
+            String persons = String.join("、", result.personNames);
+            String types = String.join("、", result.addressTypes);
+            String sources = String.join("、", result.sources);
+            collisionTableModel.addRow(new Object[]{
+                    result.displayAddress,
+                    persons,
+                    result.personNames.size(),
+                    types,
+                    sources
+            });
+        }
+
+        // 更新摘要
+        int totalAddr = addressTableModel.getRowCount();
+        int collisionCount = this.collisionResults.size();
+        StringBuilder summary = new StringBuilder("地址分析：").append(totalAddr).append(" 条地址");
+        if (collisionCount > 0) {
+            summary.append("，").append(collisionCount).append(" 处碰撞");
+        }
+        summaryLabel.setText(summary.toString());
+    }
+
+    public void clearAll() {
+        collisionResults.clear();
+        addressTableModel.setRowCount(0);
+        collisionTableModel.setRowCount(0);
+        showEmptyHint();
+    }
+
+    private void showEmptyHint() {
+        summaryLabel.setText("地址碰撞分析：暂无数据");
+    }
+}

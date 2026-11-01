@@ -1,0 +1,1003 @@
+package com.bankflow.model;
+
+import com.bankflow.analysis.AnomalyDetector.AnomalyTransaction;
+import com.bankflow.analysis.CollisionAnalyzer.CollisionResult;
+import com.bankflow.analysis.FundFlowAnalyzer.FundPath;
+import com.bankflow.analysis.RelationshipAnalyzer.Relationship;
+import com.bankflow.model.BankAccountInfo;
+import com.bankflow.model.CounterpartyRelation;
+import com.bankflow.model.PersonInfo;
+import com.bankflow.model.PropertyRecord;
+import com.bankflow.model.RelationshipInfo;
+import com.bankflow.analysis.AddressAnalyzer.AddressCollisionResult;
+import com.bankflow.analysis.AddressAnalyzer.AddressInconsistency;
+import com.bankflow.model.VehicleRecord;
+import com.bankflow.util.DataFilterUtil;
+import com.bankflow.util.EntityClassifier;
+import com.bankflow.risk.RiskEvaluator.RiskAssessment;
+
+import java.math.BigDecimal;
+import java.util.*;
+
+/**
+ * 分析结果集中存储
+ * 保存全量分析过程中产生的各类结果数据，包括：
+ * <ul>
+ *   <li>原始数据与去重数据</li>
+ *   <li>异常交易检测结果</li>
+ *   <li>关联人关系网络</li>
+ *   <li>资金流向追踪路径</li>
+ *   <li>碰撞分析结果</li>
+ *   <li>风险评估结果</li>
+ *   <li>多源数据（房产、车辆、快递等）</li>
+ * </ul>
+ * 各UI页签通过此类获取所需数据，实现数据共享与按需加载。
+ */
+public class AnalysisResultStore {
+
+    private List<List<String>> originalData;
+    private List<List<String>> deduplicatedData;
+    private List<String> headers;
+    /** 去重后的强类型交易列表（由 DataPreprocessingPipeline 转换，与 deduplicatedData 并行存在） */
+    private List<TransactionRecord> deduplicatedTransactions;
+    
+    private Set<String> uniqueNames;
+    private List<String> selectedNames;
+    
+    private String targetPerson;
+    private String analysisTime;
+    
+    private BigDecimal totalIncome = BigDecimal.ZERO;
+    private BigDecimal totalExpense = BigDecimal.ZERO;
+    private BigDecimal totalTransactionAmount = BigDecimal.ZERO;
+    private int totalTransactionCount = 0;
+    
+    private BigDecimal originalTotalTransactionAmount = BigDecimal.ZERO;
+    private int originalTotalTransactionCount = 0;
+    
+    private Map<String, BigDecimal> incomeSourceMap = new LinkedHashMap<>();
+    private Map<String, BigDecimal> expenseMap = new LinkedHashMap<>();
+    private Map<String, IncomeExpenseResult.CounterpartyStats> incomeStatsMap = new LinkedHashMap<>();
+    private Map<String, IncomeExpenseResult.CounterpartyStats> expenseStatsMap = new LinkedHashMap<>();
+    private Map<String, BigDecimal> counterpartyAmountMap = new LinkedHashMap<>();
+    
+    private List<List<String>> fundFlowResult;
+    private List<List<String>> relationshipResult;
+    private List<List<String>> anomalyResult;
+    private List<List<String>> incomeSourceSheet;
+    private List<List<String>> expenseSheet;
+    private List<List<String>> accountProfileSheet; // 账户画像分析Sheet（保留兼容）
+    private Map<String, List<List<String>>> accountProfileMap = new LinkedHashMap<>(); // 按账户分组的画像数据（保留兼容）
+    private List<List<String>> accountProfileCombinedSheet; // 整合的账户画像Sheet（新）
+    private List<Map<String, Object>> accountProfileDataList; // 当前人员的账户画像数据列表
+    private List<List<String>> timeDimensionSheet; // 时间维度分析Sheet
+    private List<List<String>> incomeExpenseCombinedSheet; // 合并的收支分析Sheet
+    
+    private List<FundPath> fundPaths = new ArrayList<>();
+    private List<Relationship> relationships = new ArrayList<>();
+    private List<AnomalyTransaction> anomalyTransactions = new ArrayList<>();
+    private List<RelationshipInfo> multiSourceRelationships = new ArrayList<>();  // 多源数据关系（同车违章等）
+    private List<PersonInfo> allPersons = new ArrayList<>();  // 全量目标人员（多源数据汇总）
+    private Map<String, List<CounterpartyRelation>> counterpartyRelations = new LinkedHashMap<>();  // 每个人的关联人（交易对方）
+    private CollisionResult collisionResult;  // 跨主体碰撞分析结果
+    private List<PropertyRecord> propertyRecords = new ArrayList<>();  // 房产记录
+    private List<VehicleRecord> vehicleRecords = new ArrayList<>();    // 车辆记录
+    private List<TaxIncomeRecord> taxIncomeRecords = new ArrayList<>(); // 个税收入记录
+    private Map<String, CompanyRegistration> companyRegistrationMap = new LinkedHashMap<>(); // 企业登记信息
+    private List<TransactionRecord> subjectTransactions = new ArrayList<>(); // 当前主体的本方流水
+    private Map<String, List<CompanyAffiliation>> affiliationByPerson = new LinkedHashMap<>(); // 按人分组的任职/关联企业
+    private Map<String, List<CompanyAffiliation>> affiliationByCompany = new LinkedHashMap<>(); // 按企业分组的任职关系
+    private List<CompanyAffiliation> parsedAffiliations = new ArrayList<>(); // 解析出的任职关系
+    private Map<String, List<CompanyAffiliation>> shareholderByCompany = new LinkedHashMap<>(); // 按企业分组的股东关系
+    private List<CompanyAffiliation> parsedCompanyShareholders = new ArrayList<>(); // 解析出的企业股东关系
+    private boolean currentSubjectOrganization; // 当前主体是否为企业/组织
+    private Map<String, List<TransactionRecord>> subjectTransactionIndex; // nameClean → 本方流水（懒构建索引）
+    private List<TransactionRecord> subjectIndexSource; // 索引对应的数据源，用于判断是否需要重建
+    private List<AddressCollisionResult> addressCollisions = new ArrayList<>();  // 地址碰撞结果
+    private List<AddressInconsistency> addressInconsistencies = new ArrayList<>();  // 地址不一致提示
+    private Map<String, List<BankAccountInfo>> bankAccountInfoMap = new LinkedHashMap<>();  // 银行账户信息（按姓名分组）
+    
+    private Map<String, Integer> anomalyTypeCountMap = new LinkedHashMap<>();
+    
+    private RiskAssessment riskAssessment;
+    
+    private int highRiskPathCount = 0;
+    private int criticalRiskPathCount = 0;
+    private int totalPathCount = 0;
+    private int circularPathCount = 0;
+    
+    private int highRiskTransactionCount = 0;
+    private int largeAmountCount = 0;
+    private int cashAnomalyCount = 0;
+    private int splittingCount = 0;
+    private int unusualTimeCount = 0;
+    private int frequentCount = 0;
+    
+    private BigDecimal largeAmountTotal = BigDecimal.ZERO;
+    private BigDecimal cashAnomalyTotal = BigDecimal.ZERO;
+    private BigDecimal withdrawAnomalyTotal = BigDecimal.ZERO;
+    
+    private int relatedAccountCount = 0;
+    private double concentrationRate = 0.0;
+    
+    // ======== 按人缓存的分析结果（用于点击切换） ========
+    public static class PersonAnalysis {
+        // 资金流向
+        private List<List<String>> fundFlowResult;
+        private List<FundPath> fundPaths;
+        
+        // 关联关系
+        private List<List<String>> relationshipResult;
+        private List<Relationship> relationships;
+        
+        // 异常交易
+        private List<List<String>> anomalyResult;
+        private List<AnomalyTransaction> anomalyTransactions;
+        /** 异常行号是否为全局行号（true=基于 TransactionRecord 检测，行号已是 deduplicatedData 全局索引） */
+        private boolean anomalyIndicesGlobal = false;
+        private Map<String, Integer> anomalyTypeCountMap;
+        private int highRiskTransactionCount;
+        private BigDecimal largeAmountTotal;
+        private BigDecimal cashAnomalyTotal;
+        private BigDecimal withdrawAnomalyTotal;
+        
+        // 收支分析
+        private BigDecimal totalIncome;
+        private BigDecimal totalExpense;
+        private BigDecimal totalTransactionAmount;
+        private int totalTransactionCount;
+        private Map<String, IncomeExpenseResult.CounterpartyStats> incomeStatsMap;
+        private Map<String, IncomeExpenseResult.CounterpartyStats> expenseStatsMap;
+        
+        // 风险评估
+        private RiskAssessment riskAssessment;
+        
+        // 收支来源（用于概览图表）
+        private Map<String, BigDecimal> incomeSourceMap;
+        private Map<String, BigDecimal> expenseMap;
+        
+        // 账户画像
+        private List<Map<String, Object>> accountProfileDataList;
+        
+        // 统计指标
+        private int relatedAccountCount;
+        private double concentrationRate;
+        private int circularPathCount;
+        
+        public PersonAnalysis() {
+            this.anomalyTypeCountMap = new LinkedHashMap<>();
+            this.incomeStatsMap = new LinkedHashMap<>();
+            this.expenseStatsMap = new LinkedHashMap<>();
+            this.accountProfileDataList = new ArrayList<>();
+        }
+        
+        // Getters and Setters
+        public List<List<String>> getFundFlowResult() { return fundFlowResult; }
+        public void setFundFlowResult(List<List<String>> fundFlowResult) { this.fundFlowResult = fundFlowResult; }
+        public List<FundPath> getFundPaths() { return fundPaths; }
+        public void setFundPaths(List<FundPath> fundPaths) { this.fundPaths = fundPaths; }
+        public List<List<String>> getRelationshipResult() { return relationshipResult; }
+        public void setRelationshipResult(List<List<String>> relationshipResult) { this.relationshipResult = relationshipResult; }
+        public List<Relationship> getRelationships() { return relationships; }
+        public void setRelationships(List<Relationship> relationships) { this.relationships = relationships; }
+        public List<List<String>> getAnomalyResult() { return anomalyResult; }
+        public void setAnomalyResult(List<List<String>> anomalyResult) { this.anomalyResult = anomalyResult; }
+        public List<AnomalyTransaction> getAnomalyTransactions() { return anomalyTransactions; }
+        public void setAnomalyTransactions(List<AnomalyTransaction> anomalyTransactions) { this.anomalyTransactions = anomalyTransactions; }
+        public boolean isAnomalyIndicesGlobal() { return anomalyIndicesGlobal; }
+        public void setAnomalyIndicesGlobal(boolean anomalyIndicesGlobal) { this.anomalyIndicesGlobal = anomalyIndicesGlobal; }
+        public Map<String, Integer> getAnomalyTypeCountMap() { return anomalyTypeCountMap; }
+        public void setAnomalyTypeCountMap(Map<String, Integer> anomalyTypeCountMap) { this.anomalyTypeCountMap = anomalyTypeCountMap; }
+        public int getHighRiskTransactionCount() { return highRiskTransactionCount; }
+        public void setHighRiskTransactionCount(int highRiskTransactionCount) { this.highRiskTransactionCount = highRiskTransactionCount; }
+        public BigDecimal getLargeAmountTotal() { return largeAmountTotal; }
+        public void setLargeAmountTotal(BigDecimal largeAmountTotal) { this.largeAmountTotal = largeAmountTotal; }
+        public BigDecimal getCashAnomalyTotal() { return cashAnomalyTotal; }
+        public void setCashAnomalyTotal(BigDecimal cashAnomalyTotal) { this.cashAnomalyTotal = cashAnomalyTotal; }
+        public BigDecimal getWithdrawAnomalyTotal() { return withdrawAnomalyTotal; }
+        public void setWithdrawAnomalyTotal(BigDecimal withdrawAnomalyTotal) { this.withdrawAnomalyTotal = withdrawAnomalyTotal; }
+        public BigDecimal getTotalIncome() { return totalIncome; }
+        public void setTotalIncome(BigDecimal totalIncome) { this.totalIncome = totalIncome; }
+        public BigDecimal getTotalExpense() { return totalExpense; }
+        public void setTotalExpense(BigDecimal totalExpense) { this.totalExpense = totalExpense; }
+        public BigDecimal getTotalTransactionAmount() { return totalTransactionAmount; }
+        public void setTotalTransactionAmount(BigDecimal totalTransactionAmount) { this.totalTransactionAmount = totalTransactionAmount; }
+        public int getTotalTransactionCount() { return totalTransactionCount; }
+        public void setTotalTransactionCount(int totalTransactionCount) { this.totalTransactionCount = totalTransactionCount; }
+        public Map<String, IncomeExpenseResult.CounterpartyStats> getIncomeStatsMap() { return incomeStatsMap; }
+        public void setIncomeStatsMap(Map<String, IncomeExpenseResult.CounterpartyStats> incomeStatsMap) { this.incomeStatsMap = incomeStatsMap; }
+        public Map<String, IncomeExpenseResult.CounterpartyStats> getExpenseStatsMap() { return expenseStatsMap; }
+        public void setExpenseStatsMap(Map<String, IncomeExpenseResult.CounterpartyStats> expenseStatsMap) { this.expenseStatsMap = expenseStatsMap; }
+        public RiskAssessment getRiskAssessment() { return riskAssessment; }
+        public void setRiskAssessment(RiskAssessment riskAssessment) { this.riskAssessment = riskAssessment; }
+        public Map<String, BigDecimal> getIncomeSourceMap() { return incomeSourceMap; }
+        public void setIncomeSourceMap(Map<String, BigDecimal> incomeSourceMap) { this.incomeSourceMap = incomeSourceMap; }
+        public Map<String, BigDecimal> getExpenseMap() { return expenseMap; }
+        public void setExpenseMap(Map<String, BigDecimal> expenseMap) { this.expenseMap = expenseMap; }
+        public List<Map<String, Object>> getAccountProfileDataList() { return accountProfileDataList; }
+        public void setAccountProfileDataList(List<Map<String, Object>> accountProfileDataList) { this.accountProfileDataList = accountProfileDataList; }
+        public int getRelatedAccountCount() { return relatedAccountCount; }
+        public void setRelatedAccountCount(int relatedAccountCount) { this.relatedAccountCount = relatedAccountCount; }
+        public double getConcentrationRate() { return concentrationRate; }
+        public void setConcentrationRate(double concentrationRate) { this.concentrationRate = concentrationRate; }
+        public int getCircularPathCount() { return circularPathCount; }
+        public void setCircularPathCount(int circularPathCount) { this.circularPathCount = circularPathCount; }
+    }
+    
+    private Map<String, PersonAnalysis> personAnalysisMap = new LinkedHashMap<>();
+    
+    public synchronized void clear() {
+        originalData = null;
+        deduplicatedData = null;
+        deduplicatedTransactions = null;
+        headers = null;
+        uniqueNames = null;
+        selectedNames = null;
+        targetPerson = null;
+        analysisTime = null;
+        totalIncome = BigDecimal.ZERO;
+        totalExpense = BigDecimal.ZERO;
+        totalTransactionAmount = BigDecimal.ZERO;
+        totalTransactionCount = 0;
+        originalTotalTransactionAmount = BigDecimal.ZERO;
+        originalTotalTransactionCount = 0;
+        incomeSourceMap.clear();
+        expenseMap.clear();
+        incomeStatsMap.clear();
+        expenseStatsMap.clear();
+        counterpartyAmountMap.clear();
+        fundFlowResult = null;
+        relationshipResult = null;
+        anomalyResult = null;
+        incomeSourceSheet = null;
+        expenseSheet = null;
+        accountProfileSheet = null;
+        accountProfileMap.clear();
+        accountProfileCombinedSheet = null;
+        accountProfileDataList = null;
+        timeDimensionSheet = null;
+        incomeExpenseCombinedSheet = null;
+        fundPaths.clear();
+        relationships.clear();
+        anomalyTransactions.clear();
+        multiSourceRelationships.clear();
+        allPersons.clear();
+        counterpartyRelations.clear();
+        collisionResult = null;
+        anomalyTypeCountMap.clear();
+        riskAssessment = null;
+        highRiskPathCount = 0;
+        criticalRiskPathCount = 0;
+        totalPathCount = 0;
+        circularPathCount = 0;
+        highRiskTransactionCount = 0;
+        largeAmountCount = 0;
+        cashAnomalyCount = 0;
+        splittingCount = 0;
+        unusualTimeCount = 0;
+        frequentCount = 0;
+        largeAmountTotal = BigDecimal.ZERO;
+        cashAnomalyTotal = BigDecimal.ZERO;
+        withdrawAnomalyTotal = BigDecimal.ZERO;
+        relatedAccountCount = 0;
+        concentrationRate = 0.0;
+        propertyRecords.clear();
+        vehicleRecords.clear();
+        taxIncomeRecords.clear();
+        companyRegistrationMap.clear();
+        subjectTransactions.clear();
+        affiliationByPerson.clear();
+        affiliationByCompany.clear();
+        parsedAffiliations.clear();
+        shareholderByCompany.clear();
+        parsedCompanyShareholders.clear();
+        currentSubjectOrganization = false;
+        subjectTransactionIndex = null;
+        subjectIndexSource = null;
+        addressCollisions.clear();
+        addressInconsistencies.clear();
+        bankAccountInfoMap.clear();
+        personAnalysisMap.clear();
+    }
+    
+    public synchronized List<List<String>> getOriginalData() {
+        return originalData;
+    }
+    
+    public synchronized void setOriginalData(List<List<String>> originalData) {
+        this.originalData = originalData;
+    }
+    
+    public synchronized List<List<String>> getDeduplicatedData() {
+        return deduplicatedData;
+    }
+    
+    public synchronized void setDeduplicatedData(List<List<String>> deduplicatedData) {
+        this.deduplicatedData = deduplicatedData;
+    }
+
+    public synchronized List<TransactionRecord> getDeduplicatedTransactions() {
+        return deduplicatedTransactions;
+    }
+
+    public synchronized void setDeduplicatedTransactions(List<TransactionRecord> deduplicatedTransactions) {
+        this.deduplicatedTransactions = deduplicatedTransactions;
+        this.subjectTransactionIndex = null;
+        this.subjectIndexSource = null;
+    }
+    
+    public synchronized List<String> getHeaders() {
+        return headers;
+    }
+    
+    public synchronized void setHeaders(List<String> headers) {
+        this.headers = headers;
+    }
+    
+    public synchronized Set<String> getUniqueNames() {
+        return uniqueNames;
+    }
+    
+    public synchronized void setUniqueNames(Set<String> uniqueNames) {
+        this.uniqueNames = uniqueNames;
+    }
+    
+    public synchronized List<String> getSelectedNames() {
+        return selectedNames;
+    }
+    
+    public synchronized void setSelectedNames(List<String> selectedNames) {
+        this.selectedNames = selectedNames;
+    }
+    
+    public synchronized String getTargetPerson() {
+        return targetPerson;
+    }
+    
+    public synchronized void setTargetPerson(String targetPerson) {
+        this.targetPerson = targetPerson;
+    }
+    
+    public synchronized String getAnalysisTime() {
+        return analysisTime;
+    }
+    
+    public synchronized void setAnalysisTime(String analysisTime) {
+        this.analysisTime = analysisTime;
+    }
+    
+    public synchronized BigDecimal getTotalIncome() {
+        return totalIncome;
+    }
+    
+    public synchronized void setTotalIncome(BigDecimal totalIncome) {
+        this.totalIncome = totalIncome;
+    }
+    
+    public synchronized BigDecimal getTotalExpense() {
+        return totalExpense;
+    }
+    
+    public synchronized void setTotalExpense(BigDecimal totalExpense) {
+        this.totalExpense = totalExpense;
+    }
+    
+    public synchronized BigDecimal getTotalTransactionAmount() {
+        return totalTransactionAmount;
+    }
+    
+    public synchronized void setTotalTransactionAmount(BigDecimal totalTransactionAmount) {
+        this.totalTransactionAmount = totalTransactionAmount;
+    }
+    
+    public synchronized int getTotalTransactionCount() {
+        return totalTransactionCount;
+    }
+    
+    public synchronized void setTotalTransactionCount(int totalTransactionCount) {
+        this.totalTransactionCount = totalTransactionCount;
+    }
+    
+    public synchronized BigDecimal getOriginalTotalTransactionAmount() {
+        return originalTotalTransactionAmount;
+    }
+    
+    public synchronized void setOriginalTotalTransactionAmount(BigDecimal originalTotalTransactionAmount) {
+        this.originalTotalTransactionAmount = originalTotalTransactionAmount;
+    }
+    
+    public synchronized int getOriginalTotalTransactionCount() {
+        return originalTotalTransactionCount;
+    }
+    
+    public synchronized void setOriginalTotalTransactionCount(int originalTotalTransactionCount) {
+        this.originalTotalTransactionCount = originalTotalTransactionCount;
+    }
+    
+    public synchronized Map<String, BigDecimal> getIncomeSourceMap() {
+        return incomeSourceMap;
+    }
+    
+    public synchronized void setIncomeSourceMap(Map<String, BigDecimal> incomeSourceMap) {
+        this.incomeSourceMap = incomeSourceMap;
+    }
+    
+    public synchronized Map<String, BigDecimal> getExpenseMap() {
+        return expenseMap;
+    }
+    
+    public synchronized void setExpenseMap(Map<String, BigDecimal> expenseMap) {
+        this.expenseMap = expenseMap;
+    }
+    
+    public synchronized Map<String, IncomeExpenseResult.CounterpartyStats> getIncomeStatsMap() {
+        return incomeStatsMap;
+    }
+    
+    public synchronized void setIncomeStatsMap(Map<String, IncomeExpenseResult.CounterpartyStats> incomeStatsMap) {
+        this.incomeStatsMap = incomeStatsMap;
+    }
+    
+    public synchronized Map<String, IncomeExpenseResult.CounterpartyStats> getExpenseStatsMap() {
+        return expenseStatsMap;
+    }
+    
+    public synchronized void setExpenseStatsMap(Map<String, IncomeExpenseResult.CounterpartyStats> expenseStatsMap) {
+        this.expenseStatsMap = expenseStatsMap;
+    }
+    
+    public synchronized Map<String, BigDecimal> getCounterpartyAmountMap() {
+        return counterpartyAmountMap;
+    }
+    
+    public synchronized void setCounterpartyAmountMap(Map<String, BigDecimal> counterpartyAmountMap) {
+        this.counterpartyAmountMap = counterpartyAmountMap;
+    }
+    
+    public synchronized List<List<String>> getFundFlowResult() {
+        return fundFlowResult;
+    }
+    
+    public synchronized void setFundFlowResult(List<List<String>> fundFlowResult) {
+        this.fundFlowResult = fundFlowResult;
+    }
+    
+    public synchronized List<List<String>> getRelationshipResult() {
+        return relationshipResult;
+    }
+    
+    public synchronized void setRelationshipResult(List<List<String>> relationshipResult) {
+        this.relationshipResult = relationshipResult;
+    }
+    
+    public synchronized List<List<String>> getAnomalyResult() {
+        return anomalyResult;
+    }
+    
+    public synchronized void setAnomalyResult(List<List<String>> anomalyResult) {
+        this.anomalyResult = anomalyResult;
+    }
+    
+    public synchronized List<List<String>> getIncomeSourceSheet() {
+        return incomeSourceSheet;
+    }
+    
+    public synchronized void setIncomeSourceSheet(List<List<String>> incomeSourceSheet) {
+        this.incomeSourceSheet = incomeSourceSheet;
+    }
+    
+    public synchronized List<List<String>> getExpenseSheet() {
+        return expenseSheet;
+    }
+    
+    public synchronized void setExpenseSheet(List<List<String>> expenseSheet) {
+        this.expenseSheet = expenseSheet;
+    }
+    
+    public synchronized List<List<String>> getAccountProfileSheet() {
+        return accountProfileSheet;
+    }
+    
+    public synchronized void setAccountProfileSheet(List<List<String>> accountProfileSheet) {
+        this.accountProfileSheet = accountProfileSheet;
+    }
+    
+    public synchronized Map<String, List<List<String>>> getAccountProfileMap() {
+        return accountProfileMap;
+    }
+    
+    public synchronized void setAccountProfileMap(Map<String, List<List<String>>> accountProfileMap) {
+        this.accountProfileMap = accountProfileMap;
+    }
+    
+    public synchronized List<List<String>> getAccountProfileCombinedSheet() {
+        return accountProfileCombinedSheet;
+    }
+    
+    public synchronized void setAccountProfileCombinedSheet(List<List<String>> accountProfileCombinedSheet) {
+        this.accountProfileCombinedSheet = accountProfileCombinedSheet;
+        this.accountProfileDataList = null; // 清除缓存，下次getAccountProfileDataList()会重新计算
+    }
+    
+    public synchronized List<Map<String, Object>> getAccountProfileDataList() {
+        if (accountProfileDataList != null) {
+            return accountProfileDataList;
+        }
+        accountProfileDataList = new ArrayList<>();
+        if (accountProfileCombinedSheet == null || accountProfileCombinedSheet.size() <= 5) {
+            return accountProfileDataList;
+        }
+        
+        List<String> headers = null;
+        int headerIndex = -1;
+        
+        for (int i = 0; i < accountProfileCombinedSheet.size(); i++) {
+            List<String> row = accountProfileCombinedSheet.get(i);
+            if (row != null && !row.isEmpty() && row.get(0).equals("序号")) {
+                headers = row;
+                headerIndex = i;
+                break;
+            }
+        }
+        
+        if (headers == null) {
+            return accountProfileDataList;
+        }
+        
+        for (int i = headerIndex + 1; i < accountProfileCombinedSheet.size(); i++) {
+            List<String> row = accountProfileCombinedSheet.get(i);
+            if (row == null || row.isEmpty()) {
+                continue;
+            }
+            if (row.get(0).equals("合计")) {
+                break;
+            }
+            if (row.size() >= headers.size()) {
+                Map<String, Object> map = new LinkedHashMap<>();
+                for (int j = 0; j < headers.size(); j++) {
+                    String value = row.get(j);
+                    if (value == null) {
+                        map.put(headers.get(j), "");
+                        continue;
+                    }
+                    try {
+                        if (value.contains("元") || value.contains("万") || value.contains("亿")) {
+                            map.put(headers.get(j), value);
+                        } else if (value.contains("%")) {
+                            map.put(headers.get(j), value);
+                        } else if (value.matches("\\d+")) {
+                            map.put(headers.get(j), Integer.parseInt(value));
+                        } else if (value.matches("\\d+\\.\\d+")) {
+                            map.put(headers.get(j), Double.parseDouble(value));
+                        } else {
+                            map.put(headers.get(j), value);
+                        }
+                    } catch (Exception e) {
+                        map.put(headers.get(j), value);
+                    }
+                }
+                accountProfileDataList.add(map);
+            }
+        }
+        return accountProfileDataList;
+    }
+    
+    public synchronized void setAccountProfileDataList(List<Map<String, Object>> accountProfileDataList) {
+        this.accountProfileDataList = accountProfileDataList;
+    }
+    
+    public synchronized List<List<String>> getTimeDimensionSheet() {
+        return timeDimensionSheet;
+    }
+    
+    public synchronized void setTimeDimensionSheet(List<List<String>> timeDimensionSheet) {
+        this.timeDimensionSheet = timeDimensionSheet;
+    }
+    
+    public synchronized List<List<String>> getIncomeExpenseCombinedSheet() {
+        return incomeExpenseCombinedSheet;
+    }
+    
+    public synchronized void setIncomeExpenseCombinedSheet(List<List<String>> incomeExpenseCombinedSheet) {
+        this.incomeExpenseCombinedSheet = incomeExpenseCombinedSheet;
+    }
+    
+    public synchronized List<FundPath> getFundPaths() {
+        return fundPaths;
+    }
+    
+    public synchronized void setFundPaths(List<FundPath> fundPaths) {
+        this.fundPaths = fundPaths;
+    }
+    
+    public synchronized List<Relationship> getRelationships() {
+        return relationships;
+    }
+    
+    public synchronized void setRelationships(List<Relationship> relationships) {
+        this.relationships = relationships;
+    }
+    
+    public synchronized List<RelationshipInfo> getMultiSourceRelationships() {
+        return multiSourceRelationships;
+    }
+    
+    public synchronized void setMultiSourceRelationships(List<RelationshipInfo> multiSourceRelationships) {
+        this.multiSourceRelationships = multiSourceRelationships;
+    }
+    
+    public synchronized List<PersonInfo> getAllPersons() {
+        return allPersons;
+    }
+    
+    public synchronized void setAllPersons(List<PersonInfo> allPersons) {
+        this.allPersons = allPersons;
+    }
+    
+    public synchronized Map<String, List<CounterpartyRelation>> getCounterpartyRelations() {
+        return counterpartyRelations;
+    }
+    
+    public synchronized void setCounterpartyRelations(Map<String, List<CounterpartyRelation>> counterpartyRelations) {
+        this.counterpartyRelations = counterpartyRelations;
+    }
+    
+    public synchronized CollisionResult getCollisionResult() {
+        return collisionResult;
+    }
+    
+    public synchronized void setCollisionResult(CollisionResult collisionResult) {
+        this.collisionResult = collisionResult;
+    }
+    
+    public synchronized List<PropertyRecord> getPropertyRecords() {
+        return propertyRecords;
+    }
+    
+    public synchronized void setPropertyRecords(List<PropertyRecord> propertyRecords) {
+        this.propertyRecords = propertyRecords;
+    }
+    
+    public synchronized List<VehicleRecord> getVehicleRecords() {
+        return vehicleRecords;
+    }
+    
+    public synchronized void setVehicleRecords(List<VehicleRecord> vehicleRecords) {
+        this.vehicleRecords = vehicleRecords;
+    }
+    
+    public synchronized List<TaxIncomeRecord> getTaxIncomeRecords() {
+        return taxIncomeRecords;
+    }
+    
+    public synchronized void setTaxIncomeRecords(List<TaxIncomeRecord> taxIncomeRecords) {
+        this.taxIncomeRecords = taxIncomeRecords != null ? taxIncomeRecords : new ArrayList<>();
+    }
+    
+    public synchronized Map<String, CompanyRegistration> getCompanyRegistrationMap() {
+        return companyRegistrationMap;
+    }
+    
+    public synchronized void setCompanyRegistrationMap(Map<String, CompanyRegistration> companyRegistrationMap) {
+        this.companyRegistrationMap = companyRegistrationMap != null ? companyRegistrationMap : new LinkedHashMap<>();
+    }
+    
+    /** 当前主体的本方流水（由 loadPersonAnalysis 按主体过滤得到） */
+    public synchronized List<TransactionRecord> getSubjectTransactions() {
+        return subjectTransactions;
+    }
+    
+    public synchronized boolean isCurrentSubjectOrganization() {
+        return currentSubjectOrganization;
+    }
+    
+    public synchronized void setCurrentSubjectOrganization(boolean currentSubjectOrganization) {
+        this.currentSubjectOrganization = currentSubjectOrganization;
+    }
+    
+    public synchronized Map<String, List<CompanyAffiliation>> getAffiliationByPerson() {
+        return affiliationByPerson;
+    }
+    
+    public synchronized void setAffiliationByPerson(Map<String, List<CompanyAffiliation>> affiliationByPerson) {
+        this.affiliationByPerson = affiliationByPerson != null ? affiliationByPerson : new LinkedHashMap<>();
+    }
+    
+    public synchronized Map<String, List<CompanyAffiliation>> getAffiliationByCompany() {
+        return affiliationByCompany;
+    }
+    
+    public synchronized void setAffiliationByCompany(Map<String, List<CompanyAffiliation>> affiliationByCompany) {
+        this.affiliationByCompany = affiliationByCompany != null ? affiliationByCompany : new LinkedHashMap<>();
+    }
+    
+    public synchronized List<CompanyAffiliation> getParsedAffiliations() {
+        return parsedAffiliations;
+    }
+    
+    public synchronized void setParsedAffiliations(List<CompanyAffiliation> parsedAffiliations) {
+        this.parsedAffiliations = parsedAffiliations != null ? parsedAffiliations : new ArrayList<>();
+    }
+    
+    public synchronized Map<String, List<CompanyAffiliation>> getShareholderByCompany() {
+        return shareholderByCompany;
+    }
+    
+    public synchronized void setShareholderByCompany(Map<String, List<CompanyAffiliation>> shareholderByCompany) {
+        this.shareholderByCompany = shareholderByCompany != null ? shareholderByCompany : new LinkedHashMap<>();
+    }
+    
+    public synchronized List<CompanyAffiliation> getParsedCompanyShareholders() {
+        return parsedCompanyShareholders;
+    }
+    
+    public synchronized void setParsedCompanyShareholders(List<CompanyAffiliation> parsedCompanyShareholders) {
+        this.parsedCompanyShareholders = parsedCompanyShareholders != null ? parsedCompanyShareholders : new ArrayList<>();
+    }
+
+    public synchronized List<AddressCollisionResult> getAddressCollisions() {
+        return addressCollisions;
+    }
+
+    public synchronized void setAddressCollisions(List<AddressCollisionResult> addressCollisions) {
+        this.addressCollisions = addressCollisions;
+    }
+
+    public synchronized List<AddressInconsistency> getAddressInconsistencies() {
+        return addressInconsistencies;
+    }
+
+    public synchronized void setAddressInconsistencies(List<AddressInconsistency> addressInconsistencies) {
+        this.addressInconsistencies = addressInconsistencies;
+    }
+
+    public synchronized Map<String, List<BankAccountInfo>> getBankAccountInfoMap() {
+        return bankAccountInfoMap;
+    }
+
+    public synchronized void setBankAccountInfoMap(Map<String, List<BankAccountInfo>> bankAccountInfoMap) {
+        this.bankAccountInfoMap = bankAccountInfoMap;
+    }
+    
+    public synchronized List<AnomalyTransaction> getAnomalyTransactions() {
+        return anomalyTransactions;
+    }
+    
+    public synchronized void setAnomalyTransactions(List<AnomalyTransaction> anomalyTransactions) {
+        this.anomalyTransactions = anomalyTransactions;
+    }
+    
+    public synchronized Map<String, Integer> getAnomalyTypeCountMap() {
+        return anomalyTypeCountMap;
+    }
+    
+    public synchronized void setAnomalyTypeCountMap(Map<String, Integer> anomalyTypeCountMap) {
+        this.anomalyTypeCountMap = anomalyTypeCountMap;
+    }
+    
+    public synchronized RiskAssessment getRiskAssessment() {
+        return riskAssessment;
+    }
+    
+    public synchronized void setRiskAssessment(RiskAssessment riskAssessment) {
+        this.riskAssessment = riskAssessment;
+    }
+    
+    public synchronized int getHighRiskPathCount() {
+        return highRiskPathCount;
+    }
+    
+    public synchronized void setHighRiskPathCount(int highRiskPathCount) {
+        this.highRiskPathCount = highRiskPathCount;
+    }
+    
+    public synchronized int getCriticalRiskPathCount() {
+        return criticalRiskPathCount;
+    }
+    
+    public synchronized void setCriticalRiskPathCount(int criticalRiskPathCount) {
+        this.criticalRiskPathCount = criticalRiskPathCount;
+    }
+    
+    public synchronized int getTotalPathCount() {
+        return totalPathCount;
+    }
+    
+    public synchronized void setTotalPathCount(int totalPathCount) {
+        this.totalPathCount = totalPathCount;
+    }
+    
+    public synchronized int getCircularPathCount() {
+        return circularPathCount;
+    }
+    
+    public synchronized void setCircularPathCount(int circularPathCount) {
+        this.circularPathCount = circularPathCount;
+    }
+    
+    public synchronized int getHighRiskTransactionCount() {
+        return highRiskTransactionCount;
+    }
+    
+    public synchronized void setHighRiskTransactionCount(int highRiskTransactionCount) {
+        this.highRiskTransactionCount = highRiskTransactionCount;
+    }
+    
+    public synchronized int getLargeAmountCount() {
+        return largeAmountCount;
+    }
+    
+    public synchronized void setLargeAmountCount(int largeAmountCount) {
+        this.largeAmountCount = largeAmountCount;
+    }
+    
+    public synchronized int getCashAnomalyCount() {
+        return cashAnomalyCount;
+    }
+    
+    public synchronized void setCashAnomalyCount(int cashAnomalyCount) {
+        this.cashAnomalyCount = cashAnomalyCount;
+    }
+    
+    public synchronized int getSplittingCount() {
+        return splittingCount;
+    }
+    
+    public synchronized void setSplittingCount(int splittingCount) {
+        this.splittingCount = splittingCount;
+    }
+    
+    public synchronized int getUnusualTimeCount() {
+        return unusualTimeCount;
+    }
+    
+    public synchronized void setUnusualTimeCount(int unusualTimeCount) {
+        this.unusualTimeCount = unusualTimeCount;
+    }
+    
+    public synchronized int getFrequentCount() {
+        return frequentCount;
+    }
+    
+    public synchronized void setFrequentCount(int frequentCount) {
+        this.frequentCount = frequentCount;
+    }
+    
+    public synchronized BigDecimal getLargeAmountTotal() {
+        return largeAmountTotal;
+    }
+    
+    public synchronized void setLargeAmountTotal(BigDecimal largeAmountTotal) {
+        this.largeAmountTotal = largeAmountTotal;
+    }
+    
+    public synchronized BigDecimal getCashAnomalyTotal() {
+        return cashAnomalyTotal;
+    }
+    
+    public synchronized void setCashAnomalyTotal(BigDecimal cashAnomalyTotal) {
+        this.cashAnomalyTotal = cashAnomalyTotal;
+    }
+    
+    public synchronized BigDecimal getWithdrawAnomalyTotal() {
+        return withdrawAnomalyTotal;
+    }
+    
+    public synchronized void setWithdrawAnomalyTotal(BigDecimal withdrawAnomalyTotal) {
+        this.withdrawAnomalyTotal = withdrawAnomalyTotal;
+    }
+    
+    public synchronized int getRelatedAccountCount() {
+        return relatedAccountCount;
+    }
+    
+    public synchronized void setRelatedAccountCount(int relatedAccountCount) {
+        this.relatedAccountCount = relatedAccountCount;
+    }
+    
+    public synchronized double getConcentrationRate() {
+        return concentrationRate;
+    }
+    
+    public synchronized void setConcentrationRate(double concentrationRate) {
+        this.concentrationRate = concentrationRate;
+    }
+    
+    public synchronized Map<String, PersonAnalysis> getPersonAnalysisMap() {
+        return personAnalysisMap;
+    }
+    
+    public synchronized void setPersonAnalysisMap(Map<String, PersonAnalysis> personAnalysisMap) {
+        this.personAnalysisMap = personAnalysisMap;
+    }
+    
+    /**
+     * 加载指定人员的分析结果到当前store
+     */
+    public synchronized void loadPersonAnalysis(String personName) {
+        PersonAnalysis pa = personAnalysisMap.get(personName);
+        if (pa == null) return;
+        
+        this.targetPerson = personName;
+        this.fundFlowResult = pa.getFundFlowResult();
+        this.fundPaths = pa.getFundPaths() != null ? new ArrayList<>(pa.getFundPaths()) : new ArrayList<>();
+        this.relationshipResult = pa.getRelationshipResult();
+        this.relationships = pa.getRelationships() != null ? new ArrayList<>(pa.getRelationships()) : new ArrayList<>();
+        this.anomalyResult = pa.getAnomalyResult();
+        this.anomalyTransactions = pa.getAnomalyTransactions() != null ? new ArrayList<>(pa.getAnomalyTransactions()) : new ArrayList<>();
+        this.anomalyTypeCountMap = pa.getAnomalyTypeCountMap();
+        this.highRiskTransactionCount = pa.getHighRiskTransactionCount();
+        this.largeAmountTotal = pa.getLargeAmountTotal();
+        this.cashAnomalyTotal = pa.getCashAnomalyTotal();
+        this.withdrawAnomalyTotal = pa.getWithdrawAnomalyTotal();
+        this.totalIncome = pa.getTotalIncome();
+        this.totalExpense = pa.getTotalExpense();
+        this.totalTransactionAmount = pa.getTotalTransactionAmount();
+        this.totalTransactionCount = pa.getTotalTransactionCount();
+        this.incomeStatsMap = pa.getIncomeStatsMap() != null ? new LinkedHashMap<>(pa.getIncomeStatsMap()) : new LinkedHashMap<>();
+        this.expenseStatsMap = pa.getExpenseStatsMap() != null ? new LinkedHashMap<>(pa.getExpenseStatsMap()) : new LinkedHashMap<>();
+        this.incomeSourceMap = pa.getIncomeSourceMap() != null ? new LinkedHashMap<>(pa.getIncomeSourceMap()) : new LinkedHashMap<>();
+        this.expenseMap = pa.getExpenseMap() != null ? new LinkedHashMap<>(pa.getExpenseMap()) : new LinkedHashMap<>();
+        this.anomalyTypeCountMap = pa.getAnomalyTypeCountMap() != null ? new LinkedHashMap<>(pa.getAnomalyTypeCountMap()) : new LinkedHashMap<>();
+        this.riskAssessment = pa.getRiskAssessment();
+        this.relatedAccountCount = pa.getRelatedAccountCount();
+        this.concentrationRate = pa.getConcentrationRate();
+        this.circularPathCount = pa.getCircularPathCount();
+        this.accountProfileDataList = pa.getAccountProfileDataList() != null 
+            ? new ArrayList<>(pa.getAccountProfileDataList()) 
+            : new ArrayList<>();
+        // 从anomalyTypeCountMap重新提取细分类别计数（PersonAnalysis未单独保存这些字段）
+        this.largeAmountCount = this.anomalyTypeCountMap.getOrDefault("大额交易", 0);
+        this.splittingCount = this.anomalyTypeCountMap.getOrDefault("拆分交易", 0);
+        this.unusualTimeCount = this.anomalyTypeCountMap.getOrDefault("非常规时间交易", 0);
+        this.cashAnomalyCount = this.anomalyTypeCountMap.getOrDefault("现金交易", 0);
+        this.frequentCount = this.anomalyTypeCountMap.getOrDefault("高频交易", 0);
+        // 当前主体的本方流水与主体类型
+        this.subjectTransactions = filterTransactionsBySubject(personName);
+        this.currentSubjectOrganization = EntityClassifier.isOrganization(personName);
+    }
+    
+    /**
+     * 按主体姓名过滤本方流水：走 nameClean 索引，避免每次全量扫描
+     */
+    private List<TransactionRecord> filterTransactionsBySubject(String personName) {
+        if (deduplicatedTransactions == null || deduplicatedTransactions.isEmpty() || personName == null) {
+            return new ArrayList<>();
+        }
+        // 统一姓名口径（去半角/全角空格、零宽字符），与 DataFilterUtil 保持一致
+        String target = DataFilterUtil.normalizePersonName(personName);
+        List<TransactionRecord> indexed = getSubjectTransactionIndex().get(target);
+        return indexed != null ? new ArrayList<>(indexed) : new ArrayList<>();
+    }
+    
+    /**
+     * 懒构建 nameClean → 流水 的索引，数据源变化时自动重建
+     */
+    private Map<String, List<TransactionRecord>> getSubjectTransactionIndex() {
+        if (subjectTransactionIndex != null && subjectIndexSource == deduplicatedTransactions) {
+            return subjectTransactionIndex;
+        }
+        Map<String, List<TransactionRecord>> index = new HashMap<>();
+        for (TransactionRecord r : deduplicatedTransactions) {
+            if (r.nameClean == null) continue;
+            String key = DataFilterUtil.normalizePersonName(r.nameClean);
+            index.computeIfAbsent(key, k -> new ArrayList<>()).add(r);
+        }
+        subjectTransactionIndex = index;
+        subjectIndexSource = deduplicatedTransactions;
+        return index;
+    }
+    
+    public synchronized BigDecimal getNetFlow() {
+        return totalIncome.subtract(totalExpense);
+    }
+    
+    public synchronized int getTotalAnomalyCount() {
+        return anomalyTypeCountMap.values().stream().mapToInt(Integer::intValue).sum();
+    }
+    
+    public synchronized int getRelationshipCount() {
+        return relationships.size();
+    }
+    
+}
