@@ -229,12 +229,12 @@ public final class UIComponents {
     // ==================== 表格 ====================
 
     /**
-     * 表格容器：白底、无外框，表头与表格直接铺满可用区域。
-     * 表格/滚动容器是直角整宽元素，套线框或圆角只会在四角露出底色（看起来像把表格裁进一个盒子）。
+     * 表格容器：白底、外框与筛选框同色（BORDER_LIGHT 浅灰），表头与表格直接铺满可用区域。
+     * 表格/滚动容器是直角整宽元素，只描浅灰直边、不套圆角（圆角会在四角露出底色）。
      */
     public static JScrollPane cardTable(JTable table) {
         JScrollPane scroll = new JScrollPane(table);
-        scroll.setBorder(null);
+        scroll.setBorder(BorderFactory.createLineBorder(UIConstants.BORDER_LIGHT));
         scroll.getViewport().setBackground(UIConstants.CARD_BG);
         scroll.getVerticalScrollBar().setUnitIncrement(16);
         return scroll;
