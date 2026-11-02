@@ -76,14 +76,14 @@ public final class TabUIHelper {
     }
 
     /**
-     * 完整的"风险等级驱动"行骨架：选中=TABLE_SELECTED_BG+黑字；未选中=斑马纹+风险字体色。
+     * 完整的"风险等级驱动"行骨架：选中=TABLE_SELECTED_BG+黑字；未选中=纯白底+风险字体色（不做斑马纹）。
      * 内部先调 applyRiskForeground 再补背景，适合三个子页签那种简单场景。
      */
-    public static void applyRiskRowStyle(Component c, String risk, boolean isSelected, int row) {
+    public static void applyRiskRowStyle(Component c, String risk, boolean isSelected) {
         if (isSelected) {
             c.setBackground(TABLE_SELECTED_BG);
         } else {
-            c.setBackground(row % 2 == 0 ? Color.WHITE : TABLE_ROW_ALT_BG);
+            c.setBackground(CARD_BG);
         }
         applyRiskForeground(c, risk, isSelected);
     }
