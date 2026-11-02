@@ -198,6 +198,8 @@ public class BankFlowUI extends JFrame implements AnalysisView {
 
         // 标题栏：左侧"线索目录" + 右侧设置按钮
         settingsBtn = UIComponents.textButton("设置");
+        // 工具栏按钮不参与焦点遍历：否则窗口启动时默认焦点落在这里，会画出一圈蓝色焦点环
+        settingsBtn.setFocusable(false);
         settingsBtn.setFont(UIConstants.SMALL_FONT);
         settingsBtn.setToolTipText("参数设置");
         settingsBtn.addActionListener(e -> showSettingsDialog());
