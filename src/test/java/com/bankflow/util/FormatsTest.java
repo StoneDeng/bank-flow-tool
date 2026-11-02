@@ -49,6 +49,16 @@ class FormatsTest {
         assertEquals("¥-1.00万", Formats.moneyAuto(new BigDecimal("-10000")));
     }
 
+    /** 逐字符对齐 FundFlowAnalyzer/PathRiskScorer 旧实现：null→""、≥1万→"X.XX万"、否则 toPlainString */
+    @Test
+    void moneyWanOrPlain_matches_legacy() {
+        assertEquals("", Formats.moneyWanOrPlain(null));
+        assertEquals("9999.99", Formats.moneyWanOrPlain(new BigDecimal("9999.99")));
+        assertEquals("10000", Formats.moneyWanOrPlain(new BigDecimal("10000")));
+        assertEquals("1.23万", Formats.moneyWanOrPlain(new BigDecimal("12345")));
+        assertEquals("-12345", Formats.moneyWanOrPlain(new BigDecimal("-12345")));
+    }
+
     // ---- null 输入 ----
 
     @Test
