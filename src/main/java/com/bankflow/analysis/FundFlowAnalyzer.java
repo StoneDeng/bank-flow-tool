@@ -5,6 +5,7 @@ import com.bankflow.risk.PathRiskScorer;
 import com.bankflow.risk.RiskLevel;
 import com.bankflow.util.BankFlowLogger;
 import com.bankflow.util.ColumnIndices;
+import com.bankflow.util.Formats;
 
 import java.math.BigDecimal;
 import java.math.RoundingMode;
@@ -2125,12 +2126,7 @@ public class FundFlowAnalyzer implements Analyzer {
         }
         
         private String formatAmount(BigDecimal amount) {
-            if (amount == null) return "";
-            double value = amount.doubleValue();
-            if (value >= 10000) {
-                return String.format("%.2f万", value / 10000);
-            }
-            return amount.toPlainString();
+            return Formats.moneyWanOrPlain(amount);
         }
         
         private String formatTime(LocalDateTime time) {
