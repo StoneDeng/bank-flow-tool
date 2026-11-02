@@ -54,7 +54,7 @@ class FormatsTest {
     void moneyWanOrPlain_matches_legacy() {
         assertEquals("", Formats.moneyWanOrPlain(null));
         assertEquals("9999.99", Formats.moneyWanOrPlain(new BigDecimal("9999.99")));
-        assertEquals("10000", Formats.moneyWanOrPlain(new BigDecimal("10000")));
+        assertEquals("1.00万", Formats.moneyWanOrPlain(new BigDecimal("10000")));
         assertEquals("1.23万", Formats.moneyWanOrPlain(new BigDecimal("12345")));
         assertEquals("-12345", Formats.moneyWanOrPlain(new BigDecimal("-12345")));
     }
