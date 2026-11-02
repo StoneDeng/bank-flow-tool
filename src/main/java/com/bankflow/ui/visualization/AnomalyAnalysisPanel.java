@@ -239,7 +239,7 @@ public class AnomalyAnalysisPanel extends JPanel {
                 countOf(anomalyTypeCountMap, "非常规时间交易") + " 笔", SUCCESS_COLOR,
                 "点击仅看此类"));
         anomalyStatsPanel.add(buildStatCard(StatFilter.CASH_WITHDRAW, "取现",
-                formatWan(withdrawAnomalyTotal), new Color(134, 100, 180),
+                formatWan(withdrawAnomalyTotal), UIConstants.WITHDRAW_COLOR,
                 "取现 " + countOf(anomalyTypeCountMap, "取现") + " 笔 · 点击仅看此类"));
         anomalyStatsPanel.add(buildStatCard(StatFilter.CASH_DEPOSIT, "存现",
                 formatWan(cashAnomalyTotal), INFO_COLOR,
