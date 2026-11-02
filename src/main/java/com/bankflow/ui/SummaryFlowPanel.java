@@ -191,7 +191,7 @@ public class SummaryFlowPanel extends JPanel {
         // 筛选金额统计标签（纯文字，固定在高亮条件行行尾，不换行、无底色）
         summaryStatsLabel = new JLabel("");
         summaryStatsLabel.setFont(SMALL_FONT);
-        summaryStatsLabel.setForeground(new Color(25, 118, 210));
+        summaryStatsLabel.setForeground(UIConstants.PROFILE_BLUE_FG);
         summaryStatsLabel.setVisible(false);
         filterGroupPanel.add(summaryStatsLabel, BorderLayout.EAST);
 
@@ -244,9 +244,9 @@ public class SummaryFlowPanel extends JPanel {
         // 追踪路径摘要标签（位于高亮条件框上方）
         tracePathLabel = new JLabel("");
         tracePathLabel.setFont(SMALL_FONT);
-        tracePathLabel.setForeground(new Color(25, 118, 210));
+        tracePathLabel.setForeground(UIConstants.PROFILE_BLUE_FG);
         tracePathLabel.setOpaque(true);
-        tracePathLabel.setBackground(new Color(227, 242, 253));
+        tracePathLabel.setBackground(UIConstants.TAG_BLUE_BG);
         tracePathLabel.setBorder(BorderFactory.createEmptyBorder(4, 8, 4, 8));
         setTracePathLabelVisible(false);
         summaryFilterContainer.add(tracePathLabel, BorderLayout.NORTH);
@@ -696,14 +696,11 @@ public class SummaryFlowPanel extends JPanel {
         SwingUtilities.invokeLater(() -> summaryFlowTable.requestFocusInWindow());
     }
 
-    // 汇总流水行背景色常量
-    private static final Color SUMMARY_PENETRATE_BG = new Color(255, 235, 156);  // 穿透高亮
-    private static final Color SUMMARY_SEARCH_HIGHLIGHT_BG = new Color(187, 222, 251); // #BBDEFB 条件高亮
-    private static final Color TRACE_PATH_BG = new Color(227, 242, 253);       // #E3F2FD 浅蓝 - 路径步骤
-    private static final Color TRACE_LATEST_BG = new Color(255, 215, 64);      // 金黄 - 最新步骤
-    private static final Color SUMMARY_ANOMALY_HIGH_BG = new Color(255, 235, 238);   // #FFEBEE 极高/高风险
-    private static final Color SUMMARY_ANOMALY_MED_BG = new Color(255, 243, 224);    // #FFF3E0 中风险
-    private static final Color SUMMARY_ANOMALY_LOW_BG = new Color(255, 253, 231);    // #FFFDE7 低风险
+    // 汇总流水行背景色常量（值统一取自 UIConstants 色板）
+    private static final Color SUMMARY_PENETRATE_BG = UIConstants.HIGHLIGHT_PENETRATE_BG;      // 穿透高亮
+    private static final Color SUMMARY_SEARCH_HIGHLIGHT_BG = UIConstants.HIGHLIGHT_SEARCH_BG; // #BBDEFB 条件高亮
+    private static final Color TRACE_PATH_BG = UIConstants.TAG_BLUE_BG;                      // #E3F2FD 浅蓝 - 路径步骤
+    private static final Color TRACE_LATEST_BG = UIConstants.HIGHLIGHT_LATEST_BG;            // 金黄 - 最新步骤
 
     /**
      * 统一的汇总流水行样式设置（供所有列渲染器调用）
@@ -750,10 +747,10 @@ public class SummaryFlowPanel extends JPanel {
     private Color annotationBgColor(String status) {
         if (status == null) return null;
         switch (status) {
-            case AnnotationRecord.STATUS_VERIFIED:  return new Color(232, 245, 233); // 浅绿
-            case AnnotationRecord.STATUS_ATTENTION: return new Color(255, 243, 224); // 浅橙
-            case AnnotationRecord.STATUS_KEY:       return new Color(255, 235, 238); // 浅红
-            case AnnotationRecord.STATUS_EXCLUDED:  return new Color(240, 240, 240); // 浅灰
+            case AnnotationRecord.STATUS_VERIFIED:  return UIConstants.ANNOTATION_VERIFIED_BG;  // 浅绿
+            case AnnotationRecord.STATUS_ATTENTION: return UIConstants.ANNOTATION_ATTENTION_BG; // 浅橙
+            case AnnotationRecord.STATUS_KEY:       return UIConstants.ANNOTATION_KEY_BG;       // 浅红
+            case AnnotationRecord.STATUS_EXCLUDED:  return UIConstants.ANNOTATION_EXCLUDED_BG;  // 浅灰
             default: return null;
         }
     }
@@ -1504,7 +1501,7 @@ public class SummaryFlowPanel extends JPanel {
             protected void paintComponent(java.awt.Graphics g) {
                 g.setColor(color);
                 g.fillRect(0, 0, getWidth(), getHeight());
-                g.setColor(new Color(200, 200, 200));
+                g.setColor(UIConstants.DIVIDER_DARK);
                 g.drawRect(0, 0, getWidth() - 1, getHeight() - 1);
             }
         };
