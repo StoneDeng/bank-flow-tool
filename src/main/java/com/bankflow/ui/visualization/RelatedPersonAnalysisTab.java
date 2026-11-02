@@ -224,8 +224,8 @@ public class RelatedPersonAnalysisTab extends JPanel {
         cpSorter = createCounterpartySorter();
         counterpartyTable.setRowSorter(cpSorter);
 
-        Color multiSourceBg = new Color(255, 248, 225);
-        Color singleTransferBg = new Color(255, 235, 238); // #FFEBEE 浅红色，标记单项转账
+        Color multiSourceBg = UIConstants.RISK_MID_BG;
+        Color singleTransferBg = UIConstants.DANGER_BG; // #FFEBEE 浅红色，标记单项转账
         counterpartyTable.setDefaultRenderer(Object.class, new DefaultTableCellRenderer() {
             @Override public Component getTableCellRendererComponent(JTable table, Object value, boolean isSelected, boolean hasFocus, int row, int column) {
                 Component c = super.getTableCellRendererComponent(table, value, isSelected, hasFocus, row, column);
