@@ -521,15 +521,15 @@ public class OverviewTab extends JPanel {
             if (totalArea != null && totalArea.compareTo(BigDecimal.ZERO) > 0) {
                 propText += " / " + String.format("%.0f m\u00B2", totalArea.doubleValue());
             }
-            grid.add(createMiniStatCard("房产", propText, new Color(33, 150, 243)));
-            grid.add(createMiniStatCard("车辆", vehicleCount + " 辆", new Color(255, 152, 0)));
+            grid.add(createMiniStatCard("房产", propText, UIConstants.STAT_BLUE));
+            grid.add(createMiniStatCard("车辆", vehicleCount + " 辆", UIConstants.STAR_ORANGE));
             String salaryText = hasSalary ? String.format("%.2f 万元", salaryAmount.doubleValue() / 10000.0) : "未检出";
             grid.add(createMiniStatCard("工资收入", salaryText, hasSalary ? UIConstants.DANGER_COLOR : UIConstants.TEXT_SECONDARY));
             String investText;
             Color investColor;
             if (hasInvest) {
                 investText = String.format("%.2f 万元", investmentAmount.doubleValue() / 10000.0);
-                investColor = new Color(156, 39, 176);
+                investColor = UIConstants.SALARY_FG;
             } else if (hasInvestRecord) {
                 investText = "已赎回";
                 investColor = UIConstants.TEXT_SECONDARY;
@@ -579,8 +579,8 @@ public class OverviewTab extends JPanel {
                 break;
             case HIGH:
                 riskLevelLabel.setText("高风险");
-                riskLevelLabel.setForeground(new Color(255, 152, 0));
-                riskProgressBar.setForeground(new Color(255, 152, 0));
+                riskLevelLabel.setForeground(UIConstants.STAR_ORANGE);
+                riskProgressBar.setForeground(UIConstants.STAR_ORANGE);
                 break;
             case CRITICAL:
                 riskLevelLabel.setText("极高风险");
