@@ -57,6 +57,19 @@ public final class Formats {
         return "¥" + INT_DF.format(amount);
     }
 
+    /**
+     * 万元/元自适应：绝对值 ≥ 1 万时用 "X.XX万"，否则原始纯数字；
+     * null 返回 ""（原 FundFlowAnalyzer / PathRiskScorer 私有实现行为，输出逐字符一致）。
+     */
+    public static String moneyWanOrPlain(BigDecimal amount) {
+        if (amount == null) return "";
+        double value = amount.doubleValue();
+        if (value >= WAN_DOUBLE) {
+            return String.format("%.2f万", value / WAN_DOUBLE);
+        }
+        return amount.toPlainString();
+    }
+
     /** 万元显示（原 TabUIHelper.formatAmountForDisplay 行为）；null 返回 "0万" */
     public static String moneyForDisplay(BigDecimal amount) {
         if (amount == null) return "0万";
