@@ -394,18 +394,6 @@ public final class TabUIHelper {
     }
 
     /**
-     * 明细表格容器：白色直角卡片（1px 浅描边、无圆角、无内边距）。
-     * 表头整行铺满、四角本身就是直角，外层再用圆角只会在四角露出页面底色，
-     * 视觉上像把表格裁进一个盒子，所以这里统一改为直边，让表格自己撑满可用区域。
-     */
-    public static JPanel createTableCardPanel() {
-        JPanel panel = new JPanel(new java.awt.BorderLayout());
-        panel.setBackground(UIConstants.CARD_BG);
-        panel.setBorder(BorderFactory.createLineBorder(UIConstants.BORDER_LIGHT));
-        return panel;
-    }
-
-    /**
      * 标准滚动面板：border=null + viewport 背景 PAGE_BG + unitIncrement=16
      */
     public static JScrollPane createStyledScrollPane(javax.swing.JComponent view) {
