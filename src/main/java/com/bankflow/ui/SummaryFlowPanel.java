@@ -403,7 +403,10 @@ public class SummaryFlowPanel extends JPanel {
         int target = total % rowPitch;
         if (target == summaryRowSnapBottom) return;
         summaryRowSnapBottom = target;
-        viewport.setBorder(target > 0
+        // 注意：不能用 viewport.setBorder——JViewport 禁止设置边框，会抛
+        // IllegalArgumentException。JScrollPane.setViewportBorder 是官方等价接口，
+        // 空白同样落在视口内（最后一行之下、水平滚动条之上）
+        summaryMainScroll.setViewportBorder(target > 0
                 ? BorderFactory.createEmptyBorder(0, 0, target, 0) : null);
     }
 
