@@ -169,8 +169,8 @@ public class RelationshipAnalysisPanel extends JPanel {
             @Override public Component getTableCellRendererComponent(JTable table, Object value, boolean isSelected, boolean hasFocus, int row, int column) {
                 super.getTableCellRendererComponent(table, value, isSelected, hasFocus, row, column);
                 String susp = (String) table.getValueAt(row, 5);
-                TabUIHelper.applyRiskRowStyle(this, susp, isSelected, row);
-                // 亲密标记行：粉红底（在 applyRiskRowStyle 斑马纹之上额外覆盖）
+                TabUIHelper.applyRiskRowStyle(this, susp, isSelected);
+                // 亲密标记行：粉红底（在纯白底之上额外覆盖）
                 if (!isSelected) {
                     String im = (String) table.getValueAt(row, 7);
                     if (im != null && !im.isEmpty()) setBackground(UIConstants.RELATION_MARK_BG);

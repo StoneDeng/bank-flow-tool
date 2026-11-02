@@ -135,7 +135,7 @@ public class AnomalyAnalysisPanel extends JPanel {
             public Component getTableCellRendererComponent(JTable table, Object value, boolean isSelected, boolean hasFocus, int row, int column) {
                 super.getTableCellRendererComponent(table, value, isSelected, hasFocus, row, column);
                 String rowRisk = (String) table.getValueAt(row, 1);
-                TabUIHelper.applyRiskRowStyle(this, rowRisk, isSelected, row);
+                TabUIHelper.applyRiskRowStyle(this, rowRisk, isSelected);
                 // 风险等级列：加粗
                 if (column == 1) {
                     if (rowRisk != null && !rowRisk.isEmpty()) setFont(BODY_BOLD_FONT);

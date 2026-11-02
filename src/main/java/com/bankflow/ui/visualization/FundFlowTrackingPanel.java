@@ -147,7 +147,7 @@ public class FundFlowTrackingPanel extends JPanel {
                 int riskColModel = fundFlowTableModel.findColumn("风险等级");
                 String risk = null;
                 if (riskColModel >= 0) risk = (String) table.getModel().getValueAt(table.convertRowIndexToModel(row), riskColModel);
-                TabUIHelper.applyRiskRowStyle(this, risk, isSelected, row);
+                TabUIHelper.applyRiskRowStyle(this, risk, isSelected);
                 String colName = table.getColumnName(column);
                 // 特定列覆盖颜色/加粗
                 if ("风险等级".equals(colName)) { String r = (String) value; if ("高".equals(r)) { setForeground(DANGER_COLOR); setFont(BODY_BOLD_FONT); } else if ("中".equals(r)) { setForeground(WARNING_COLOR); } else { setForeground(SUCCESS_COLOR); } }
