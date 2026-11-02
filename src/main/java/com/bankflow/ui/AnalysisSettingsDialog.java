@@ -54,7 +54,7 @@ public class AnalysisSettingsDialog extends JDialog {
 
         // 资金流向追踪
         contentPanel.add(createSectionTitle("资金流向追踪"));
-        contentPanel.add(createRow("追踪深度:", "3", "层", "traceDepth"));
+        contentPanel.add(createRow("追踪深度:", ConfigUtils.getProperty("fundflow.trace.depth", "3"), "层", "traceDepth"));
         contentPanel.add(createRow("锚点金额阈值:", String.valueOf((int) ConfigUtils.getFundFlowAnchorThreshold()), "元", "anchorThreshold"));
 
         contentPanel.add(Box.createVerticalStrut(18));
@@ -163,7 +163,7 @@ public class AnalysisSettingsDialog extends JDialog {
         splittingTimeThresholdField.setText(String.valueOf(ConfigUtils.getSplittingWindowMinutes()));
         splittingAmountThresholdField.setText(String.valueOf((int) ConfigUtils.getSplittingAmountThreshold()));
         frequentTransactionThresholdField.setText(String.valueOf(ConfigUtils.getFrequentTransactionThreshold()));
-        traceDepthField.setText("3");
+        traceDepthField.setText(ConfigUtils.getProperty("fundflow.trace.depth", "3"));
         anchorThresholdField.setText(String.valueOf((int) ConfigUtils.getFundFlowAnchorThreshold()));
     }
 

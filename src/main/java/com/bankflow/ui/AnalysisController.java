@@ -183,6 +183,7 @@ public class AnalysisController {
             protected void done() {
                 try {
                     LoadNameTask.NameListResult result = get();
+                    com.bankflow.util.TimingLogger.stop("dataReady");
                     timeColumnIndex = result.timeColumnIndex;
 
                     view.setProgressIndeterminate(false);
@@ -216,6 +217,7 @@ public class AnalysisController {
         };
 
         currentWorker = worker;
+        com.bankflow.util.TimingLogger.start("dataReady");
         worker.execute();
     }
 
@@ -520,8 +522,10 @@ public class AnalysisController {
 
     public void switchToPerson(String personName) {
         if (resultStore.getPersonAnalysisMap().isEmpty()) return;
+        com.bankflow.util.TimingLogger.start("switch.person");
         resultStore.loadPersonAnalysis(personName);
         updateVisualizationData();
+        com.bankflow.util.TimingLogger.stop("switch.person");
     }
 
     /** 用当前 store 重新渲染可视化页签（调用方已完成 loadPersonAnalysis 时用） */

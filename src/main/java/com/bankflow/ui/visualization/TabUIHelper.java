@@ -273,34 +273,18 @@ public final class TabUIHelper {
 
     /**
      * 格式化金额（自动选择万/亿单位）
+     * 实现已收敛到 {@link com.bankflow.util.Formats#moneyAuto}
      */
     public static String formatAmount(BigDecimal amount) {
-        if (amount == null) return "0";
-
-        DecimalFormat df = new DecimalFormat("#,###");
-        double yi = amount.abs().divide(YI).doubleValue();
-        if (yi >= 1) {
-            return String.format("¥%.2f亿", amount.divide(YI, 2, RoundingMode.HALF_UP).doubleValue());
-        }
-
-        double wan = amount.abs().divide(WAN).doubleValue();
-        if (wan >= 1) {
-            return String.format("¥%.2f万", amount.divide(WAN, 2, RoundingMode.HALF_UP).doubleValue());
-        }
-
-        return "¥" + df.format(amount);
+        return com.bankflow.util.Formats.moneyAuto(amount);
     }
 
     /**
      * 格式化金额（万元显示）
+     * 实现已收敛到 {@link com.bankflow.util.Formats#moneyForDisplay}
      */
     public static String formatAmountForDisplay(BigDecimal amount) {
-        if (amount == null) return "0万";
-        double value = amount.doubleValue();
-        if (value >= WAN_DOUBLE) {
-            return String.format("%.2f万", value / WAN_DOUBLE);
-        }
-        return String.format("%.2f元", value);
+        return com.bankflow.util.Formats.moneyForDisplay(amount);
     }
 
     /**

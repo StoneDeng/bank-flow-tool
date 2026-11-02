@@ -105,6 +105,7 @@ public class VisualizationPanel extends JPanel {
     }
 
     public VisualizationPanel() {
+        com.bankflow.util.TimingLogger.start("vp.init");
         setLayout(new BorderLayout());
 
         tabbedPane = new JTabbedPane(JTabbedPane.TOP, JTabbedPane.SCROLL_TAB_LAYOUT);
@@ -167,6 +168,7 @@ public class VisualizationPanel extends JPanel {
                 refreshVisibleTab();
             }
         });
+        com.bankflow.util.TimingLogger.stop("vp.init");
     }
 
     // ==================== 空状态 / 加载态 ====================

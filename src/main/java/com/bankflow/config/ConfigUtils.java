@@ -325,7 +325,10 @@ public class ConfigUtils {
 
     /**
      * 启用配置热加载
+     *
+     * @deprecated 热加载未启用（全局无调用点），考虑在第 3 期案件级配置引入时移除
      */
+    @Deprecated
     public static synchronized void enableHotReload() {
         if (hotReloadEnabled) {
             logger.debug("配置热加载已启用");

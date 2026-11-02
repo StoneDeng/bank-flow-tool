@@ -75,7 +75,7 @@ public class ExcelWriterImpl {
     }
 
     /**
-     * 生成报告用Excel：仅包含流水汇总sheet，其他详细数据由HTML报告承载
+     * 生成报告用 Excel：包含流水汇总 sheet + 核查标注 + 参数快照 + 结论页（HTML 报告模块已移除）
      */
     public void writeReportExcel(String outputPath, List<List<String>> mergedRows) {
         logger.info("开始生成报告Excel（仅流水汇总）: " + outputPath);

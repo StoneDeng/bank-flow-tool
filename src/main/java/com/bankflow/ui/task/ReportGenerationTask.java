@@ -4,6 +4,7 @@ import com.bankflow.annotation.AnnotationRecord;
 import com.bankflow.annotation.AnnotationService;
 import com.bankflow.io.ExcelReaderImpl;
 import com.bankflow.io.ExcelWriterImpl;
+import com.bankflow.util.BankFlowLogger;
 import com.bankflow.util.DataDeduplicator;
 
 import java.util.ArrayList;
@@ -15,6 +16,8 @@ import java.util.List;
  * 从 AnalysisController.generateReportManual 的 doInBackground 提取
  */
 public class ReportGenerationTask {
+
+    private static final BankFlowLogger log = BankFlowLogger.getLogger(ReportGenerationTask.class);
 
     private final TaskContext ctx;
     private final String savePath;
@@ -73,7 +76,9 @@ public class ReportGenerationTask {
                     exportData = dataDeduplicator.deduplicate(mergedFullData);
                 }
             } catch (Exception e) {
-                // 全列读取失败，回退到配置列数据
+                // 全列读取失败，回退到配置列数据（不静默：写日志 + UI 提示）
+                log.warn("[ReportGen] 全列读取失败：" + e.getMessage() + "，降级为配置列导出", e);
+                ctx.view.appendLog("全列数据读取失败（" + e.getMessage() + "），已降级为配置列导出\n");
             }
         }
 

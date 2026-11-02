@@ -57,7 +57,7 @@ public class BankFlowUI extends JFrame implements AnalysisView {
     private double cashTransactionThreshold = ConfigUtils.getCashAnomalyThreshold();
     private int splittingTimeThreshold = ConfigUtils.getSplittingWindowMinutes();
     private double splittingAmountThreshold = ConfigUtils.getSplittingAmountThreshold();
-    private int traceDepth = 3;
+    private int traceDepth = Integer.parseInt(ConfigUtils.getProperty("fundflow.trace.depth", "3"));
     private double anchorThreshold = ConfigUtils.getFundFlowAnchorThreshold();
     private int frequentTransactionThreshold = ConfigUtils.getFrequentTransactionThreshold();
 
@@ -1054,7 +1054,29 @@ public class BankFlowUI extends JFrame implements AnalysisView {
             frequentTransactionThreshold = settingsDialog.getFrequentTransactionThreshold();
             traceDepth = settingsDialog.getTraceDepth();
             anchorThreshold = settingsDialog.getAnchorThreshold();
+            persistAnalysisSettings();
             log.info("分析参数已更新");
+        }
+    }
+
+    /** 把设置弹窗确认的阈值写回 application.properties，下次启动读回 */
+    private void persistAnalysisSettings() {
+        try {
+            ConfigUtils.setProperty(com.bankflow.config.AppConfig.ANOMALY_LARGE_AMOUNT_THRESHOLD,
+                    String.valueOf((long) largeAmountThreshold));
+            ConfigUtils.setProperty(com.bankflow.config.AppConfig.CASH_ANOMALY_THRESHOLD,
+                    String.valueOf((long) cashTransactionThreshold));
+            ConfigUtils.setProperty(com.bankflow.config.AppConfig.SPLITTING_WINDOW_MINUTES,
+                    String.valueOf(splittingTimeThreshold));
+            ConfigUtils.setProperty(com.bankflow.config.AppConfig.SPLITTING_AMOUNT_THRESHOLD,
+                    String.valueOf((long) splittingAmountThreshold));
+            ConfigUtils.setProperty(com.bankflow.config.AppConfig.FREQUENT_TRANSACTION_THRESHOLD,
+                    String.valueOf(frequentTransactionThreshold));
+            ConfigUtils.setProperty(com.bankflow.config.AppConfig.FUND_FLOW_ANCHOR_THRESHOLD,
+                    String.valueOf((long) anchorThreshold));
+            ConfigUtils.setProperty("fundflow.trace.depth", String.valueOf(traceDepth));
+        } catch (java.io.IOException e) {
+            log.warn("分析参数保存到 application.properties 失败: " + e.getMessage());
         }
     }
 
@@ -1497,7 +1519,10 @@ public class BankFlowUI extends JFrame implements AnalysisView {
     }
 
     public static void main(String[] args) {
+        com.bankflow.util.TimingLogger.start("main.startup");
         SwingUtilities.invokeLater(() -> {
+            com.bankflow.util.TimingLogger.stop("main.startup");
+            com.bankflow.util.TimingLogger.start("ui.init");
             try {
                 com.bankflow.ui.theme.AppTheme.setup();
             } catch (Exception e) {
@@ -1509,6 +1534,16 @@ public class BankFlowUI extends JFrame implements AnalysisView {
                 }
             }
             BankFlowUI ui = new BankFlowUI();
+            // 窗口首次显示时输出 firstPaint
+            ui.addComponentListener(new java.awt.event.ComponentAdapter() {
+                @Override
+                public void componentShown(java.awt.event.ComponentEvent e) {
+                    com.bankflow.util.TimingLogger.stop("ui.init");
+                    com.bankflow.util.TimingLogger.stop("firstPaint");
+                    ui.removeComponentListener(this);
+                }
+            });
+            com.bankflow.util.TimingLogger.start("firstPaint");
             ui.setVisible(true);
         });
     }
