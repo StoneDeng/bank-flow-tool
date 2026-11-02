@@ -37,6 +37,7 @@ public final class UIConstants {
     public static final Color RISK_HIGH_BG   = new Color(255, 240, 232);  // 高风险底色
     public static final Color RISK_SEVERE_FG = new Color(198, 40, 40);    // 极高风险文字
     public static final Color RISK_SEVERE_BG = new Color(253, 236, 236);  // 极高风险底色
+    public static final Color RISK_ORANGE    = new Color(255, 120, 63);   // 4 级严重 / 高风险橙红（原散在 getSeverityColor/getRiskLevelColor 内联）
 
     // ===================== 语义色：现金 / 资金方向 =====================
     public static final Color CASH_FG      = new Color(114, 46, 209);    // 现金标记文字
@@ -74,6 +75,25 @@ public final class UIConstants {
     public static final Color STAR_DEEP_RED = new Color(183, 28, 28);    // 5 星
     public static final Color STAR_DARK_RED = new Color(120, 0, 0);      // 6 星
 
+    // ===================== 语义色：高亮 / 命中 / 核查标注（汇总流水、碰撞分析） =====================
+    public static final Color HIGHLIGHT_PENETRATE_BG = new Color(255, 235, 156); // 穿透高亮（汇总流水）
+    public static final Color HIGHLIGHT_SEARCH_BG    = new Color(187, 222, 251); // 条件搜索高亮 #BBDEFB
+    public static final Color HIGHLIGHT_LATEST_BG    = new Color(255, 215, 64);  // 最新追踪步骤（金黄）
+    public static final Color DANGER_BG              = new Color(255, 235, 238); // 浅红底 #FFEBEE：异常高/极高行底、重点标注、单项转账标记
+    public static final Color ANOMALY_LOW_BG         = new Color(255, 253, 231); // 低风险行底 #FFFDE7
+    public static final Color COLLISION_HIT_BG       = new Color(253, 236, 234); // 碰撞命中行底
+    public static final Color COLLISION_HIT_BORDER   = new Color(255, 205, 210); // 命中卡片描边
+    public static final Color DIVIDER_DARK           = new Color(200, 200, 200); // 自绘分割线（比 BORDER_COLOR 深）
+
+    // ===================== 语义色：关系类型 / 统计卡片配色 =====================
+    public static final Color RELATION_ORANGE  = new Color(255, 112, 67);  // 关系类型-深橙
+    public static final Color RELATION_PINK    = new Color(233, 30, 99);   // 关系类型-粉（兼重要标记字色）
+    public static final Color RELATION_TEAL    = new Color(0, 150, 136);   // 关系类型-青
+    public static final Color RELATION_MARK_BG = new Color(255, 236, 240); // 重要标记行底
+    public static final Color STAT_BLUE        = new Color(33, 150, 243);  // 房产统计卡
+    public static final Color WITHDRAW_COLOR   = new Color(134, 100, 180); // 取现异常统计紫
+    public static final Color WARNING_DARK     = new Color(180, 83, 9);    // 深色警告文字
+
     // ===================== 背景色层级 =====================
     public static final Color APP_BACKGROUND  = new Color(245, 245, 245); // 页面背景 #F5F5F5
     public static final Color CARD_BG         = Color.WHITE;              // 卡片背景
@@ -92,6 +112,12 @@ public final class UIConstants {
     public static final Color BORDER_COLOR  = new Color(217, 217, 217); // 默认描边 #D9D9D9
     public static final Color BORDER_LIGHT  = new Color(240, 240, 240); // 浅描边/分割线 #F0F0F0
     public static final Color DIVIDER_COLOR = BORDER_LIGHT;
+
+    // 核查标注状态底色（值复用现有色板，按语义独立命名）
+    public static final Color ANNOTATION_VERIFIED_BG  = MONEY_IN_BG;   // 已核实（浅绿）
+    public static final Color ANNOTATION_ATTENTION_BG = TAG_ORANGE_BG; // 关注（浅橙）
+    public static final Color ANNOTATION_KEY_BG       = DANGER_BG;     // 重点（浅红）
+    public static final Color ANNOTATION_EXCLUDED_BG  = BORDER_LIGHT;  // 排除（浅灰）
 
     // ===================== 表格样式（Ant 风格：浅灰表头、斑马纹、蓝色选中） =====================
     public static final Color TABLE_HEADER_BG    = new Color(250, 250, 250); // 表头底 #FAFAFA
@@ -190,7 +216,7 @@ public final class UIConstants {
     public static Color getSeverityColor(int severity) {
         switch (severity) {
             case 5: return DANGER_COLOR;
-            case 4: return new Color(255, 120, 63);
+            case 4: return RISK_ORANGE;
             case 3: return WARNING_COLOR;
             case 2: return SUCCESS_COLOR;
             default: return TEXT_PRIMARY;
@@ -202,7 +228,7 @@ public final class UIConstants {
         if (level.contains("极高") || level.contains("CRITICAL") || level.contains("SEVERE")) {
             return DANGER_COLOR;
         } else if (level.contains("高") || level.contains("HIGH")) {
-            return new Color(255, 120, 63);
+            return RISK_ORANGE;
         } else if (level.contains("中") || level.contains("MEDIUM")) {
             return WARNING_COLOR;
         } else {
