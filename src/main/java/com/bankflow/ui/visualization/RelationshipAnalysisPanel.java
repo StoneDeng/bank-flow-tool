@@ -29,7 +29,7 @@ public class RelationshipAnalysisPanel extends JPanel {
     private static final String[] REL_TYPES = {"工资收入", "金融理财", "贷款还款", "生活缴费", "日常消费", "医疗教育", "第三方支付", "其他交易"};
     private static final Color[] REL_TYPE_COLORS = {
             SUCCESS_COLOR, UIConstants.TAG_PURPLE_FG, WARNING_COLOR, INFO_COLOR,
-            new Color(255, 112, 67), new Color(233, 30, 99), new Color(0, 150, 136), TEXT_SECONDARY};
+            UIConstants.RELATION_ORANGE, UIConstants.RELATION_PINK, UIConstants.RELATION_TEAL, TEXT_SECONDARY};
 
     /** KPI 卡点击筛选：null = 全部，否则为 REL_TYPES 之一 */
     private String typeFilter;
@@ -175,11 +175,11 @@ public class RelationshipAnalysisPanel extends JPanel {
                 // 亲密标记行：粉红底（在 applyRiskRowStyle 斑马纹之上额外覆盖）
                 if (!isSelected) {
                     String im = (String) table.getValueAt(row, 7);
-                    if (im != null && !im.isEmpty()) setBackground(new Color(255, 236, 240));
+                    if (im != null && !im.isEmpty()) setBackground(UIConstants.RELATION_MARK_BG);
                 }
                 // 特定列覆盖
                 if (column == 4) { String nf = (String) value; if (nf != null && nf.contains("-")) setForeground(DANGER_COLOR); else if (nf != null && !"¥0".equals(nf)) setForeground(SUCCESS_COLOR); }
-                if (column == 7) { String m = (String) value; if (m != null && !m.isEmpty()) { setForeground(new Color(233, 30, 99)); setFont(SMALL_BOLD_FONT); } }
+                if (column == 7) { String m = (String) value; if (m != null && !m.isEmpty()) { setForeground(UIConstants.RELATION_PINK); setFont(SMALL_BOLD_FONT); } }
                 setBorder(BorderFactory.createEmptyBorder(5, 10, 5, 10)); return this;
             }
         });
