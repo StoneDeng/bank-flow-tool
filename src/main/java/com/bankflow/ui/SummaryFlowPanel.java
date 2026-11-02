@@ -175,14 +175,25 @@ public class SummaryFlowPanel extends JPanel {
         // 默认 vgap=0：NORTH 的追踪摘要标签隐藏时不会多出一条空行；显示追踪时再动态加回
         summaryFilterContainer = new JPanel(new BorderLayout(0, 0));
         summaryFilterContainer.setOpaque(false);
-        // 独立构造：不依赖 createFilterGroup，避免 TabUIHelper 共享方法变动影响这里
-        JPanel filterGroupPanel = new JPanel(new FlowLayout(FlowLayout.LEFT, 10, 4));
+        // 独立构造：不依赖 createFilterGroup，避免 TabUIHelper 共享方法变动影响这里。
+        // 外层 BorderLayout + 内层 FlowLayout：统计标签固定在行尾（EAST），
+        // 窗口再窄也不会被 FlowLayout 挤到下一行
+        JPanel filterGroupPanel = new JPanel(new BorderLayout(8, 0));
         filterGroupPanel.setBackground(UIConstants.SECTION_BG);
         filterGroupPanel.setBorder(BorderFactory.createCompoundBorder(
             new com.bankflow.ui.theme.RoundedLineBorder(BORDER_LIGHT, UIConstants.RADIUS_SM),
             BorderFactory.createEmptyBorder(4, UIConstants.SPACING_MD, 4, UIConstants.SPACING_MD)
         ));
-        JPanel filterPanel = filterGroupPanel;
+        JPanel filterPanel = new JPanel(new FlowLayout(FlowLayout.LEFT, 10, 0));
+        filterPanel.setOpaque(false);
+        filterGroupPanel.add(filterPanel, BorderLayout.CENTER);
+
+        // 筛选金额统计标签（纯文字，固定在高亮条件行行尾，不换行、无底色）
+        summaryStatsLabel = new JLabel("");
+        summaryStatsLabel.setFont(SMALL_FONT);
+        summaryStatsLabel.setForeground(new Color(25, 118, 210));
+        summaryStatsLabel.setVisible(false);
+        filterGroupPanel.add(summaryStatsLabel, BorderLayout.EAST);
 
         filterPanel.add(new JLabel("关键词：") {{ setFont(LABEL_FONT); }});
         summaryKeywordField = new JTextField(12);
@@ -228,18 +239,6 @@ public class SummaryFlowPanel extends JPanel {
         clearBtn.addActionListener(e -> clearSummaryFilters());
         filterPanel.add(clearBtn);
 
-        // 筛选金额统计标签（放在高亮条件行末尾）
-        summaryStatsLabel = new JLabel("");
-        summaryStatsLabel.setFont(LABEL_FONT);
-        summaryStatsLabel.setForeground(new Color(25, 118, 210));
-        summaryStatsLabel.setOpaque(true);
-        summaryStatsLabel.setBackground(new Color(232, 245, 233));
-        summaryStatsLabel.setBorder(BorderFactory.createCompoundBorder(
-            new com.bankflow.ui.theme.RoundedLineBorder(new Color(200, 230, 201), UIConstants.RADIUS_SM),
-            BorderFactory.createEmptyBorder(4, UIConstants.SPACING_MD, 4, UIConstants.SPACING_MD)));
-        summaryStatsLabel.setVisible(false);
-        filterPanel.add(summaryStatsLabel);
-
         summaryFilterContainer.add(filterGroupPanel, BorderLayout.CENTER);
 
         // 追踪路径摘要标签（位于高亮条件框上方）
@@ -274,7 +273,7 @@ public class SummaryFlowPanel extends JPanel {
             }
         };
         summaryFlowTable.setFont(LABEL_FONT);
-        summaryFlowTable.setRowHeight(32);
+        summaryFlowTable.setRowHeight(UIConstants.TABLE_ROW_HEIGHT);
         summaryFlowTable.setAutoResizeMode(JTable.AUTO_RESIZE_OFF);
         summaryFlowTable.setSelectionMode(ListSelectionModel.SINGLE_SELECTION);
 
@@ -306,7 +305,7 @@ public class SummaryFlowPanel extends JPanel {
         header.setBackground(TABLE_HEADER_BG);
         header.setForeground(TABLE_HEADER_FG);
         header.setReorderingAllowed(false);
-        header.setPreferredSize(new Dimension(header.getPreferredSize().width, 36));
+        header.setPreferredSize(new Dimension(header.getPreferredSize().width, UIConstants.TABLE_HEADER_HEIGHT));
         summaryFlowTable.setShowVerticalLines(false);
         summaryFlowTable.setShowHorizontalLines(true);
         summaryFlowTable.setGridColor(UIConstants.TABLE_GRID_COLOR);
@@ -386,8 +385,10 @@ public class SummaryFlowPanel extends JPanel {
 
     /**
      * 整行贴合：让主表格视口高度始终为行高（含行间距）的整数倍。
-     * 不足一行的零头皮像素转成滚动区底部空边距（白色，与卡片融为一体），
-     * 任何窗口尺寸下底部都不会漏出半行。
+     * 不足一行的零头皮像素用视口边框吸收（贴在最后一行之下、水平滚动条之上），
+     * 任何窗口尺寸下底部都不会漏出半行；
+     * 不能加在 JScrollPane 外边框上——那样空白会落在滚动条与卡片底边之间，
+     * 在表格和底部高亮定位行之间多出一条"空行"。
      */
     private void snapSummaryTableToWholeRows() {
         if (summaryMainScroll == null || summaryFlowTable == null) return;
@@ -396,13 +397,13 @@ public class SummaryFlowPanel extends JPanel {
                 + Math.max(1, summaryFlowTable.getIntercellSpacing().height);
         int hbarHeight = summaryMainScroll.getHorizontalScrollBar().isVisible()
                 ? summaryMainScroll.getHorizontalScrollBar().getHeight() : 0;
-        // 外层分配给滚动区的总高度（不随自身底部边距变化），据此迭代可稳定收敛
+        // 外层分配给滚动区的总高度（不随视口边框变化），据此迭代可稳定收敛
         int total = viewport.getHeight() + hbarHeight + summaryRowSnapBottom;
         if (total <= 0) return;
         int target = total % rowPitch;
         if (target == summaryRowSnapBottom) return;
         summaryRowSnapBottom = target;
-        summaryMainScroll.setBorder(target > 0
+        viewport.setBorder(target > 0
                 ? BorderFactory.createEmptyBorder(0, 0, target, 0) : null);
     }
 

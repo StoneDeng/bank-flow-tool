@@ -70,8 +70,8 @@ public final class UIComponents {
             super(text);
             this.style = style;
             setFont(UIConstants.CHINESE_FONT.deriveFont(Font.PLAIN, 13f));
+            // 保留键盘焦点能力（Tab 可达），焦点环由 paintComponent 自绘，故关闭默认焦点框
             setFocusPainted(false);
-            setFocusable(false);
             setBorderPainted(false);
             setContentAreaFilled(false);
             setCursor(Cursor.getPredefinedCursor(Cursor.HAND_CURSOR));
@@ -127,6 +127,11 @@ public final class UIComponents {
             if (style == Style.SECONDARY && isEnabled()) {
                 g2.setColor(hover ? UIConstants.PRIMARY_BORDER : UIConstants.BORDER_COLOR);
                 g2.drawRoundRect(0, 0, getWidth() - 1, getHeight() - 1, arc, arc);
+            }
+            // 键盘焦点环：蓝色 1px 内描边，与鼠标悬停态区分，保证 Tab 导航可见
+            if (isFocusOwner() && isEnabled()) {
+                g2.setColor(UIConstants.PRIMARY_COLOR);
+                g2.drawRoundRect(2, 2, getWidth() - 5, getHeight() - 5, arc, arc);
             }
 
             g2.setColor(fg);
@@ -199,15 +204,7 @@ public final class UIComponents {
         return p;
     }
 
-    /** 白色圆角卡片（柔和阴影），外层需留至少 6px 空白 */
-    public static JPanel shadowCard() {
-        JPanel p = new JPanel();
-        p.setOpaque(false);
-        p.setBorder(ShadowBorder.card());
-        return p;
-    }
-
-    /** 区块标题：蓝色竖条 + 标题（与 UIConstants.createCardHeader 同风格，圆角卡片配套） */
+    /** 区块标题：蓝色竖条 + 标题（圆角卡片配套） */
     public static JComponent sectionHeader(String title) {
         JPanel header = new JPanel(new BorderLayout());
         header.setOpaque(false);
@@ -231,10 +228,10 @@ public final class UIComponents {
     // ==================== 表格 ====================
 
     /**
-     * 应用统一的现代表格观感：30 行行高、浅灰表头、淡网格、蓝色选中
+     * 应用统一的现代表格观感：字体驱动的行高、浅灰表头、淡网格、蓝色选中
      */
     public static void styleTable(JTable table) {
-        table.setRowHeight(30);
+        table.setRowHeight(UIConstants.TABLE_ROW_HEIGHT);
         table.setFont(UIConstants.SMALL_FONT);
         table.setForeground(UIConstants.TEXT_PRIMARY);
         table.setSelectionBackground(UIConstants.TABLE_SELECTED_BG);
@@ -247,7 +244,7 @@ public final class UIComponents {
         table.setSelectionMode(javax.swing.ListSelectionModel.SINGLE_SELECTION);
 
         JTableHeader header = table.getTableHeader();
-        header.setPreferredSize(new Dimension(header.getPreferredSize().width, 38));
+        header.setPreferredSize(new Dimension(header.getPreferredSize().width, UIConstants.TABLE_HEADER_HEIGHT));
         header.setDefaultRenderer(new ModernHeaderRenderer());
         header.setReorderingAllowed(false);
 

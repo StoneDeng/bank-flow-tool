@@ -1943,7 +1943,7 @@ public class ResumeTimelineTab extends JPanel {
         JTable table = new JTable(model);
         table.setAutoCreateRowSorter(false);
         UIComponents.styleTable(table);
-        table.setRowHeight(30);
+        table.setRowHeight(UIConstants.TABLE_ROW_HEIGHT);
         int[] widths = {280, 70, 130, 130};
         for (int i = 0; i < widths.length; i++) {
             table.getColumnModel().getColumn(i).setPreferredWidth(widths[i]);
@@ -2065,7 +2065,7 @@ public class ResumeTimelineTab extends JPanel {
         JTable table = new JTable(model);
         table.setAutoCreateRowSorter(false);
         UIComponents.styleTable(table);
-        table.setRowHeight(28);
+        table.setRowHeight(UIConstants.TABLE_ROW_HEIGHT);
         int[] widths = {150, 200, 50, 120, 260};
         for (int i = 0; i < widths.length; i++) {
             table.getColumnModel().getColumn(i).setPreferredWidth(widths[i]);
@@ -2283,7 +2283,7 @@ public class ResumeTimelineTab extends JPanel {
         JTable table = new JTable(model);
         table.setAutoCreateRowSorter(false);
         UIComponents.styleTable(table);
-        table.setRowHeight(32);
+        table.setRowHeight(UIConstants.TABLE_ROW_HEIGHT);
         int[] widths = {142, 112, 56, 180, 140, 92, 56};
         for (int i = 0; i < widths.length; i++) {
             table.getColumnModel().getColumn(i).setPreferredWidth(widths[i]);

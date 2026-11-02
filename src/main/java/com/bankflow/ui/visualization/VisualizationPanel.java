@@ -43,6 +43,16 @@ public class VisualizationPanel extends JPanel {
     /** 顶层页签「综合概览」索引：跨面板双击穿透跳转后的统一落点 */
     private static final int OVERVIEW_TAB_INDEX = 0;
 
+    // 三态容器：空状态 / 分析中 / 页签内容
+    private static final String CARD_EMPTY = "empty";
+    private static final String CARD_LOADING = "loading";
+    private static final String CARD_TABS = "tabs";
+    private final CardLayout cardLayout = new CardLayout();
+    private final JPanel cardHost = new JPanel(cardLayout);
+    /** 是否已有分析数据（决定分析结束后回到页签还是空状态） */
+    private boolean hasData = false;
+    private boolean analyzing = false;
+
     /** 碰撞分析页签（作为关联人员分析的子页签） */
     private CollisionAnalysisTab getCollisionTab() {
         return relatedPersonAnalysisTab.getCollisionAnalysisTab();
@@ -137,7 +147,12 @@ public class VisualizationPanel extends JPanel {
         // 柜员碰撞明细双击 → 银行流水分析页签的汇总流水定位
         relatedPersonAnalysisTab.setTellerPenetrateCallback(row -> bankFlowAnalysisTab.penetrateSummary(row));
 
-        add(tabbedPane, BorderLayout.CENTER);
+        // 三态容器：空状态 → 分析中 → 页签内容，避免首次打开面对一排空页签
+        cardHost.setOpaque(false);
+        cardHost.add(buildEmptyStatePanel(), CARD_EMPTY);
+        cardHost.add(buildLoadingPanel(), CARD_LOADING);
+        cardHost.add(tabbedPane, CARD_TABS);
+        add(cardHost, BorderLayout.CENTER);
 
         // 页签切换时触发延迟刷新
         tabbedPane.addChangeListener(e -> {
@@ -152,6 +167,88 @@ public class VisualizationPanel extends JPanel {
                 refreshVisibleTab();
             }
         });
+    }
+
+    // ==================== 空状态 / 加载态 ====================
+
+    /** 空状态：居中引导文案，首次使用或清空数据后显示 */
+    private JPanel buildEmptyStatePanel() {
+        JPanel wrapper = new JPanel(new GridBagLayout());
+        wrapper.setOpaque(false);
+
+        JPanel box = new JPanel();
+        box.setLayout(new BoxLayout(box, BoxLayout.Y_AXIS));
+        box.setOpaque(false);
+
+        JLabel title = new JLabel("尚未加载数据");
+        title.setFont(UIConstants.TITLE_FONT);
+        title.setForeground(UIConstants.TEXT_PRIMARY);
+        title.setAlignmentX(Component.CENTER_ALIGNMENT);
+
+        JLabel hint = new JLabel("点击左侧「加载数据」选择流水目录，分析完成后在此查看结果");
+        hint.setFont(UIConstants.LABEL_FONT);
+        hint.setForeground(UIConstants.TEXT_PLACEHOLDER);
+        hint.setAlignmentX(Component.CENTER_ALIGNMENT);
+
+        box.add(title);
+        box.add(Box.createVerticalStrut(UIConstants.SPACING_SM));
+        box.add(hint);
+        wrapper.add(box);
+        return wrapper;
+    }
+
+    /** 加载态：不定进度条 + 提示文案，分析进行中显示 */
+    private JPanel buildLoadingPanel() {
+        JPanel wrapper = new JPanel(new GridBagLayout());
+        wrapper.setOpaque(false);
+
+        JPanel box = new JPanel();
+        box.setLayout(new BoxLayout(box, BoxLayout.Y_AXIS));
+        box.setOpaque(false);
+
+        JLabel label = new JLabel("正在处理数据，请稍候…");
+        label.setFont(UIConstants.LABEL_FONT);
+        label.setForeground(UIConstants.TEXT_SECONDARY);
+        label.setAlignmentX(Component.CENTER_ALIGNMENT);
+
+        JProgressBar bar = new JProgressBar();
+        bar.setIndeterminate(true);
+        bar.setBorderPainted(false);
+        bar.setPreferredSize(new Dimension(220, 6));
+        bar.setAlignmentX(Component.CENTER_ALIGNMENT);
+
+        box.add(label);
+        box.add(Box.createVerticalStrut(UIConstants.SPACING_MD));
+        box.add(bar);
+        wrapper.add(box);
+        return wrapper;
+    }
+
+    /** 空状态 / 页签内容切换：无数据时显示引导，有数据时显示页签 */
+    public void setEmptyState(boolean empty) {
+        if (empty) {
+            hasData = false;
+            analyzing = false;
+            cardLayout.show(cardHost, CARD_EMPTY);
+        } else if (!analyzing) {
+            cardLayout.show(cardHost, CARD_TABS);
+        }
+        cardHost.revalidate();
+        cardHost.repaint();
+    }
+
+    /** 处理中状态：true 显示加载态，false 按是否有数据回到页签或空状态 */
+    public void setAnalyzing(boolean analyzing) {
+        this.analyzing = analyzing;
+        if (analyzing) {
+            cardLayout.show(cardHost, CARD_LOADING);
+        } else if (hasData) {
+            cardLayout.show(cardHost, CARD_TABS);
+        } else {
+            cardLayout.show(cardHost, CARD_EMPTY);
+        }
+        cardHost.revalidate();
+        cardHost.repaint();
     }
 
     // ==================== 公共API（保持与BankFlowUI的兼容性） ====================
@@ -210,6 +307,7 @@ public class VisualizationPanel extends JPanel {
         pendingGlobalTransactions = null;
         pendingSubjectTransactions = null;
         pendingHeaders = null;
+        setEmptyState(true);
     }
 
     public void updateCharts(
@@ -265,6 +363,11 @@ public class VisualizationPanel extends JPanel {
         if (companyTabActive && pendingTargetPerson != null && pendingGlobalTransactions != null) {
             companyAnalysisTab.setFundFlowSource(pendingGlobalTransactions, pendingTargetPerson);
         }
+
+        // 数据已到：退出加载态，切回页签内容
+        hasData = true;
+        analyzing = false;
+        cardLayout.show(cardHost, CARD_TABS);
 
         // 只刷新当前可见的页签
         refreshVisibleTab();

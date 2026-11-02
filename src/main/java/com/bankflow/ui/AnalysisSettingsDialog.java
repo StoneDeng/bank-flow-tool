@@ -22,12 +22,6 @@ public class AnalysisSettingsDialog extends JDialog {
 
     private boolean confirmed = false;
 
-    private static final Color PRIMARY_COLOR = new Color(49, 108, 247);
-    private static final Color PRIMARY_DARK = new Color(30, 60, 138);
-    private static final Color TEXT_COLOR = new Color(33, 33, 33);
-    private static final Color LIGHT_TEXT_COLOR = new Color(108, 108, 108);
-    private static final Color BORDER_COLOR = new Color(224, 224, 224);
-
     public AnalysisSettingsDialog(JFrame parent) {
         super(parent, "参数设置", true);
         initComponents();
@@ -40,13 +34,13 @@ public class AnalysisSettingsDialog extends JDialog {
     private void initComponents() {
         // 外层容器，居中显示内容
         JPanel outerPanel = new JPanel(new GridBagLayout());
-        outerPanel.setBackground(Color.WHITE);
+        outerPanel.setBackground(UIConstants.CARD_BG);
         outerPanel.setBorder(new EmptyBorder(20, 30, 20, 30));
 
         // 内层内容
         JPanel contentPanel = new JPanel();
         contentPanel.setLayout(new BoxLayout(contentPanel, BoxLayout.Y_AXIS));
-        contentPanel.setBackground(Color.WHITE);
+        contentPanel.setBackground(UIConstants.CARD_BG);
 
         // 异常交易参数
         contentPanel.add(createSectionTitle("异常交易检测"));
@@ -67,7 +61,7 @@ public class AnalysisSettingsDialog extends JDialog {
 
         // 按钮
         JPanel btnPanel = new JPanel(new FlowLayout(FlowLayout.CENTER, 12, 0));
-        btnPanel.setBackground(Color.WHITE);
+        btnPanel.setBackground(UIConstants.CARD_BG);
 
         JButton resetBtn = createButton("恢复默认", false, false);
         resetBtn.addActionListener(e -> loadDefaults());
@@ -126,7 +120,7 @@ public class AnalysisSettingsDialog extends JDialog {
 
     private JPanel createRow(String labelText, String defaultValue, String unit, String fieldName) {
         JPanel row = new JPanel(new FlowLayout(FlowLayout.CENTER, 8, 4));
-        row.setBackground(Color.WHITE);
+        row.setBackground(UIConstants.CARD_BG);
         row.setAlignmentX(Component.CENTER_ALIGNMENT);
         row.setMaximumSize(new Dimension(Integer.MAX_VALUE, 38));
 

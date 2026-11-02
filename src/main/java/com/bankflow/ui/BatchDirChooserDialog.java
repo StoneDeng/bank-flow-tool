@@ -58,7 +58,7 @@ public class BatchDirChooserDialog extends JDialog {
         dirList.setFont(UIConstants.SMALL_FONT);
         dirList.setForeground(UIConstants.TEXT_PRIMARY);
         dirList.setSelectionMode(ListSelectionModel.SINGLE_SELECTION);
-        dirList.setFixedCellHeight(30);
+        dirList.setFixedCellHeight(UIConstants.LIST_CELL_HEIGHT);
         dirList.setBackground(UIConstants.CARD_BG);
         JScrollPane listScroll = new JScrollPane(dirList);
         listScroll.setBorder(BorderFactory.createCompoundBorder(

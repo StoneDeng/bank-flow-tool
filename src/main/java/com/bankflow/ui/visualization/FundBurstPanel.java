@@ -524,7 +524,7 @@ public class FundBurstPanel extends JPanel {
 
     private void styleTable(JTable table, DefaultTableCellRenderer renderer) {
         table.setFont(UIConstants.SMALL_FONT);
-        table.setRowHeight(30);
+        table.setRowHeight(UIConstants.TABLE_ROW_HEIGHT);
         table.setShowVerticalLines(false);
         table.setGridColor(UIConstants.BORDER_LIGHT);
         table.setSelectionBackground(UIConstants.PRIMARY_LIGHT);
@@ -536,7 +536,7 @@ public class FundBurstPanel extends JPanel {
         header.setBackground(UIConstants.TABLE_HEADER_BG);
         header.setForeground(UIConstants.TABLE_HEADER_FG);
         header.setReorderingAllowed(false);
-        header.setPreferredSize(new Dimension(header.getPreferredSize().width, 36));
+        header.setPreferredSize(new Dimension(header.getPreferredSize().width, UIConstants.TABLE_HEADER_HEIGHT));
         table.setDefaultRenderer(Object.class, renderer);
     }
 

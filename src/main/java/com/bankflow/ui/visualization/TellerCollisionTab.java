@@ -2,6 +2,7 @@ package com.bankflow.ui.visualization;
 
 import com.bankflow.model.TransactionRecord;
 import com.bankflow.ui.UIConstants;
+import com.bankflow.ui.theme.RoundedLineBorder;
 
 import javax.swing.*;
 import javax.swing.table.DefaultTableCellRenderer;
@@ -75,39 +76,37 @@ public class TellerCollisionTab extends JPanel {
         setBorder(BorderFactory.createEmptyBorder(UIConstants.SPACING_MD, UIConstants.SPACING_MD,
                 UIConstants.SPACING_MD, UIConstants.SPACING_MD));
 
+        // 标题行：与地址碰撞页签一致的分区标题（左侧竖线），右侧放统计摘要
         JPanel header = new JPanel(new BorderLayout(0, 4));
         header.setOpaque(false);
-        JLabel title = new JLabel("现金柜员碰撞");
-        title.setFont(SUBTITLE_FONT);
-        title.setForeground(TEXT_PRIMARY);
+
+        JComponent titleHeader = com.bankflow.ui.theme.UIComponents.sectionHeader("现金柜员碰撞");
         summaryLabel.setFont(CAPTION_FONT);
         summaryLabel.setForeground(TEXT_SECONDARY);
+        summaryLabel.setBorder(BorderFactory.createEmptyBorder(0, 0, 0, UIConstants.SPACING_MD));
+        titleHeader.add(summaryLabel, BorderLayout.EAST);
+        header.add(titleHeader, BorderLayout.NORTH);
+
+        // 提示只在异常/空数据时出现（正常状态不留提示行，标题保持一行）
         hintLabel.setFont(CAPTION_FONT);
         hintLabel.setForeground(TEXT_SECONDARY);
-
-        JPanel titleRow = new JPanel(new BorderLayout());
-        titleRow.setOpaque(false);
-        titleRow.add(title, BorderLayout.WEST);
-        titleRow.add(summaryLabel, BorderLayout.EAST);
-        header.add(titleRow, BorderLayout.NORTH);
+        hintLabel.setVisible(false);
         header.add(hintLabel, BorderLayout.SOUTH);
         add(header, BorderLayout.NORTH);
 
         collisionModel = new DefaultTableModel(
-                new String[]{"网点", "柜员号", "本主体笔数", "本主体金额",
-                        "其他主体（笔数 / 金额）", "对方笔数合计", "时间范围（本主体 | 对方）"}, 0) {
+                new String[]{"网点", "柜员号", "本主体（笔数 / 金额）",
+                        "其他主体（笔数 / 金额）", "时间范围（本主体 | 对方）"}, 0) {
             @Override public boolean isCellEditable(int row, int column) { return false; }
         };
         collisionTable = new JTable(collisionModel);
         styleDataTable(collisionTable);
         collisionTable.setAutoResizeMode(JTable.AUTO_RESIZE_ALL_COLUMNS);
-        collisionTable.getColumnModel().getColumn(0).setPreferredWidth(200);
-        collisionTable.getColumnModel().getColumn(1).setPreferredWidth(80);
-        collisionTable.getColumnModel().getColumn(2).setPreferredWidth(80);
-        collisionTable.getColumnModel().getColumn(3).setPreferredWidth(100);
-        collisionTable.getColumnModel().getColumn(4).setPreferredWidth(320);
-        collisionTable.getColumnModel().getColumn(5).setPreferredWidth(90);
-        collisionTable.getColumnModel().getColumn(6).setPreferredWidth(220);
+        collisionTable.getColumnModel().getColumn(0).setPreferredWidth(150); // 网点
+        collisionTable.getColumnModel().getColumn(1).setPreferredWidth(60);  // 柜员号
+        collisionTable.getColumnModel().getColumn(2).setPreferredWidth(110); // 本主体
+        collisionTable.getColumnModel().getColumn(3).setPreferredWidth(270); // 其他主体
+        collisionTable.getColumnModel().getColumn(4).setPreferredWidth(330); // 时间范围
         collisionTable.setDefaultRenderer(Object.class, new DefaultTableCellRenderer() {
             @Override
             public Component getTableCellRendererComponent(JTable table, Object value, boolean isSelected,
@@ -125,7 +124,7 @@ public class TellerCollisionTab extends JPanel {
                     setFont(table.getFont().deriveFont(Font.BOLD));
                 } else {
                     setBackground(row % 2 == 0 ? Color.WHITE : TABLE_ROW_ALT_BG);
-                    setForeground(column == 5 ? DANGER_COLOR : TEXT_PRIMARY);
+                    setForeground(TEXT_PRIMARY);
                     setFont(table.getFont());
                 }
                 setToolTipText(hitDates != null
@@ -206,19 +205,14 @@ public class TellerCollisionTab extends JPanel {
             }
         });
 
-        JLabel detailTitle = new JLabel("该柜员的现金交易明细");
-        detailTitle.setFont(LABEL_FONT);
-        detailTitle.setForeground(TEXT_SECONDARY);
-        JPanel detailPanel = new JPanel(new BorderLayout(0, 4));
-        detailPanel.setOpaque(false);
-        detailPanel.add(detailTitle, BorderLayout.NORTH);
-        detailPanel.add(createStyledScrollPane(detailTable), BorderLayout.CENTER);
+        // 上下两个列表各包一张白色圆角卡（与企业画像「资金爆发期」页签一致）
+        JPanel topCard = buildCard("柜员碰撞一览", wrap(collisionTable));
+        JPanel bottomCard = buildCard("现金交易明细", wrap(detailTable));
 
-        JSplitPane split = new JSplitPane(JSplitPane.VERTICAL_SPLIT,
-                createStyledScrollPane(collisionTable), detailPanel);
+        JSplitPane split = new JSplitPane(JSplitPane.VERTICAL_SPLIT, topCard, bottomCard);
         split.setResizeWeight(0.55);
         split.setBorder(null);
-        split.setDividerSize(4);
+        split.setDividerSize(6);
         split.setBackground(PAGE_BG);
         add(split, BorderLayout.CENTER);
 
@@ -237,7 +231,7 @@ public class TellerCollisionTab extends JPanel {
             index = null;
             indexSource = null;
             clear();
-            hintLabel.setText("暂无流水数据");
+            setHint("暂无流水数据");
             return;
         }
         if (index != null && indexSource == globalRecords) {
@@ -266,14 +260,20 @@ public class TellerCollisionTab extends JPanel {
         collisionModel.setRowCount(0);
         detailModel.setRowCount(0);
         summaryLabel.setText("");
-        hintLabel.setText("");
+        setHint("");
+    }
+
+    /** 设置提示文字；空文字时隐藏该行，让标题保持一行 */
+    private void setHint(String text) {
+        hintLabel.setText(text != null ? text : "");
+        hintLabel.setVisible(!hintLabel.getText().isEmpty());
     }
 
     private void startBuild(final List<TransactionRecord> records) {
         if (worker != null && !worker.isDone()) {
             worker.cancel(true);
         }
-        hintLabel.setText("正在扫描全量现金交易…");
+        setHint("正在扫描全量现金交易…");
         summaryLabel.setText("");
         buildError = null;
         collisionModel.setRowCount(0);
@@ -373,20 +373,16 @@ public class TellerCollisionTab extends JPanel {
             }
 
             StringBuilder othersText = new StringBuilder();
-            int othersCount = 0;
-            BigDecimal othersAmount = BigDecimal.ZERO;
             LocalDateTime othersFirst = null, othersLast = null;
             int shown = 0, otherPersons = 0;
             for (Map.Entry<String, List<TransactionRecord>> entry : byPerson.entrySet()) {
                 if (entry.getKey().equals(targetKey)) continue;
                 otherPersons++;
                 List<TransactionRecord> recs = entry.getValue();
-                othersCount += recs.size();
                 BigDecimal amount = BigDecimal.ZERO;
                 for (TransactionRecord r : recs) {
                     if (r.amount != null) {
                         amount = amount.add(r.amount.abs());
-                        othersAmount = othersAmount.add(r.amount.abs());
                     }
                     if (r.time != null) {
                         if (othersFirst == null || r.time.isBefore(othersFirst)) othersFirst = r.time;
@@ -447,28 +443,26 @@ public class TellerCollisionTab extends JPanel {
 
             rowKeys.add(key);
             collisionModel.addRow(new Object[]{
-                    branch, teller, mine.size(), formatAmountForDisplay(mineAmount),
-                    othersText.toString(), othersCount, timeRange
+                    branch, teller,
+                    mine.size() + "笔 / " + formatAmountForDisplay(mineAmount),
+                    othersText.toString(),
+                    timeRange
             });
         }
 
         if (buildError != null) {
             summaryLabel.setText("");
-            hintLabel.setText("柜员号索引构建失败：" + buildError);
+            setHint("柜员号索引构建失败：" + buildError);
         } else if (index.isEmpty()) {
             summaryLabel.setText("");
-            hintLabel.setText("当前数据不含「交易柜员号」字段（农行批量查询不返回该列），无法做柜员碰撞");
+            setHint("当前数据不含「交易柜员号」字段（农行批量查询不返回该列），无法做柜员碰撞");
         } else if (targetTellerGroups == 0) {
             summaryLabel.setText("目标人员带柜员号的现金交易：0");
-            hintLabel.setText("目标人员没有可用的现金存取现柜员号，或该主体主要走转账");
+            setHint("目标人员没有可用的现金存取现柜员号，或该主体主要走转账");
         } else {
             summaryLabel.setText("目标人员涉及柜员 " + targetTellerGroups + " 个 / 与其他主体共用 " + collisionGroups + " 个"
                     + (sameDayHitGroups > 0 ? " / 同日存取 " + sameDayHitGroups + " 组（已标红）" : ""));
-            hintLabel.setText(sameDayHitGroups > 0
-                    ? "标红行：同一天本主体与其他主体经同一柜员一存一取，疑似柜台过账，建议优先核实"
-                    : (collisionGroups > 0
-                            ? "同一柜员同时服务过目标人员与其他主体，可结合柜台面签、代办等情形进一步核实"
-                            : "目标人员使用的柜员未与其他主体重叠"));
+            setHint("");
         }
     }
 
@@ -522,6 +516,44 @@ public class TellerCollisionTab extends JPanel {
             mask.merge(r.time.format(DAY), bit, (a, b) -> a | b);
         }
         return mask;
+    }
+
+    // ==================== 视觉构件 ====================
+
+    /** 表格滚动容器：圆角描边 + 白色底，与外层卡片留白形成层次 */
+    private JScrollPane wrap(JTable table) {
+        JScrollPane scroll = new JScrollPane(table);
+        scroll.setBorder(new RoundedLineBorder(UIConstants.BORDER_LIGHT, UIConstants.RADIUS_SM));
+        scroll.getViewport().setBackground(UIConstants.CARD_BG);
+        scroll.getVerticalScrollBar().setUnitIncrement(16);
+        return scroll;
+    }
+
+    /** 白色圆角卡片：左侧蓝色竖条标题 + 正文，结构对齐资金爆发期页签上下两卡 */
+    private JPanel buildCard(String titleText, JComponent body) {
+        JPanel card = new JPanel(new BorderLayout(0, UIConstants.SPACING_SM));
+        card.setBackground(UIConstants.CARD_BG);
+        card.setBorder(BorderFactory.createCompoundBorder(
+                new RoundedLineBorder(UIConstants.BORDER_LIGHT, UIConstants.RADIUS_MD),
+                BorderFactory.createEmptyBorder(10, 12, 12, 12)));
+
+        JLabel title = new JLabel(titleText);
+        title.setFont(UIConstants.SUBTITLE_FONT);
+        title.setForeground(UIConstants.TEXT_PRIMARY);
+        title.setBorder(BorderFactory.createEmptyBorder(0, UIConstants.SPACING_SM, 0, 0));
+
+        JPanel left = new JPanel(new FlowLayout(FlowLayout.LEFT, 0, 0));
+        left.setOpaque(false);
+        JLabel bar = new JLabel("  ");
+        bar.setOpaque(true);
+        bar.setBackground(UIConstants.PRIMARY_COLOR);
+        bar.setPreferredSize(new Dimension(3, 14));
+        left.add(bar);
+        left.add(title);
+
+        card.add(left, BorderLayout.NORTH);
+        card.add(body, BorderLayout.CENTER);
+        return card;
     }
 
     private static String clean(String raw) {

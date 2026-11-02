@@ -1,13 +1,9 @@
 package com.bankflow.ui;
 
 import java.awt.Color;
-import java.awt.Component;
-import java.awt.Dimension;
 import java.awt.Font;
 
 import javax.swing.BorderFactory;
-import javax.swing.JLabel;
-import javax.swing.JPanel;
 import javax.swing.border.Border;
 
 /**
@@ -88,7 +84,7 @@ public final class UIConstants {
     // ===================== 文字色层级（Ant Design 文字透明度体系） =====================
     public static final Color TEXT_PRIMARY      = new Color(20, 20, 20);    // 主文字 rgba(0,0,0,0.88)
     public static final Color TEXT_SECONDARY    = new Color(89, 89, 89);    // 次要文字 rgba(0,0,0,0.65)
-    public static final Color TEXT_PLACEHOLDER  = new Color(140, 140, 140); // 占位/辅助 rgba(0,0,0,0.45)
+    public static final Color TEXT_PLACEHOLDER  = new Color(108, 108, 108); // 占位/辅助 #6C6C6C（对白底 4.6:1，满足 WCAG AA）
     public static final Color TEXT_DISABLED     = new Color(191, 191, 191); // 禁用 rgba(0,0,0,0.25)
     public static final Color TEXT_ON_PRIMARY   = Color.WHITE;              // 蓝底上的文字
 
@@ -154,6 +150,25 @@ public final class UIConstants {
         return new Font("Dialog", Font.PLAIN, 12);
     }
 
+    // ===================== 行高（基于字体动态计算，适配高 DPI / 系统缩放） =====================
+    /**
+     * 按字体度量计算行高：字高 + 上下留白，避免写死像素在高 DPI 下文字被裁。
+     */
+    public static int computeRowHeight(Font font) {
+        return computeRowHeight(font, 14);
+    }
+
+    /** 按字体度量计算行高（自定义上下留白） */
+    public static int computeRowHeight(Font font, int verticalPadding) {
+        javax.swing.JLabel probe = new javax.swing.JLabel();
+        java.awt.FontMetrics fm = probe.getFontMetrics(font);
+        return Math.max(fm.getHeight() + verticalPadding, 26);
+    }
+
+    public static final int TABLE_ROW_HEIGHT    = computeRowHeight(SMALL_FONT);
+    public static final int TABLE_HEADER_HEIGHT = computeRowHeight(SMALL_BOLD_FONT, 18);
+    public static final int LIST_CELL_HEIGHT    = computeRowHeight(LABEL_FONT);
+
     // ===================== 工厂方法 =====================
 
     /**
@@ -168,32 +183,6 @@ public final class UIConstants {
      */
     public static Border createCardBorder(int paddingY, int paddingX) {
         return BorderFactory.createEmptyBorder(paddingY, paddingX, paddingY, paddingX);
-    }
-
-    /**
-     * 统一卡片标题栏：蓝色装饰条 + 标题文字
-     * 返回一个 JPanel，可直接 add 到卡片北部
-     */
-    public static JPanel createCardHeader(String title) {
-        JPanel header = new JPanel(new java.awt.FlowLayout(java.awt.FlowLayout.LEFT, 0, 0));
-        header.setOpaque(false);
-        header.setBorder(BorderFactory.createEmptyBorder(0, 0, SPACING_SM, 0));
-
-        // 蓝色装饰条
-        JLabel decorator = new JLabel("  ");
-        decorator.setOpaque(true);
-        decorator.setBackground(PRIMARY_COLOR);
-        decorator.setPreferredSize(new Dimension(3, 14));
-        header.add(decorator);
-
-        // 标题文字
-        JLabel titleLabel = new JLabel(title);
-        titleLabel.setFont(SUBTITLE_FONT);
-        titleLabel.setForeground(TEXT_PRIMARY);
-        titleLabel.setBorder(BorderFactory.createEmptyBorder(0, SPACING_SM, 0, 0));
-        header.add(titleLabel);
-
-        return header;
     }
 
     // ===================== 语义颜色查询 =====================

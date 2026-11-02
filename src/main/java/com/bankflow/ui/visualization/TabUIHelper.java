@@ -154,13 +154,13 @@ public final class TabUIHelper {
      */
     public static void styleDataTable(JTable table) {
         table.setFont(LABEL_FONT);
-        table.setRowHeight(32);
+        table.setRowHeight(UIConstants.TABLE_ROW_HEIGHT);
         JTableHeader header = table.getTableHeader();
         header.setFont(SMALL_FONT.deriveFont(Font.BOLD));
         header.setBackground(UIConstants.TABLE_HEADER_BG);
         header.setForeground(UIConstants.TABLE_HEADER_FG);
         header.setReorderingAllowed(false);
-        header.setPreferredSize(new Dimension(header.getPreferredSize().width, 36));
+        header.setPreferredSize(new Dimension(header.getPreferredSize().width, UIConstants.TABLE_HEADER_HEIGHT));
         table.setShowVerticalLines(false);
         table.setShowHorizontalLines(true);
         table.setGridColor(UIConstants.TABLE_GRID_COLOR);
@@ -180,7 +180,7 @@ public final class TabUIHelper {
 
         JTable table = new JTable(tableModel);
         table.setFont(LABEL_FONT);
-        table.setRowHeight(32);
+        table.setRowHeight(UIConstants.TABLE_ROW_HEIGHT);
         table.setAutoResizeMode(JTable.AUTO_RESIZE_ALL_COLUMNS);
         table.setShowGrid(false);
         table.setIntercellSpacing(new Dimension(0, 0));

@@ -91,6 +91,131 @@ public class AddressAnalyzer {
         return s;
     }
 
+    // ==================== 碰撞用的结构化归一化 ====================
+    // 案卷实测同一处房子会有多种写法：「丰汇园2楼3门402」「丰汇园2楼3门402号」
+    // 「北京市西城区丰汇园2楼3门402号」「北京市北京市西城区丰汇园小区2号楼3单元402」
+    // 「西城区辟才胡同丰汇园2-3-402」「…二号楼三单元402室」。整串等值分组会把这些全部漏报，
+    // 这里改为确定性的「楼盘名 + 门牌数字序列」归一，不做模糊打分：
+    // 剥离行政区前缀与街巷噪声 → 中文数字转阿拉伯 → 只取楼盘名与数字序列作为 key。
+    private static final java.util.regex.Pattern NATION_PREFIX_PATTERN =
+            java.util.regex.Pattern.compile("^(中华人民共和国|中国)");
+    // 行政区前缀：省/自治区/特别行政区/自治州/市/区/县/旗（1-8 个汉字）
+    private static final java.util.regex.Pattern ADMIN_PREFIX_PATTERN =
+            java.util.regex.Pattern.compile("^([\\u4e00-\\u9fa5]{1,8}?(?:自治区|自治州|特别行政区|省|市|区|县|旗))");
+    // 街巷噪声（"辟才胡同""器材胡同"），街道名不影响门牌识别
+    private static final java.util.regex.Pattern STREET_NOISE_PATTERN =
+            java.util.regex.Pattern.compile("[\\u4e00-\\u9fa5]{1,10}(?:胡同|街道|大街|巷|弄)");
+    // 楼盘后缀（"丰汇园小区" → "丰汇园"）
+    private static final java.util.regex.Pattern COMPOUND_SUFFIX_PATTERN =
+            java.util.regex.Pattern.compile("(小区|花园|公寓|大厦|家园|新村|新城|苑|院|里)");
+    // 中文数字 + 楼层/单元结构词（"二号楼""三单元""四层"）
+    private static final java.util.regex.Pattern CN_NUM_STRUCT_PATTERN =
+            java.util.regex.Pattern.compile("([零一二三四五六七八九十百]+)(号楼|楼|单元|门|室|层|栋|幢)");
+    private static final java.util.regex.Pattern DIGIT_PATTERN =
+            java.util.regex.Pattern.compile("\\d+");
+    // 地址中的标点（对门牌识别无意义）
+    private static final java.util.regex.Pattern PUNCT_PATTERN =
+            java.util.regex.Pattern.compile("[\\u3002\\uff0c\\uff1b\\uff1a\\u3001,.;:，；：、]");
+    private static final java.util.regex.Pattern ADDRESS_LABEL_PATTERN =
+            java.util.regex.Pattern.compile("^(地址|住址|户籍地址|居住地址|通讯地址|家庭住址|现住址)[：:]");
+
+    private static final Map<String, String> CANONICAL_CACHE = new java.util.concurrent.ConcurrentHashMap<>();
+
+    /**
+     * 生成用于碰撞分组的结构化 key：楼盘名 + 门牌数字序列。
+     * <p>例：上述 6 种写法都会收敛为 {@code "丰汇园|2-3-402"}；
+     * 而「丰汇园2号楼4层3单元402」为 {@code "丰汇园|2-4-3-402"}，不会误判成同一处。
+     * <p>楼盘名或门牌数字缺失时退回整串等值（前缀 "RAW|"），避免过度合并。
+     */
+    static String canonicalAddressKey(String addr) {
+        if (addr == null) return "";
+        String cached = CANONICAL_CACHE.get(addr);
+        if (cached != null) return cached;
+
+        String s = SPACE_PATTERN.matcher(addr.trim()).replaceAll("");
+        s = BRACKET_PATTERN.matcher(s).replaceAll("");
+        s = ADDRESS_LABEL_PATTERN.matcher(s).replaceAll("");
+        s = PUNCT_PATTERN.matcher(s).replaceAll("");
+        s = NATION_PREFIX_PATTERN.matcher(s).replaceAll("");
+        s = convertChineseFloorNumbers(s);
+        // 逐段剥离行政区前缀；「小区/社区/园区」不是行政区后缀，遇到即停止
+        while (true) {
+            java.util.regex.Matcher m = ADMIN_PREFIX_PATTERN.matcher(s);
+            if (!m.find()) break;
+            String segment = m.group(1);
+            if (segment.contains("小区") || segment.contains("社区") || segment.contains("园区")) break;
+            String rest = s.substring(m.end());
+            if (rest.isEmpty()) break;
+            s = rest;
+        }
+        s = STREET_NOISE_PATTERN.matcher(s).replaceAll("");
+        s = NULL_RESIDUE_PATTERN.matcher(s).replaceAll("").trim();
+        if (s.isEmpty()) {
+            CANONICAL_CACHE.put(addr, "");
+            return "";
+        }
+
+        List<String> digits = new ArrayList<>();
+        int firstDigit = -1;
+        java.util.regex.Matcher dm = DIGIT_PATTERN.matcher(s);
+        while (dm.find()) {
+            if (firstDigit < 0) firstDigit = dm.start();
+            digits.add(dm.group());
+        }
+        String base = firstDigit >= 0 ? s.substring(0, firstDigit) : s;
+        base = COMPOUND_SUFFIX_PATTERN.matcher(base).replaceAll("").trim();
+
+        String key;
+        if (digits.isEmpty() || base.length() < 2) {
+            key = "RAW|" + s;
+        } else {
+            key = base + "|" + String.join("-", digits);
+        }
+        CANONICAL_CACHE.put(addr, key);
+        return key;
+    }
+
+    /**
+     * 把「二号楼/三单元/四层」这类中文数字门牌转成阿拉伯数字，其余文字原样保留
+     */
+    private static String convertChineseFloorNumbers(String s) {
+        java.util.regex.Matcher m = CN_NUM_STRUCT_PATTERN.matcher(s);
+        StringBuffer sb = new StringBuffer();
+        while (m.find()) {
+            int value = parseChineseNumber(m.group(1));
+            String replacement = value > 0 ? String.valueOf(value) + m.group(2) : m.group(0);
+            m.appendReplacement(sb, java.util.regex.Matcher.quoteReplacement(replacement));
+        }
+        m.appendTail(sb);
+        return sb.toString();
+    }
+
+    private static int parseChineseNumber(String cn) {
+        int total = 0;
+        int current = 0;
+        for (int i = 0; i < cn.length(); i++) {
+            char c = cn.charAt(i);
+            int digit;
+            switch (c) {
+                case '一': digit = 1; break;
+                case '二': digit = 2; break;
+                case '三': digit = 3; break;
+                case '四': digit = 4; break;
+                case '五': digit = 5; break;
+                case '六': digit = 6; break;
+                case '七': digit = 7; break;
+                case '八': digit = 8; break;
+                case '九': digit = 9; break;
+                case '零': digit = 0; break;
+                case '十': total += (current == 0 ? 1 : current) * 10; current = 0; continue;
+                case '百': total += (current == 0 ? 1 : current) * 100; current = 0; continue;
+                default: return -1;
+            }
+            current = digit;
+        }
+        return total + current;
+    }
+
     /**
      * 归一化人名用于判定"是否同一人"：
      * 去除 NBSP(\u00a0)、全角空格(\u3000) 及所有空白字符。
@@ -287,10 +412,10 @@ public class AddressAnalyzer {
      */
     public AddressCollisionAnalysisResult analyzeCollisionEntries(List<AddressEntry> allEntries) {
 
-        // 按归一化地址分组
+        // 按结构化 key 分组（楼盘名 + 门牌数字序列，见 canonicalAddressKey）
         Map<String, List<AddressEntry>> addressIndex = new LinkedHashMap<>();
         for (AddressEntry entry : allEntries) {
-            String normalized = normalizeAddress(entry.originalAddress);
+            String normalized = canonicalAddressKey(entry.originalAddress);
             if (normalized.isEmpty()) continue;
             addressIndex.computeIfAbsent(normalized, k -> new ArrayList<>()).add(entry);
         }
@@ -411,6 +536,7 @@ public class AddressAnalyzer {
 
             // 收集该人各源声明地址
             List<String> declaredAddresses = new ArrayList<>();
+            List<String> declaredRawValues = new ArrayList<>();  // 比对用纯地址（不含"字段名: "前缀）
             List<String> declaredSources = new ArrayList<>();
             Map<String, Object> attrs = personInfo.getAttributes();
             if (attrs != null) {
@@ -420,6 +546,7 @@ public class AddressAnalyzer {
                     if (value == null || value.trim().isEmpty()) continue;
                     if (key.contains("地址") || key.contains("住址") || key.contains("住所") || key.contains("户籍")) {
                         declaredAddresses.add(key + ": " + value.trim());
+                        declaredRawValues.add(value.trim());
                         declaredSources.add(inferSourceFromAttributeKey(key, personInfo.getDataSources()));
                     }
                 }
@@ -437,8 +564,9 @@ public class AddressAnalyzer {
             if (propLocations.isEmpty()) continue;
 
             // 比对：检查是否有任何声明地址与任何房产坐落匹配
+            // 注意用纯地址值比对，declaredAddresses 带「字段名: 」前缀会让包含判断永远不成立
             boolean hasMatch = false;
-            for (String declared : declaredAddresses) {
+            for (String declared : declaredRawValues) {
                 String normalizedDeclared = normalizeAddress(declared);
                 for (String loc : propLocations) {
                     String normalizedLoc = normalizeAddress(loc);

@@ -65,7 +65,7 @@ public class AffiliationPanel extends JPanel {
         };
         table = new JTable(model);
         table.setFont(UIConstants.SMALL_FONT);
-        table.setRowHeight(30);
+        table.setRowHeight(UIConstants.TABLE_ROW_HEIGHT);
         table.setShowVerticalLines(false);
         table.setGridColor(UIConstants.BORDER_LIGHT);
         table.setSelectionBackground(UIConstants.PRIMARY_LIGHT);

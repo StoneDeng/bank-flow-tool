@@ -558,7 +558,7 @@ public class IncomeGapPanel extends JPanel {
 
     private JTable createTable(DefaultTableModel model, int gapColumn) {
         JTable table = new JTable(model);
-        table.setRowHeight(26);
+        table.setRowHeight(UIConstants.computeRowHeight(UIConstants.SMALL_FONT, 10));
         table.setFillsViewportHeight(false);
         // 列宽随容器自适应铺满，不再留右侧空白
         table.setAutoResizeMode(JTable.AUTO_RESIZE_ALL_COLUMNS);

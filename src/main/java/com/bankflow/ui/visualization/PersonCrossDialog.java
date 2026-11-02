@@ -319,7 +319,7 @@ public class PersonCrossDialog extends JDialog {
         JTable table = new JTable(model);
         // 对齐汇总流水表样式：同字体、同行高、同表头规格、横线网格
         table.setFont(LABEL_FONT);
-        table.setRowHeight(32);
+        table.setRowHeight(UIConstants.TABLE_ROW_HEIGHT);
         table.setSelectionMode(ListSelectionModel.SINGLE_SELECTION);
         table.setGridColor(UIConstants.BORDER_LIGHT);
         table.setAutoCreateRowSorter(true);
@@ -328,7 +328,7 @@ public class PersonCrossDialog extends JDialog {
         header.setBackground(UIConstants.TABLE_HEADER_BG);
         header.setForeground(UIConstants.TABLE_HEADER_FG);
         header.setReorderingAllowed(false);
-        header.setPreferredSize(new Dimension(header.getPreferredSize().width, 36));
+        header.setPreferredSize(new Dimension(header.getPreferredSize().width, UIConstants.TABLE_HEADER_HEIGHT));
         table.setShowVerticalLines(false);
         table.setShowHorizontalLines(true);
         table.setIntercellSpacing(new Dimension(0, 1));

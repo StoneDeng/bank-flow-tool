@@ -31,7 +31,9 @@ public class AddressCollisionTab extends JPanel {
     private DefaultTableModel collisionTableModel;
     private JTable collisionTable;
 
-    private JLabel summaryLabel;
+    // 两个分区标题（用于把条数/碰撞数并进标题，省掉顶部多余的摘要行）
+    private JLabel addressTitleLabel;
+    private JLabel collisionTitleLabel;
 
     // 数据
     private List<AddressAnalyzer.AddressCollisionResult> collisionResults = new ArrayList<>();
@@ -46,18 +48,6 @@ public class AddressCollisionTab extends JPanel {
     }
 
     private void initUI() {
-        // 顶部统计摘要（白底小标题行）
-        JPanel topPanel = new JPanel(new BorderLayout());
-        topPanel.setBackground(PAGE_BG);
-        topPanel.setBorder(BorderFactory.createCompoundBorder(
-                BorderFactory.createMatteBorder(0, 0, 1, 0, UIConstants.BORDER_LIGHT),
-                new EmptyBorder(8, 8, 8, 8)));
-        summaryLabel = new JLabel("地址碰撞分析");
-        summaryLabel.setFont(SUBTITLE_FONT);
-        summaryLabel.setForeground(UIConstants.TEXT_PRIMARY);
-        topPanel.add(summaryLabel, BorderLayout.WEST);
-        add(topPanel, BorderLayout.NORTH);
-
         // JSplitPane 上下分割
         JSplitPane splitPane = new JSplitPane(JSplitPane.VERTICAL_SPLIT);
         splitPane.setDividerSize(4);
@@ -72,6 +62,7 @@ public class AddressCollisionTab extends JPanel {
 
         JComponent addressTitle = com.bankflow.ui.theme.UIComponents.sectionHeader("地址信息汇总");
         addressTitle.setOpaque(false);
+        addressTitleLabel = titleLabelOf(addressTitle);
         addressArea.add(addressTitle, BorderLayout.NORTH);
 
         String[] addrColumns = {"地址类型", "地址内容", "来源", "附加信息"};
@@ -121,6 +112,7 @@ public class AddressCollisionTab extends JPanel {
 
         JComponent collisionTitle = com.bankflow.ui.theme.UIComponents.sectionHeader("地址碰撞结果（不同人共用同一地址）");
         collisionTitle.setOpaque(false);
+        collisionTitleLabel = titleLabelOf(collisionTitle);
         collisionArea.add(collisionTitle, BorderLayout.NORTH);
 
         String[] collisionColumns = {"共用地址", "关联人员", "人数", "地址类型", "来源"};
@@ -184,7 +176,7 @@ public class AddressCollisionTab extends JPanel {
         splitPane.setBottomComponent(collisionArea);
         add(splitPane, BorderLayout.CENTER);
 
-        showEmptyHint();
+        updateTitles(0, 0);
     }
 
     public void setNavigateCallback(Consumer<String> callback) {
@@ -254,24 +246,38 @@ public class AddressCollisionTab extends JPanel {
             });
         }
 
-        // 更新摘要
-        int totalAddr = addressTableModel.getRowCount();
-        int collisionCount = this.collisionResults.size();
-        StringBuilder summary = new StringBuilder("地址分析：").append(totalAddr).append(" 条地址");
-        if (collisionCount > 0) {
-            summary.append("，").append(collisionCount).append(" 处碰撞");
+        // 更新分区标题（条数并进标题，不再单独占一行）
+        updateTitles(addressTableModel.getRowCount(), this.collisionResults.size());
+    }
+
+    /** 把统计数字并进两个分区标题，避免顶部再占一整行 */
+    private void updateTitles(int addrCount, int collisionCount) {
+        if (addressTitleLabel != null) {
+            addressTitleLabel.setText("地址信息汇总（" + addrCount + " 条）");
         }
-        summaryLabel.setText(summary.toString());
+        if (collisionTitleLabel != null) {
+            collisionTitleLabel.setText("地址碰撞结果（不同人共用同一地址）· "
+                    + (collisionCount > 0 ? collisionCount + " 处" : "无"));
+        }
+    }
+
+    /** 取 sectionHeader 里的标题 JLabel（左侧竖线是空文本 JLabel，跳过） */
+    private static JLabel titleLabelOf(JComponent header) {
+        for (Component c : header.getComponents()) {
+            if (c instanceof JLabel) {
+                String text = ((JLabel) c).getText();
+                if (text != null && !text.isEmpty()) {
+                    return (JLabel) c;
+                }
+            }
+        }
+        return null;
     }
 
     public void clearAll() {
         collisionResults.clear();
         addressTableModel.setRowCount(0);
         collisionTableModel.setRowCount(0);
-        showEmptyHint();
-    }
-
-    private void showEmptyHint() {
-        summaryLabel.setText("地址碰撞分析：暂无数据");
+        updateTitles(0, 0);
     }
 }

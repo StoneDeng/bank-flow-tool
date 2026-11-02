@@ -71,7 +71,7 @@ public final class AppTheme {
         UIManager.put("Spinner.arc", UIConstants.RADIUS_SM);
 
         // ---------- 表格：浅灰表头、淡网格、行高 ----------
-        UIManager.put("Table.rowHeight", 30);
+        UIManager.put("Table.rowHeight", UIConstants.TABLE_ROW_HEIGHT);
         UIManager.put("Table.showHorizontalLines", true);
         UIManager.put("Table.showVerticalLines", false);
         UIManager.put("Table.gridColor", UIConstants.TABLE_GRID_COLOR);
@@ -79,7 +79,7 @@ public final class AppTheme {
         UIManager.put("Table.selectionBackground", UIConstants.TABLE_SELECTED_BG);
         UIManager.put("Table.selectionForeground", UIConstants.TEXT_PRIMARY);
         UIManager.put("Table.selectionInactiveBackground", UIConstants.TABLE_SELECTED_BG);
-        UIManager.put("TableHeader.height", 38);
+        UIManager.put("TableHeader.height", UIConstants.TABLE_HEADER_HEIGHT);
         UIManager.put("TableHeader.background", UIConstants.TABLE_HEADER_BG);
         UIManager.put("TableHeader.foreground", UIConstants.TABLE_HEADER_FG);
         UIManager.put("TableHeader.separatorColor", UIConstants.BORDER_LIGHT);

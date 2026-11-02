@@ -102,7 +102,7 @@ public class RelatedPartyPanel extends JPanel {
         table = new JTable(model);
         // 表格样式与「资金爆发」页签的爆发期一览保持一致（字号 / 表头 / 行高 / 斑马纹）
         table.setFont(UIConstants.SMALL_FONT);
-        table.setRowHeight(30);
+        table.setRowHeight(UIConstants.TABLE_ROW_HEIGHT);
         table.setShowVerticalLines(false);
         table.setGridColor(UIConstants.BORDER_LIGHT);
         table.setSelectionBackground(UIConstants.PRIMARY_LIGHT);

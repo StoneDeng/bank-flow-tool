@@ -148,11 +148,6 @@ public class BankFlowUI extends JFrame implements AnalysisView {
         KeyStroke ctrlO = KeyStroke.getKeyStroke(KeyEvent.VK_O, KeyEvent.CTRL_DOWN_MASK);
         getRootPane().registerKeyboardAction(e -> selectInputPath(), ctrlO, JComponent.WHEN_IN_FOCUSED_WINDOW);
 
-        KeyStroke enter = KeyStroke.getKeyStroke(KeyEvent.VK_ENTER, 0);
-        getRootPane().registerKeyboardAction(e -> {
-            // Enter键不再触发开始分析
-        }, enter, JComponent.WHEN_IN_FOCUSED_WINDOW);
-
         KeyStroke esc = KeyStroke.getKeyStroke(KeyEvent.VK_ESCAPE, 0);
         getRootPane().registerKeyboardAction(e -> {
             if (analysisController != null) {
@@ -239,7 +234,7 @@ public class BankFlowUI extends JFrame implements AnalysisView {
         personList.setFont(UIConstants.LABEL_FONT);
         personList.setSelectionMode(ListSelectionModel.SINGLE_SELECTION);
         personList.setOpaque(false);
-        personList.setFixedCellHeight(30);
+        personList.setFixedCellHeight(UIConstants.LIST_CELL_HEIGHT);
         personList.setCellRenderer(new PersonListCellRenderer());
         personList.addListSelectionListener(e -> {
             if (!e.getValueIsAdjusting()) {
@@ -277,7 +272,7 @@ public class BankFlowUI extends JFrame implements AnalysisView {
         companyList.setFont(UIConstants.LABEL_FONT);
         companyList.setSelectionMode(ListSelectionModel.SINGLE_SELECTION);
         companyList.setOpaque(false);
-        companyList.setFixedCellHeight(30);
+        companyList.setFixedCellHeight(UIConstants.LIST_CELL_HEIGHT);
         companyList.setCellRenderer(new PersonListCellRenderer());
         companyList.addListSelectionListener(e -> {
             if (!e.getValueIsAdjusting()) {
@@ -434,6 +429,11 @@ public class BankFlowUI extends JFrame implements AnalysisView {
         personScrollPanel.revalidate();
         personScrollPanel.repaint();
         pushTargetPersonNames();
+
+        // 名单为空时右侧回到引导态，避免一排空页签
+        if (visualizationPanel != null) {
+            visualizationPanel.setEmptyState(personListModel.getSize() == 0 && companyListModel.getSize() == 0);
+        }
     }
 
     /** 把左栏「目标人员」名单推给可视化页签（时间碰撞页签的人员候选） */
@@ -582,8 +582,8 @@ public class BankFlowUI extends JFrame implements AnalysisView {
         header.setBackground(UIConstants.TABLE_HEADER_BG);
         header.setBorder(new EmptyBorder(0, 14, 0, 14));
         header.setAlignmentX(Component.LEFT_ALIGNMENT);
-        header.setPreferredSize(new Dimension(0, 30));
-        header.setMaximumSize(new Dimension(Integer.MAX_VALUE, 30));
+        header.setPreferredSize(new Dimension(0, UIConstants.LIST_CELL_HEIGHT));
+        header.setMaximumSize(new Dimension(Integer.MAX_VALUE, UIConstants.LIST_CELL_HEIGHT));
 
         JLabel titleLabel = new JLabel(title);
         titleLabel.setFont(UIConstants.CHINESE_FONT.deriveFont(Font.BOLD, 12f));
@@ -1161,6 +1161,8 @@ public class BankFlowUI extends JFrame implements AnalysisView {
     public void setLoadNameButtonEnabled(boolean enabled) {
         SwingUtilities.invokeLater(() -> {
             loadNameBtn.setEnabled(enabled);
+            // 禁用即代表后台正在处理（加载名单 / 分析），右侧显示加载态
+            if (visualizationPanel != null) visualizationPanel.setAnalyzing(!enabled);
         });
     }
 

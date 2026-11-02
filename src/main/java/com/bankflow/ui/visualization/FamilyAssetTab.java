@@ -98,7 +98,7 @@ public class FamilyAssetTab extends JPanel {
         familyPersonList = new JList<>(familyPersonListModel);
         familyPersonList.setFont(UIConstants.SMALL_FONT);
         familyPersonList.setSelectionMode(ListSelectionModel.MULTIPLE_INTERVAL_SELECTION);
-        familyPersonList.setFixedCellHeight(34);
+        familyPersonList.setFixedCellHeight(UIConstants.LIST_CELL_HEIGHT);
         familyPersonList.setCellRenderer(new DefaultListCellRenderer() {
             @Override public Component getListCellRendererComponent(JList<?> list, Object value, int index, boolean isSelected, boolean cellHasFocus) {
                 super.getListCellRendererComponent(list, value, index, isSelected, cellHasFocus);

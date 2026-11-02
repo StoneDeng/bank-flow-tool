@@ -464,7 +464,7 @@ public class TimeCollisionPanel extends JPanel {
 
     private void styleTable(JTable t) {
         t.setFont(UIConstants.SMALL_FONT);
-        t.setRowHeight(28);
+        t.setRowHeight(UIConstants.TABLE_ROW_HEIGHT);
         t.setShowGrid(false);
         t.setIntercellSpacing(new Dimension(0, 0));
         t.setFillsViewportHeight(true);
@@ -483,7 +483,7 @@ public class TimeCollisionPanel extends JPanel {
 
     private void styleTenureTable(JTable t) {
         t.setFont(UIConstants.SMALL_FONT);
-        t.setRowHeight(28);
+        t.setRowHeight(UIConstants.TABLE_ROW_HEIGHT);
         t.setShowGrid(false);
         t.setIntercellSpacing(new Dimension(0, 0));
         t.setFillsViewportHeight(true);
