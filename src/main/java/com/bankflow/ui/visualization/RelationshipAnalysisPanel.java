@@ -121,8 +121,6 @@ public class RelationshipAnalysisPanel extends JPanel {
         centerPanel.add(suspicionFilter, BorderLayout.NORTH);
 
         // 表格
-        JPanel tablePanel = createTableCardPanel();
-
         String[] cols = {"对手方姓名", "交易类型", "交易笔数", "交易金额", "净流入", "可疑度", "时间范围", "亲密标记"};
         relationshipTableModel = new DefaultTableModel(cols, 0) { @Override public boolean isCellEditable(int r, int c) { return false; } };
         relationshipTable = new JTable(relationshipTableModel);
@@ -184,9 +182,8 @@ public class RelationshipAnalysisPanel extends JPanel {
             }
         });
 
-        JScrollPane scroll = new JScrollPane(relationshipTable); scroll.setBorder(null); scroll.getViewport().setBackground(Color.WHITE);
-        tablePanel.add(scroll, BorderLayout.CENTER);
-        centerPanel.add(tablePanel, BorderLayout.CENTER);
+        JScrollPane scroll = com.bankflow.ui.theme.UIComponents.cardTable(relationshipTable);
+        centerPanel.add(scroll, BorderLayout.CENTER);
         panel.add(centerPanel, BorderLayout.CENTER);
         return panel;
     }
