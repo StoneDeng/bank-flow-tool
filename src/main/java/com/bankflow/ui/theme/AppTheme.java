@@ -3,6 +3,7 @@ package com.bankflow.ui.theme;
 import com.bankflow.ui.UIConstants;
 import com.formdev.flatlaf.FlatLightLaf;
 
+import javax.swing.BorderFactory;
 import javax.swing.UIManager;
 import java.awt.Color;
 import java.awt.Font;
@@ -51,6 +52,8 @@ public final class AppTheme {
         UIManager.put("Component.borderColor", UIConstants.BORDER_COLOR);
         UIManager.put("Component.focusColor", UIConstants.PRIMARY_COLOR);
         UIManager.put("Component.focusedBorderColor", UIConstants.PRIMARY_COLOR);
+        // 表格滚动面板外框：与筛选框外圈同色（FlatLaf 默认会在 JTable 入屏时回装该边框，此处统一改色）
+        UIManager.put("Table.scrollPaneBorder", BorderFactory.createLineBorder(UIConstants.BORDER_LIGHT));
 
         // ---------- 按钮 ----------
         UIManager.put("Button.arc", UIConstants.RADIUS_SM);
