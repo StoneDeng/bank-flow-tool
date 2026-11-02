@@ -233,7 +233,7 @@ public class PersonCrossDialog extends JDialog {
         JLabel warn = new JLabel("<html><body style='width:100%'>提示：" + personB
                 + " 在流水中无本方账户记录，共同对手方与同日交易基于数据内他人流水中的对方记录反算，可能不完整</body></html>");
         warn.setFont(SMALL_BOLD_FONT);
-        warn.setForeground(new Color(180, 83, 9));
+        warn.setForeground(UIConstants.WARNING_DARK);
         return warn;
     }
 
