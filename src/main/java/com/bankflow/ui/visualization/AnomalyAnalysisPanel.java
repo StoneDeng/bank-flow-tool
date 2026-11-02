@@ -114,8 +114,6 @@ public class AnomalyAnalysisPanel extends JPanel {
         centerPanel.add(riskLevelFilterPanel, BorderLayout.NORTH);
 
         // 表格
-        JPanel anomalyTablePanel = createTableCardPanel();
-
         String[] columnNames = {"异常类型", "风险等级", "交易金额", "借贷标志", "交易时间", "关键信息", "描述"};
         anomalyTableModel = new DefaultTableModel(columnNames, 0) {
             @Override public boolean isCellEditable(int row, int column) { return false; }
@@ -209,11 +207,8 @@ public class AnomalyAnalysisPanel extends JPanel {
         anomalyPopupMenu.add(copyRowItem);
         anomalyTable.setComponentPopupMenu(anomalyPopupMenu);
 
-        JScrollPane scrollPane = new JScrollPane(anomalyTable);
-        scrollPane.setBorder(null);
-        scrollPane.getViewport().setBackground(Color.WHITE);
-        anomalyTablePanel.add(scrollPane, BorderLayout.CENTER);
-        centerPanel.add(anomalyTablePanel, BorderLayout.CENTER);
+        JScrollPane scrollPane = com.bankflow.ui.theme.UIComponents.cardTable(anomalyTable);
+        centerPanel.add(scrollPane, BorderLayout.CENTER);
         panel.add(centerPanel, BorderLayout.CENTER);
         return panel;
     }
