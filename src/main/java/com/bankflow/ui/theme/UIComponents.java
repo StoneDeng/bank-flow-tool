@@ -9,6 +9,7 @@ import javax.swing.JDialog;
 import javax.swing.JLabel;
 import javax.swing.JOptionPane;
 import javax.swing.JPanel;
+import javax.swing.JScrollPane;
 import javax.swing.JTable;
 import javax.swing.SwingConstants;
 import javax.swing.border.EmptyBorder;
@@ -226,6 +227,18 @@ public final class UIComponents {
     }
 
     // ==================== 表格 ====================
+
+    /**
+     * 表格容器：白底、无外框，表头与表格直接铺满可用区域。
+     * 表格/滚动容器是直角整宽元素，套线框或圆角只会在四角露出底色（看起来像把表格裁进一个盒子）。
+     */
+    public static JScrollPane cardTable(JTable table) {
+        JScrollPane scroll = new JScrollPane(table);
+        scroll.setBorder(null);
+        scroll.getViewport().setBackground(UIConstants.CARD_BG);
+        scroll.getVerticalScrollBar().setUnitIncrement(16);
+        return scroll;
+    }
 
     /**
      * 应用统一的现代表格观感：字体驱动的行高、浅灰表头、淡网格、蓝色选中
