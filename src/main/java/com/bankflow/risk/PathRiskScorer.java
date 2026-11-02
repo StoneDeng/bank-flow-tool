@@ -1,6 +1,7 @@
 package com.bankflow.risk;
 
 import com.bankflow.util.BankFlowLogger;
+import com.bankflow.util.Formats;
 import com.bankflow.config.ConfigUtils;
 
 import java.math.BigDecimal;
@@ -233,12 +234,7 @@ public final class PathRiskScorer {
     }
 
     private static String formatAmount(BigDecimal amount) {
-        if (amount == null) return "";
-        double value = amount.doubleValue();
-        if (value >= 10000) {
-            return String.format("%.2f万", value / 10000);
-        }
-        return amount.toPlainString();
+        return Formats.moneyWanOrPlain(amount);
     }
 
     private static int getInt(String key, int defaultValue) {
