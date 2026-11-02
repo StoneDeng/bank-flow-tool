@@ -37,7 +37,7 @@ public class TellerCollisionTab extends JPanel {
     private static final DateTimeFormatter TIME = DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm");
     private static final Pattern WS = Pattern.compile("[\\s　​]");
     /** 同日存取命中行的底色（浅红） */
-    private static final Color HIT_BG = new Color(0xFD, 0xEC, 0xEA);
+    private static final Color HIT_BG = UIConstants.COLLISION_HIT_BG;
 
     private final JLabel hintLabel = new JLabel();
     private final JLabel summaryLabel = new JLabel();
