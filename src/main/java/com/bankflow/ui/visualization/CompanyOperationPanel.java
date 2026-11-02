@@ -392,7 +392,7 @@ public class CompanyOperationPanel extends JPanel {
         tile.setBackground(hit ? UIConstants.SECTION_BG : UIConstants.MONEY_OUT_BG);
         tile.setBorder(BorderFactory.createCompoundBorder(
                 new com.bankflow.ui.theme.RoundedLineBorder(
-                        hit ? UIConstants.BORDER_LIGHT : new Color(255, 205, 210), UIConstants.RADIUS_MD),
+                        hit ? UIConstants.BORDER_LIGHT : UIConstants.COLLISION_HIT_BORDER, UIConstants.RADIUS_MD),
                 new EmptyBorder(8, 10, 8, 10)));
 
         // 命中项可双击穿透到汇总流水（按该类支出的关键词筛选）
