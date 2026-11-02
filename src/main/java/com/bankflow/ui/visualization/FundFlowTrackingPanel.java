@@ -113,9 +113,6 @@ public class FundFlowTrackingPanel extends JPanel {
             panel.add(topPanel, BorderLayout.NORTH);
         }
 
-        JPanel tP = createTableCardPanel();
-        // 嵌入「资金爆发」卡片时，外层卡片已有自己的边框，内层再去描边就成了双框
-        if (embedded) tP.setBorder(BorderFactory.createEmptyBorder());
         String[] cols = embedded
                 ? new String[]{"资金链", "上游金额", "下游金额", "时间跨度", "断链提示"}
                 : new String[]{"资金链", "上游金额", "下游金额", "时间跨度", "风险等级", "断链提示"};
@@ -158,8 +155,8 @@ public class FundFlowTrackingPanel extends JPanel {
                 setBorder(BorderFactory.createEmptyBorder(5, 10, 5, 10)); return this;
             }
         });
-        JScrollPane sc = new JScrollPane(fundFlowTable); sc.setBorder(null); sc.getViewport().setBackground(Color.WHITE);
-        tP.add(sc, BorderLayout.CENTER); panel.add(tP, BorderLayout.CENTER); return panel;
+        JScrollPane sc = com.bankflow.ui.theme.UIComponents.cardTable(fundFlowTable);
+        panel.add(sc, BorderLayout.CENTER); return panel;
     }
 
     /**
