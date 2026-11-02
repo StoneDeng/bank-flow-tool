@@ -129,7 +129,7 @@ public final class TabUIHelper {
      */
     public static JPanel createFilterGroup(String title, java.awt.LayoutManager contentLayout) {
         JPanel group = new JPanel(new FlowLayout(FlowLayout.LEFT, 8, 0));
-        group.setBackground(UIConstants.SECTION_BG);
+        group.setBackground(UIConstants.CARD_BG);
         group.setBorder(BorderFactory.createCompoundBorder(
             new com.bankflow.ui.theme.RoundedLineBorder(UIConstants.BORDER_LIGHT, UIConstants.RADIUS_SM),
             BorderFactory.createEmptyBorder(3, UIConstants.SPACING_MD, 3, UIConstants.SPACING_MD)
