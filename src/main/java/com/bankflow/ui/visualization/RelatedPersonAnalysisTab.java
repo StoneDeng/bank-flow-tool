@@ -155,19 +155,10 @@ public class RelatedPersonAnalysisTab extends JPanel {
     // ==================== 人物列表面板 ====================
 
     private JPanel createPersonListPanel() {
-        JPanel panel = createPagePanel(new BorderLayout(10, 10));
+        JPanel panel = createPagePanel(new BorderLayout(0, UIConstants.SPACING_XS));
 
-        // 关联人列表（占满整个区域，人物列表已移至主UI左侧）—— 白色圆角卡片
-        JPanel rightPanel = new JPanel(new BorderLayout(0, UIConstants.SPACING_SM));
-        rightPanel.setBackground(CARD_BG);
-        rightPanel.setBorder(BorderFactory.createCompoundBorder(
-            new com.bankflow.ui.theme.RoundedLineBorder(BORDER_LIGHT, UIConstants.RADIUS_MD),
-            new EmptyBorder(UIConstants.SPACING_MD, UIConstants.SPACING_LG,
-                    UIConstants.SPACING_MD, UIConstants.SPACING_LG)));
-
-        JComponent listHeader = com.bankflow.ui.theme.UIComponents.sectionHeader("关联人列表");
-        listHeader.setOpaque(false);
-
+        // 关联人列表（占满整个区域，人物列表已移至主UI左侧）
+        // 说明与筛选框直接落在灰色页面上，不套白色容器（对齐收支缺口页签样式）
         counterpartyTitleLabel = new JLabel("请在主界面左侧选择分析主体");
         counterpartyTitleLabel.setFont(UIConstants.CAPTION_FONT);
         counterpartyTitleLabel.setForeground(UIConstants.TEXT_SECONDARY);
@@ -184,26 +175,25 @@ public class RelatedPersonAnalysisTab extends JPanel {
         });
 
         JPanel titleBar = new JPanel(new BorderLayout(UIConstants.SPACING_SM, 0));
-        titleBar.setBackground(CARD_BG);
+        titleBar.setOpaque(false);
         JPanel headerLeft = new JPanel(new BorderLayout(UIConstants.SPACING_MD, 0));
         headerLeft.setOpaque(false);
-        headerLeft.add(listHeader, BorderLayout.WEST);
-        headerLeft.add(counterpartyTitleLabel, BorderLayout.CENTER);
+        headerLeft.add(counterpartyTitleLabel, BorderLayout.WEST);
         JLabel interactHint = new JLabel("单击姓名看详情 · 双击定位流水");
         interactHint.setFont(UIConstants.CAPTION_FONT);
         interactHint.setForeground(UIConstants.TEXT_PLACEHOLDER);
-        headerLeft.add(interactHint, BorderLayout.EAST);
+        headerLeft.add(interactHint, BorderLayout.CENTER);
         titleBar.add(headerLeft, BorderLayout.WEST);
         titleBar.add(counterpartySearchField, BorderLayout.EAST);
-        rightPanel.add(titleBar, BorderLayout.NORTH);
+        panel.add(titleBar, BorderLayout.NORTH);
 
         rightCardLayout = new java.awt.CardLayout();
         rightContentPanel = new JPanel(rightCardLayout);
         rightContentPanel.setOpaque(false);
 
-        // 卡片1：关联人表格
+        // 关联人表格：白色表格体直接铺在灰色页面上，只留一道细线边框（同收支缺口台账）
         JPanel tableCard = new JPanel(new BorderLayout());
-        tableCard.setBackground(CARD_BG);
+        tableCard.setOpaque(false);
 
         String[] cpColumns = CP_COLUMNS;
         counterpartyTableModel = new DefaultTableModel(cpColumns, 0) { @Override public boolean isCellEditable(int r, int c) { return false; } };
@@ -296,13 +286,13 @@ public class RelatedPersonAnalysisTab extends JPanel {
             }
         });
 
-        JScrollPane rightScroll = new JScrollPane(counterpartyTable); rightScroll.setBorder(null); rightScroll.getViewport().setBackground(CARD_BG);
+        JScrollPane rightScroll = new JScrollPane(counterpartyTable);
+        rightScroll.setBorder(BorderFactory.createLineBorder(BORDER_LIGHT));
+        rightScroll.getViewport().setBackground(CARD_BG);
         tableCard.add(rightScroll, BorderLayout.CENTER);
 
         rightContentPanel.add(tableCard, "TABLE");
-        rightPanel.add(rightContentPanel, BorderLayout.CENTER);
-
-        panel.add(rightPanel, BorderLayout.CENTER);
+        panel.add(rightContentPanel, BorderLayout.CENTER);
 
         return panel;
     }
