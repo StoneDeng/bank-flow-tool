@@ -465,12 +465,12 @@ public class FamilyAssetTab extends JPanel {
             }
         }
         // KPI 卡顺序：工资收入 → 理财 → 房产 → 车辆（与下方详情区顺序一致，点击卡定位到对应 section）
-        addClickableStatCard("工资收入", hasSalary ? formatAmount(BigDecimal.valueOf(totalSalary)) : "未检出", new Color(156, 39, 176), 0);
+        addClickableStatCard("工资收入", hasSalary ? formatAmount(BigDecimal.valueOf(totalSalary)) : "未检出", UIConstants.SALARY_FG, 0);
         String investText;
         Color investColor;
         if (hasInvest) {
             investText = String.format("%.2f 万元", investNetOutflow.doubleValue() / 10000.0);
-            investColor = new Color(156, 39, 176);
+            investColor = UIConstants.SALARY_FG;
         } else if (hasInvestRecord || hasInvestDetail) {
             investText = "已赎回";
             investColor = Color.GRAY;
@@ -482,7 +482,7 @@ public class FamilyAssetTab extends JPanel {
         String propText = totalProps + " 套";
         if (totalArea.compareTo(BigDecimal.ZERO) > 0) propText += " / " + String.format("%.1f m\u00B2", totalArea.doubleValue());
         addClickableStatCard("房产", propText, UIConstants.INFO_COLOR, 2);
-        addClickableStatCard("车辆", totalVehs + " 辆", new Color(255, 152, 0), 3);
+        addClickableStatCard("车辆", totalVehs + " 辆", UIConstants.STAR_ORANGE, 3);
         familyStatCardsPanel.revalidate(); familyStatCardsPanel.repaint();
     }
 
