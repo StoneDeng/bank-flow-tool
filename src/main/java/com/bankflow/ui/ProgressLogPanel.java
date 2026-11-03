@@ -30,16 +30,18 @@ public class ProgressLogPanel extends JPanel {
     public ProgressLogPanel() {
         setLayout(new BorderLayout(0, 4));
         setOpaque(false);
-        setBorder(new EmptyBorder(6, 0, 0, 0));
+        // 上方 8px：与左侧卡片间距一致；下方由窗口统一留 2px
+        setBorder(new EmptyBorder(8, 0, 0, 0));
         initComponents();
     }
 
     private void initComponents() {
-        JPanel progressPanel = new JPanel(new BorderLayout(8, 2));
+        // vgap 设 0，行距全部用显式边距控制，保证进度条上下间距一致
+        JPanel progressPanel = new JPanel(new BorderLayout(8, 0));
         progressPanel.setBackground(UIConstants.CARD_BG);
         progressPanel.setBorder(BorderFactory.createCompoundBorder(
             new com.bankflow.ui.theme.RoundedLineBorder(UIConstants.BORDER_LIGHT, UIConstants.RADIUS_MD),
-            new EmptyBorder(4, 8, 4, 8)
+            new EmptyBorder(6, 8, 6, 8)
         ));
 
         JComponent progressTitle = com.bankflow.ui.theme.UIComponents.sectionHeader("分析进度");
@@ -64,6 +66,7 @@ public class ProgressLogPanel extends JPanel {
 
         JPanel progressHead = new JPanel(new BorderLayout());
         progressHead.setOpaque(false);
+        progressHead.setBorder(new EmptyBorder(0, 0, 4, 0));
         progressHead.add(progressTitle, BorderLayout.WEST);
         progressHead.add(cancelBtn, BorderLayout.EAST);
         progressPanel.add(progressHead, BorderLayout.NORTH);
@@ -76,6 +79,7 @@ public class ProgressLogPanel extends JPanel {
         progressDetailsLabel = new JLabel("就绪：点击加载数据开始分析", SwingConstants.LEFT);
         progressDetailsLabel.setFont(UIConstants.CAPTION_FONT);
         progressDetailsLabel.setForeground(UIConstants.TEXT_SECONDARY);
+        progressDetailsLabel.setBorder(new EmptyBorder(4, 0, 0, 0));
 
         progressPanel.add(progressDetailsLabel, BorderLayout.SOUTH);
 

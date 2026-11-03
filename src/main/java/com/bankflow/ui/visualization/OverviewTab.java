@@ -80,7 +80,8 @@ public class OverviewTab extends JPanel {
     public OverviewTab() {
         setLayout(new BorderLayout(0, 10));
         // 下边距为 0：左侧「分析主体」卡片贴到分栏底部，概览最后一行也要贴同一基线
-        setBorder(new EmptyBorder(8, 8, 0, 8));
+        // 左右边距 0：内容卡片直接贴到面板左右边缘
+        setBorder(new EmptyBorder(8, 0, 0, 0));
         setBackground(UIConstants.PAGE_BG);
         initUI();
     }

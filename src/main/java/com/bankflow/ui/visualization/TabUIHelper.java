@@ -368,19 +368,19 @@ public final class TabUIHelper {
     // ======== 页签风格工厂方法 ========
 
     /**
-     * 标准页签面板：PAGE_BG 底色 + 8px 内边距 + BorderLayout(8,8)
+     * 标准页签面板：PAGE_BG 底色（#F5F5F5，与外层一致）+ 上8px/左右下0px 内边距 + BorderLayout(8,8)
      */
     public static JPanel createPagePanel() {
         return createPagePanel(new java.awt.BorderLayout(8, 8));
     }
 
     /**
-     * 标准页签面板：PAGE_BG 底色 + 8px 内边距 + 自定义布局
+     * 标准页签面板：PAGE_BG 底色（#F5F5F5，与外层一致）+ 上8px/左右下0px 内边距 + 自定义布局
      */
     public static JPanel createPagePanel(java.awt.LayoutManager layout) {
         JPanel panel = new JPanel(layout);
-        panel.setBackground(UIConstants.SECTION_BG);
-        panel.setBorder(javax.swing.BorderFactory.createEmptyBorder(8, 8, 8, 8));
+        panel.setBackground(UIConstants.PAGE_BG);
+        panel.setBorder(javax.swing.BorderFactory.createEmptyBorder(8, 0, 0, 0));
         return panel;
     }
 

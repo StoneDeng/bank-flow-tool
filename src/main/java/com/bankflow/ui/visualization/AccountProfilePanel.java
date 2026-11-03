@@ -111,7 +111,7 @@ public class AccountProfilePanel extends JPanel {
 
     private JPanel createProfilePanel() {
         JPanel panel = new JPanel(new BorderLayout(10, 10));
-        panel.setBorder(new EmptyBorder(10, 10, 10, 10));
+        panel.setBorder(new EmptyBorder(8, 0, 0, 0));
         panel.setBackground(PAGE_BG);
 
         JSplitPane splitPane = new JSplitPane(JSplitPane.HORIZONTAL_SPLIT);

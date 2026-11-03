@@ -194,7 +194,8 @@ public class ResumeTimelineTab extends JPanel {
         // 中部内容
         contentPanel = new ScrollableStackPanel();
         contentPanel.setBackground(UIConstants.PAGE_BG);
-        contentPanel.setBorder(new EmptyBorder(12, 12, 12, 12));
+        // 左右/底部不留内边距：时间轴卡/家庭关系卡与上方工具栏白条同宽（顶部保留 8px 间距）
+        contentPanel.setBorder(new EmptyBorder(8, 0, 0, 0));
         JScrollPane scroll = new JScrollPane(contentPanel);
         scroll.setBorder(null);
         scroll.getViewport().setBackground(UIConstants.PAGE_BG);

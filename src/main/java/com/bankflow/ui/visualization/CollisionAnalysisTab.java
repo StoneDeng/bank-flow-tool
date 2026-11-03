@@ -169,7 +169,7 @@ public class CollisionAnalysisTab extends JPanel {
 
         // 顶部统计卡片
         collisionSummaryStatsPanel = createStatCardsPanel(3);
-        collisionSummaryStatsPanel.setBorder(new EmptyBorder(0, 0, UIConstants.SPACING_MD, 0));
+        collisionSummaryStatsPanel.setBorder(new EmptyBorder(0, 0, 0, 0));
         updatePersonSummaryCards(new ArrayList<>());
         panel.add(collisionSummaryStatsPanel, BorderLayout.NORTH);
 

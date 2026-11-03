@@ -81,8 +81,8 @@ public class FundBurstPanel extends JPanel {
     public FundBurstPanel() {
         setLayout(new BorderLayout(0, UIConstants.SPACING_SM));
         setBackground(UIConstants.PAGE_BG);
-        setBorder(BorderFactory.createEmptyBorder(UIConstants.SPACING_MD, UIConstants.SPACING_MD,
-                UIConstants.SPACING_MD, UIConstants.SPACING_MD));
+        setBorder(BorderFactory.createEmptyBorder(UIConstants.SPACING_SM, 0,
+                0, 0));
 
         // ---------- 顶部标题条 ----------
         thresholdBox = new JComboBox<>(THRESHOLD_LABELS);

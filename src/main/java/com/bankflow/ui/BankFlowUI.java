@@ -173,7 +173,8 @@ public class BankFlowUI extends JFrame implements AnalysisView {
         String savedPath = ConfigUtils.getProperty(CONFIG_LAST_INPUT_PATH, System.getProperty("user.home"));
         inputDirField = new JTextField(savedPath);
         setLayout(new BorderLayout(0, 0));
-        ((JPanel) getContentPane()).setBorder(new EmptyBorder(10, 10, 10, 10));
+        // 底部 2px：进度条卡片贴近窗口下边缘（上方间距由 ProgressLogPanel 的 12px 控制）
+        ((JPanel) getContentPane()).setBorder(new EmptyBorder(10, 10, 2, 10));
 
         JSplitPane mainSplit = new JSplitPane(JSplitPane.HORIZONTAL_SPLIT);
         mainSplit.setDividerSize(4);
@@ -188,7 +189,7 @@ public class BankFlowUI extends JFrame implements AnalysisView {
         divider.setBackground(UIConstants.APP_BACKGROUND);
         divider.setBorder(null);
 
-        JPanel leftPanel = new JPanel(new BorderLayout(0, 12));
+        JPanel leftPanel = new JPanel(new BorderLayout(0, 8));
         leftPanel.setOpaque(false);
         leftPanel.setBorder(BorderFactory.createEmptyBorder(0, 0, 0, 4));
 
@@ -229,7 +230,15 @@ public class BankFlowUI extends JFrame implements AnalysisView {
         // ---- 分析主体卡片：目标人员 / 关联企业 两组 ----
         JPanel personSection = UIComponents.card();
         personSection.setLayout(new BorderLayout(0, UIConstants.SPACING_SM));
-        personSection.add(UIComponents.sectionHeader("分析主体"), BorderLayout.NORTH);
+        // 标题行：左侧标题 + 右侧操作提示（小字灰）
+        JPanel personHeader = new JPanel(new BorderLayout());
+        personHeader.setOpaque(false);
+        personHeader.add(UIComponents.sectionHeader("分析主体"), BorderLayout.WEST);
+        personCountLabel = new JLabel("右键可调整主体分组");
+        personCountLabel.setFont(UIConstants.CAPTION_FONT);
+        personCountLabel.setForeground(UIConstants.TEXT_PLACEHOLDER);
+        personHeader.add(personCountLabel, BorderLayout.EAST);
+        personSection.add(personHeader, BorderLayout.NORTH);
 
         personListModel = new DefaultListModel<>();
         personList = new JList<>(personListModel);
@@ -348,14 +357,11 @@ public class BankFlowUI extends JFrame implements AnalysisView {
         JPanel personBottomPanel = new JPanel(new BorderLayout());
         personBottomPanel.setOpaque(false);
         personBottomPanel.setBorder(new EmptyBorder(UIConstants.SPACING_XS, 0, 0, 0));
-        personCountLabel = new JLabel("右键可调整主体分组");
-        personCountLabel.setFont(UIConstants.CAPTION_FONT);
-        personCountLabel.setForeground(UIConstants.TEXT_PLACEHOLDER);
-        personBottomPanel.add(personCountLabel, BorderLayout.WEST);
 
-        // 查看汇总流水按钮
+        // 查看汇总流水按钮（不可聚焦：否则关闭弹窗焦点落回按钮时会画蓝色焦点环，与「设置」按钮同款处理）
         JButton summaryFlowBtn = UIComponents.textButton("查看汇总流水 ›");
         summaryFlowBtn.setFont(UIConstants.CAPTION_FONT);
+        summaryFlowBtn.setFocusable(false);
         summaryFlowBtn.addActionListener(e -> {
             if (visualizationPanel != null) {
                 visualizationPanel.showSummaryFlowDialog();
@@ -600,13 +606,14 @@ public class BankFlowUI extends JFrame implements AnalysisView {
         return header;
     }
 
-    /** 列表高度随条目数自适应（外层滚动条统一滚动，避免嵌套滚动） */
+    /** 列表高度随条目数自适应（外层滚动条统一滚动，避免嵌套滚动）；行高必须与渲染一致，否则条目多时尾部被截 */
     private void updateListSizes() {
-        int personHeight = Math.max(30, personListModel.getSize() * 30);
+        int cell = UIConstants.LIST_CELL_HEIGHT;
+        int personHeight = Math.max(cell, personListModel.getSize() * cell);
         personList.setPreferredSize(new Dimension(0, personHeight));
         personList.setMaximumSize(new Dimension(Integer.MAX_VALUE, personHeight));
 
-        int companyHeight = Math.max(30, companyListModel.getSize() * 30);
+        int companyHeight = Math.max(cell, companyListModel.getSize() * cell);
         companyList.setPreferredSize(new Dimension(0, companyHeight));
         companyList.setMaximumSize(new Dimension(Integer.MAX_VALUE, companyHeight));
 

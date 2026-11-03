@@ -44,6 +44,8 @@ public class AddressCollisionTab extends JPanel {
     public AddressCollisionTab() {
         setLayout(new BorderLayout());
         setBackground(PAGE_BG);
+        // 与其他页签统一：上8px/左右0/下0
+        setBorder(BorderFactory.createEmptyBorder(UIConstants.SPACING_SM, 0, 0, 0));
         initUI();
     }
 

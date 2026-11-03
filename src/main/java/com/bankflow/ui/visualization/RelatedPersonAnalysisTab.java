@@ -558,7 +558,12 @@ public class RelatedPersonAnalysisTab extends JPanel {
                         UIConstants.SPACING_MD, UIConstants.SPACING_LG)));
         notesCard.add(notesHead, BorderLayout.NORTH);
         notesCard.add(notesScroll, BorderLayout.CENTER);
-        root.add(notesCard, BorderLayout.SOUTH);
+        // 与上方卡片保持同一套 BoxLayout 约束：左对齐 + 宽度铺满；高度不锁定（理由见上方卡片注释）
+        notesCard.setAlignmentX(Component.LEFT_ALIGNMENT);
+        notesCard.setMaximumSize(new Dimension(Integer.MAX_VALUE, Integer.MAX_VALUE));
+        // 备注紧跟在内容流末尾（上方卡片后已留 12px 间距），不再钉在弹窗底部：
+        // 避免内容少时中间大段灰空、内容多时与备注隔得远
+        content.add(notesCard);
 
         // 加载已有备注（优先从持久化存储读取，跨会话保留）
         String savedNote = CounterpartyNotesStore.get(currentPersonName, counterpartyName);
@@ -729,7 +734,10 @@ public class RelatedPersonAnalysisTab extends JPanel {
 
         card.add(left, BorderLayout.CENTER);
         card.add(metrics, BorderLayout.EAST);
-        card.setMaximumSize(new Dimension(Integer.MAX_VALUE, card.getPreferredSize().height));
+        // 高度不在构建时锁死：构建时首选高度按无限宽度计算（长文本不换行），
+        // 实际弹窗更窄、文本换行后需要更高，锁定会被 GridBagLayout 上下居中裁掉；
+        // 外层 VerticalScrollPanel 不按视口高度拉伸，解锁高度也不会撑高卡片
+        card.setMaximumSize(new Dimension(Integer.MAX_VALUE, Integer.MAX_VALUE));
         return card;
     }
 
@@ -786,7 +794,10 @@ public class RelatedPersonAnalysisTab extends JPanel {
             for (String[] kv : kvs) row = addKvRow(body, gc, row, kv[0], kv[1]);
         }
         card.add(body, BorderLayout.CENTER);
-        card.setMaximumSize(new Dimension(Integer.MAX_VALUE, card.getPreferredSize().height));
+        // 高度不在构建时锁死：构建时首选高度按无限宽度计算（长文本不换行），
+        // 实际弹窗更窄、文本换行后需要更高，锁定会被 GridBagLayout 上下居中裁掉；
+        // 外层 VerticalScrollPanel 不按视口高度拉伸，解锁高度也不会撑高卡片
+        card.setMaximumSize(new Dimension(Integer.MAX_VALUE, Integer.MAX_VALUE));
         return card;
     }
 
@@ -845,7 +856,10 @@ public class RelatedPersonAnalysisTab extends JPanel {
             if (!settled.isEmpty()) { body.add(Box.createVerticalStrut(8)); body.add(alertBox("历史贷款（均已结清）", settled, DT_WEAK, DT_FILL)); }
         }
         card.add(body, BorderLayout.CENTER);
-        card.setMaximumSize(new Dimension(Integer.MAX_VALUE, card.getPreferredSize().height));
+        // 高度不在构建时锁死：构建时首选高度按无限宽度计算（长文本不换行），
+        // 实际弹窗更窄、文本换行后需要更高，锁定会被 GridBagLayout 上下居中裁掉；
+        // 外层 VerticalScrollPanel 不按视口高度拉伸，解锁高度也不会撑高卡片
+        card.setMaximumSize(new Dimension(Integer.MAX_VALUE, Integer.MAX_VALUE));
         return card;
     }
 
@@ -936,7 +950,10 @@ public class RelatedPersonAnalysisTab extends JPanel {
         card.setAlignmentX(Component.LEFT_ALIGNMENT);
         card.add(com.bankflow.ui.theme.UIComponents.sectionHeader("关联详情"), BorderLayout.NORTH);
         card.add(body, BorderLayout.CENTER);
-        card.setMaximumSize(new Dimension(Integer.MAX_VALUE, card.getPreferredSize().height));
+        // 高度不在构建时锁死：构建时首选高度按无限宽度计算（长文本不换行），
+        // 实际弹窗更窄、文本换行后需要更高，锁定会被 GridBagLayout 上下居中裁掉；
+        // 外层 VerticalScrollPanel 不按视口高度拉伸，解锁高度也不会撑高卡片
+        card.setMaximumSize(new Dimension(Integer.MAX_VALUE, Integer.MAX_VALUE));
         return card;
     }
 

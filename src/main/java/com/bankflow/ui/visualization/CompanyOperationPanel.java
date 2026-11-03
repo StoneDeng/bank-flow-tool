@@ -64,7 +64,7 @@ public class CompanyOperationPanel extends JPanel {
 
     public CompanyOperationPanel() {
         setLayout(new BorderLayout());
-        setBorder(new EmptyBorder(8, 8, 8, 8)); // 与综合概览等其他页签一致，左缘对齐目标人员面板
+        setBorder(new EmptyBorder(8, 0, 0, 0)); // 与综合概览等其他页签统一：上8/左右0/下0
         setBackground(UIConstants.PAGE_BG);
 
         content.setBackground(UIConstants.PAGE_BG);
@@ -193,7 +193,11 @@ public class CompanyOperationPanel extends JPanel {
         addRow(buildHero(stats.shellResult, stats.count, stats.inSum, stats.outSum, stats.net()), 10);
 
         addRow(buildRigidCard(stats.rigidHits, stats.rigidAmount, stats.rigidHitCount), 10);
-        addRow(buildMetricCards(stats.cpInOut, stats.inSum, stats.outSum, stats.dayInOut), 12);
+        // 末行（指标卡）纵向拉伸：吸收不足一屏的空余空间，卡片区铺满整屏、底部贴页签边缘
+        GridBagConstraints lastGc = row(0);
+        lastGc.weighty = 1;
+        lastGc.fill = GridBagConstraints.BOTH;
+        content.add(buildMetricCards(stats.cpInOut, stats.inSum, stats.outSum, stats.dayInOut), lastGc);
 
         content.revalidate();
         content.repaint();
@@ -595,7 +599,8 @@ public class CompanyOperationPanel extends JPanel {
             row.add(bulletBox, BorderLayout.WEST);
             row.add(text, BorderLayout.CENTER);
             body.add(row);
-            body.add(Box.createVerticalStrut(3));
+            // 行距与综合概览卡片信息行一致（8px）
+            body.add(Box.createVerticalStrut(8));
         }
 
         card.add(head, BorderLayout.NORTH);

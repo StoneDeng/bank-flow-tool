@@ -88,7 +88,7 @@ public class FundFlowTrackingPanel extends JPanel {
         JPanel panel = createPagePanel();
         if (embedded) {
             panel.setBorder(BorderFactory.createEmptyBorder(0, 0, 0, 0));
-            panel.setBackground(CARD_BG);
+            panel.setBackground(PAGE_BG);
         }
         // 嵌入企业「资金爆发」时不再显示统计卡与风险筛选：事件区间已限定范围，整块让位给链路明细
         if (!embedded) {

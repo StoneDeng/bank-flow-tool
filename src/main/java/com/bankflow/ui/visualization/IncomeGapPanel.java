@@ -88,12 +88,12 @@ public class IncomeGapPanel extends JPanel {
 
     public IncomeGapPanel() {
         setLayout(new BorderLayout(0, 8));
-        setBackground(UIConstants.SECTION_BG);
-        setBorder(new EmptyBorder(8, 8, 8, 8));
+        setBackground(UIConstants.PAGE_BG);
+        setBorder(new EmptyBorder(8, 0, 0, 0));
 
         // 顶部：口径说明 + 数据覆盖范围（分析主体跟随左侧家庭成员列表，不再重复展示）
         JPanel filterBar = new JPanel(new BorderLayout(8, 0));
-        filterBar.setBackground(UIConstants.SECTION_BG);
+        filterBar.setBackground(UIConstants.PAGE_BG);
 
         JLabel hintLabel = new JLabel("未解释差额 = 消费性支出 + 现金支取 + 理财净投入 + 资产购置付款 − max(工资流水, 个税申报)；双击年度/月度行穿透不明流入明细");
         hintLabel.setFont(UIConstants.CAPTION_FONT);
@@ -147,7 +147,7 @@ public class IncomeGapPanel extends JPanel {
 
         JPanel stack = new JPanel();
         stack.setLayout(new BoxLayout(stack, BoxLayout.Y_AXIS));
-        stack.setBackground(UIConstants.SECTION_BG);
+        stack.setBackground(UIConstants.PAGE_BG);
         stack.add(statCardsPanel);
         stack.add(strut(8));
         stack.add(section("年度缺口时序（万元）", chartHost));

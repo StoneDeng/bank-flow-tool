@@ -59,8 +59,8 @@ public class RelatedPartyPanel extends JPanel {
     public RelatedPartyPanel() {
         setLayout(new BorderLayout(0, UIConstants.SPACING_SM));
         setBackground(UIConstants.PAGE_BG);
-        setBorder(BorderFactory.createEmptyBorder(UIConstants.SPACING_MD, UIConstants.SPACING_MD,
-                UIConstants.SPACING_MD, UIConstants.SPACING_MD));
+        setBorder(BorderFactory.createEmptyBorder(UIConstants.SPACING_SM, 0,
+                0, 0));
 
         // ---------- 标题条：左标题 + 方向开关，右计数 ----------
         JPanel header = new JPanel(new BorderLayout());

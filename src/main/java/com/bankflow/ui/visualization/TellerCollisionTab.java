@@ -73,21 +73,18 @@ public class TellerCollisionTab extends JPanel {
     public TellerCollisionTab() {
         setLayout(new BorderLayout(0, UIConstants.SPACING_SM));
         setBackground(PAGE_BG);
-        setBorder(BorderFactory.createEmptyBorder(UIConstants.SPACING_MD, UIConstants.SPACING_MD,
-                UIConstants.SPACING_MD, UIConstants.SPACING_MD));
+        setBorder(BorderFactory.createEmptyBorder(UIConstants.SPACING_SM, 0,
+                0, 0));
 
-        // 标题行：与地址碰撞页签一致的分区标题（左侧竖线），右侧放统计摘要
+        // 顶部说明行：统计摘要靠左（页签标题已说明内容，不再重复）；行高与人员列表页签一致
         JPanel header = new JPanel(new BorderLayout(0, 4));
         header.setOpaque(false);
 
-        JComponent titleHeader = com.bankflow.ui.theme.UIComponents.sectionHeader("现金柜员碰撞");
         summaryLabel.setFont(CAPTION_FONT);
         summaryLabel.setForeground(TEXT_SECONDARY);
-        summaryLabel.setBorder(BorderFactory.createEmptyBorder(0, 0, 0, UIConstants.SPACING_MD));
-        titleHeader.add(summaryLabel, BorderLayout.EAST);
-        header.add(titleHeader, BorderLayout.NORTH);
+        header.add(summaryLabel, BorderLayout.NORTH);
 
-        // 提示只在异常/空数据时出现（正常状态不留提示行，标题保持一行）
+        // 提示只在异常/空数据时出现（正常状态不留提示行）
         hintLabel.setFont(CAPTION_FONT);
         hintLabel.setForeground(TEXT_SECONDARY);
         hintLabel.setVisible(false);

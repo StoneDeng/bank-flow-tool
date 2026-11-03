@@ -69,8 +69,8 @@ public class TimeCollisionPanel extends JPanel {
     public TimeCollisionPanel() {
         setLayout(new BorderLayout(0, UIConstants.SPACING_SM));
         setBackground(UIConstants.PAGE_BG);
-        setBorder(BorderFactory.createEmptyBorder(UIConstants.SPACING_MD, UIConstants.SPACING_MD,
-                UIConstants.SPACING_MD, UIConstants.SPACING_MD));
+        setBorder(BorderFactory.createEmptyBorder(UIConstants.SPACING_SM, 0,
+                0, 0));
 
         // ---------- 顶部：人员选择 ----------
         personBox.setFont(UIConstants.SMALL_FONT);
