@@ -55,8 +55,7 @@ public class SummaryFlowPanel extends JPanel {
     // ======== 汇总流水 ========
     private JFrame summaryFlowDialog; // 汇总流水窗口（使用JFrame以支持最大化）
     private JTable summaryFlowTable;
-    private JScrollPane summaryMainScroll; // 汇总流水主表格滚动区（用于整行贴合）
-    private int summaryRowSnapBottom;     // 主滚动区底部"吸收"的零头皮像素，保证只显示整行
+    private JScrollPane summaryMainScroll; // 汇总流水主表格滚动区
     private DefaultTableModel summaryFlowTableModel;
     private TableRowSorter<DefaultTableModel> summarySorter;
     private int summaryHighlightRow = -1; // 穿透高亮的行号（-1表示无）
@@ -336,16 +335,9 @@ public class SummaryFlowPanel extends JPanel {
         JScrollPane scroll = new JScrollPane(summaryFlowTable);
         scroll.setBorder(null);
         scroll.getViewport().setBackground(Color.WHITE);
-        scroll.setBackground(CARD_BG); // 底部整行贴合条与白色卡片融为一体
+        scroll.setBackground(CARD_BG);
         summaryMainScroll = scroll;
-        // 视口高度变化时（窗口缩放/最大化、底部筛选区显隐、滚动条显隐）重新整行贴合，
-        // 用底部空边距吸收掉不足一行的零头皮像素，避免始终漏着半行
-        scroll.getViewport().addComponentListener(new java.awt.event.ComponentAdapter() {
-            @Override
-            public void componentResized(java.awt.event.ComponentEvent e) {
-                snapSummaryTableToWholeRows();
-            }
-        });
+        // 视口高度变化时无需处理：表格底部按常规截断显示（与其他表格一致）
 
         // 表头+筛选行放入独立面板，重写getPreferredSize返回表格列总宽度，确保筛选行能跟随水平滚动
         JTableHeader colHeader = summaryFlowTable.getTableHeader();
@@ -381,33 +373,6 @@ public class SummaryFlowPanel extends JPanel {
         add(tableContainer, BorderLayout.CENTER);
         putClientProperty("countLabel", countLabel);
         putClientProperty("annotationStatsLabel", annotationStatsLabel);
-    }
-
-    /**
-     * 整行贴合：让主表格视口高度始终为行高（含行间距）的整数倍。
-     * 不足一行的零头皮像素用视口边框吸收（贴在最后一行之下、水平滚动条之上），
-     * 任何窗口尺寸下底部都不会漏出半行；
-     * 不能加在 JScrollPane 外边框上——那样空白会落在滚动条与卡片底边之间，
-     * 在表格和底部高亮定位行之间多出一条"空行"。
-     */
-    private void snapSummaryTableToWholeRows() {
-        if (summaryMainScroll == null || summaryFlowTable == null) return;
-        JViewport viewport = summaryMainScroll.getViewport();
-        int rowPitch = summaryFlowTable.getRowHeight()
-                + Math.max(1, summaryFlowTable.getIntercellSpacing().height);
-        int hbarHeight = summaryMainScroll.getHorizontalScrollBar().isVisible()
-                ? summaryMainScroll.getHorizontalScrollBar().getHeight() : 0;
-        // 外层分配给滚动区的总高度（不随视口边框变化），据此迭代可稳定收敛
-        int total = viewport.getHeight() + hbarHeight + summaryRowSnapBottom;
-        if (total <= 0) return;
-        int target = total % rowPitch;
-        if (target == summaryRowSnapBottom) return;
-        summaryRowSnapBottom = target;
-        // 注意：不能用 viewport.setBorder——JViewport 禁止设置边框，会抛
-        // IllegalArgumentException。JScrollPane.setViewportBorder 是官方等价接口，
-        // 空白同样落在视口内（最后一行之下、水平滚动条之上）
-        summaryMainScroll.setViewportBorder(target > 0
-                ? BorderFactory.createEmptyBorder(0, 0, target, 0) : null);
     }
 
     /**
@@ -981,9 +946,13 @@ public class SummaryFlowPanel extends JPanel {
         if (visible && tracePathLabel.getParent() != summaryFilterContainer) {
             summaryFilterContainer.add(tracePathLabel, BorderLayout.NORTH);
             summaryFilterContainer.revalidate();
+            repaint();
         } else if (!visible && tracePathLabel.getParent() == summaryFilterContainer) {
             summaryFilterContainer.remove(tracePathLabel);
             summaryFilterContainer.revalidate();
+            // remove 不自动重绘：标签移除后 SOUTH 区收缩、空出的 24px 划归表格区（CENTER），
+            // 只 repaint 筛选容器盖不到那块，会残留"空白蓝色横幅"鬼影，必须整面板重绘
+            repaint();
         }
     }
 
@@ -2374,6 +2343,9 @@ public class SummaryFlowPanel extends JPanel {
         if ((summaryFlowDialog.getExtendedState() & JFrame.ICONIFIED) != 0) {
             summaryFlowDialog.setExtendedState(JFrame.NORMAL);
         }
+        // 普通打开时清掉上一次残留的追踪状态：蓝色追踪摘要条和"只显示路径行"的过滤
+        // 不应出现在平时的汇总流水浏览里（穿透打开 showFiltered/showDialogAndHighlight 自带清理）
+        clearTraceState();
         summaryFlowDialog.setVisible(true);
         // 置前加固：从模态弹窗（叠加明细/KPI下钻）内穿透时，普通 toFront 会被压在模态弹窗之下，
         // 瞬时置顶再取消，保证汇总流水框稳定弹到最前

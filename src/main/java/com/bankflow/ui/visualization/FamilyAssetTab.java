@@ -60,6 +60,8 @@ public class FamilyAssetTab extends JPanel {
     private ResumeTimelineTab resumeTimelineTab;
     private AffiliationPanel affiliationPanel;
     private IncomeGapPanel incomeGapPanel;
+    /** 左侧面板当前目标人员：收支缺口页签的分析主体，不随家庭资产页签的成员列表选择变化 */
+    private String analysisSubject;
     /** 个税申报月度收入（收支缺口审计的官方收入基线） */
     private List<TaxIncomeRecord> taxIncomeRecords = new ArrayList<>();
 
@@ -248,8 +250,6 @@ public class FamilyAssetTab extends JPanel {
         }
 
         // 收支缺口审计：复用同一份「姓名 → 流水」索引与已判定的薪资对手方，不重复全量扫描。
-        // 必须先于 setSelectionInterval 执行：选中事件会同步触发 refreshFamilyAssetDetail →
-        // showPerson 渲染，若此时 setData 还没跑，渲染的就是空数据（"0 账户 0 流水"）。
         // 包 try-catch 做异常隔离：本面板任何失败都不能沿 EDT 传播，否则会中断
         // BankFlowUI 后续的地址碰撞/关联企业数据设置。
         if (incomeGapPanel != null) {
@@ -257,6 +257,8 @@ public class FamilyAssetTab extends JPanel {
                 incomeGapPanel.setData(getTransactionNameIndex(),
                         personSalaryCpFlows, personInvestCpFlows, taxIncomeRecords,
                         this.familyProperties, this.familyVehicles);
+                // 数据就绪后按左侧目标人员重渲染（该页签不随下方成员列表选择变化）
+                incomeGapPanel.showPerson(analysisSubject);
             } catch (Throwable t) {
                 com.bankflow.util.BankFlowLogger.error(FamilyAssetTab.class,
                         "收支缺口审计数据设置失败", t);
@@ -269,7 +271,21 @@ public class FamilyAssetTab extends JPanel {
         }
     }
 
+    /** 左侧目标人员切换时同步收支缺口的分析主体（该页签始终分析左侧目标人员） */
+    public void setAnalysisSubject(String person) {
+        analysisSubject = person;
+        if (incomeGapPanel != null) {
+            try {
+                incomeGapPanel.showPerson(person);
+            } catch (Throwable t) {
+                com.bankflow.util.BankFlowLogger.error(FamilyAssetTab.class,
+                        "收支缺口切换分析主体失败", t);
+            }
+        }
+    }
+
     public void clearAll() {
+        analysisSubject = null;
         familyPersonListModel.clear();
         familyContentPanel.removeAll();
         if (familyStatCardsPanel != null) familyStatCardsPanel.removeAll();
@@ -307,7 +323,6 @@ public class FamilyAssetTab extends JPanel {
     private void refreshFamilyAssetDetail() {
         int[] indices = familyPersonList.getSelectedIndices();
         if (indices == null || indices.length == 0) {
-            if (incomeGapPanel != null) incomeGapPanel.showPerson(null);
             return;
         }
         List<String> selectedNames = new ArrayList<>();
@@ -316,8 +331,6 @@ public class FamilyAssetTab extends JPanel {
             String personName = display.contains("（") ? display.substring(0, display.indexOf("（")) : display;
             selectedNames.add(personName);
         }
-        // 收支缺口审计跟随左侧选择（多选取第一人）
-        if (incomeGapPanel != null) incomeGapPanel.showPerson(selectedNames.get(0));
         updateFamilyStatCards(selectedNames);
         familyContentPanel.removeAll();
         for (String personName : selectedNames) {

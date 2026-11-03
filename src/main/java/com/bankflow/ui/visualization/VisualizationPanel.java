@@ -342,6 +342,8 @@ public class VisualizationPanel extends JPanel {
         pendingAnomalyCount = anomalyCount; pendingHighRiskCount = highRiskCount;
         pendingConcentrationRate = concentrationRate;
         pendingRiskAssessment = riskAssessment; pendingTargetPerson = targetPerson;
+        // 收支缺口始终分析左侧目标人员（不随家庭资产页签的成员列表选择变化）
+        familyAssetTab.setAnalysisSubject(targetPerson);
         // 将目标人员传递给碰撞分析页签，用于筛选碰撞明细
         getCollisionTab().setTargetPersonFilter(targetPerson);
         pendingIncomeStatsMap = incomeStatsMap; pendingExpenseStatsMap = expenseStatsMap;
@@ -512,6 +514,8 @@ public class VisualizationPanel extends JPanel {
         familyAssetTab.setBankAccountInfoMap(pendingBankAccountInfoMap);
         // 推送履历时间轴叠加所需的异常上下文（目标人员 + 其异常交易）
         familyAssetTab.setResumeAnomalyContext(pendingTargetPerson, pendingAnomalyTransactions);
+        // 页签重新激活时同步收支缺口的分析主体（=左侧目标人员）
+        familyAssetTab.setAnalysisSubject(pendingTargetPerson);
     }
 
     /** 人事档案上传按钮开关：加载/分析进行中置灰，完成后启用 */

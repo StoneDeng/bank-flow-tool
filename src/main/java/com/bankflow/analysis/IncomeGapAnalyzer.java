@@ -277,7 +277,7 @@ public class IncomeGapAnalyzer {
             if (r.accountClean != null && !r.accountClean.isEmpty()) accounts.add(r.accountClean);
         }
 
-        // 资产购置对撞（会把命中的支出改判为 CAT_ASSET，避免与消费重复计数）
+        // 资产购置对撞（只认对手方/摘要命中房产、车辆特征词的付款；命中后改判为 CAT_ASSET，避免与消费重复计数）
         result.propertyHits = matchProperties(items, properties, personClean);
         result.vehicleHits = matchVehicles(items, vehicles, personClean);
 
@@ -469,25 +469,25 @@ public class IncomeGapAnalyzer {
         matchPayments(items, hit, from, to, payeeKeys, price, MIN_ASSET_PAYMENT);
     }
 
+    /**
+     * 对撞付款判定：只认「对手方或摘要命中资产特征词」的支出，且设最低付款门槛过滤小额。
+     * 刻意不做金额比例兜底——纯个人/个体户转账、取现哪怕金额落在成交价区间，也不能据此认定为
+     * 购置付款（取现进一步整体排除：现金买房无法对撞到对手方）。
+     */
     private static void matchPayments(List<Item> items, AssetHit hit, LocalDate from, LocalDate to,
                                       String[] payeeKeys, BigDecimal price, BigDecimal minPayment) {
         BigDecimal minAmount = price != null && price.compareTo(BigDecimal.ZERO) > 0
                 ? price.multiply(new BigDecimal("0.05")).max(minPayment) : minPayment;
         for (Item it : items) {
-            if (it.income || it.cat == CAT_ASSET) continue;
+            if (it.income || it.cat == CAT_ASSET || it.cat == CAT_CASH) continue;
             LocalDate day = it.time.toLocalDate();
             if (day.isBefore(from) || day.isAfter(to)) continue;
             if (it.amount.compareTo(minAmount) < 0) continue;
 
             String counterparty = it.record.counterpartyClean != null ? it.record.counterpartyClean
                     : cleanName(it.record.counterparty);
-            boolean payeeHit = containsAny(counterparty, payeeKeys)
-                    || containsAny(joinText(it.record.summary, it.record.remark), payeeKeys);
-            boolean amountHit = price != null && price.compareTo(BigDecimal.ZERO) > 0 && (
-                    it.amount.subtract(price).abs().compareTo(price.multiply(new BigDecimal("0.05"))) <= 0
-                            || (it.amount.compareTo(price.multiply(new BigDecimal("0.10"))) >= 0
-                            && it.amount.compareTo(price.multiply(new BigDecimal("0.60"))) <= 0));
-            if (!payeeHit && !amountHit) continue;
+            if (!containsAny(counterparty, payeeKeys)
+                    && !containsAny(joinText(it.record.summary, it.record.remark), payeeKeys)) continue;
 
             it.cat = CAT_ASSET;
             AssetPayment pay = new AssetPayment();
