@@ -35,6 +35,14 @@ public class BankFlowUI extends JFrame implements AnalysisView {
     private DefaultListModel<String> personListModel;
     private JList<String> personList;
     private JScrollPane personScrollPanel;
+    // 「分析主体」分组标题条（目标人员/目标企业），引用保留用于吸顶位置计算
+    private JPanel personGroupHeader;
+    private JPanel companyGroupHeader;
+    // 吸顶标题条：分组标题滚出视口顶部后固定显示在滚动区顶端（人员→企业自动切换）
+    private JPanel stickyGroupHeader;
+    private JLabel stickyGroupTitle;
+    private JLabel stickyGroupCount;
+    private boolean stickyGroupShown;
     private JLabel personCountLabel;
 
     // 左侧「目标企业」分组（同样来自本方账户持有人）
@@ -195,7 +203,12 @@ public class BankFlowUI extends JFrame implements AnalysisView {
 
         // ---- 线索目录卡片 ----
         JPanel inputCard = UIComponents.card();
-        inputCard.setLayout(new BorderLayout(0, UIConstants.SPACING_SM));
+        // 标题行与按钮行间距 12px（标题自带下边距 8 + 此处 4）
+        inputCard.setLayout(new BorderLayout(0, UIConstants.SPACING_XS));
+        // 内部上下边距 12px（左右维持卡片标准 20px）
+        inputCard.setBorder(BorderFactory.createCompoundBorder(
+                new com.bankflow.ui.theme.RoundedLineBorder(UIConstants.BORDER_LIGHT, UIConstants.RADIUS_LG),
+                BorderFactory.createEmptyBorder(12, UIConstants.SPACING_LG, 12, UIConstants.SPACING_LG)));
 
         // 标题栏：左侧"线索目录" + 右侧设置按钮
         settingsBtn = UIComponents.textButton("设置");
@@ -230,6 +243,10 @@ public class BankFlowUI extends JFrame implements AnalysisView {
         // ---- 分析主体卡片：目标人员 / 关联企业 两组 ----
         JPanel personSection = UIComponents.card();
         personSection.setLayout(new BorderLayout(0, UIConstants.SPACING_SM));
+        // 内部上下边距 12px（左右维持卡片标准 20px）
+        personSection.setBorder(BorderFactory.createCompoundBorder(
+                new com.bankflow.ui.theme.RoundedLineBorder(UIConstants.BORDER_LIGHT, UIConstants.RADIUS_LG),
+                BorderFactory.createEmptyBorder(12, UIConstants.SPACING_LG, 12, UIConstants.SPACING_LG)));
         // 标题行：左侧标题 + 右侧操作提示（小字灰）
         JPanel personHeader = new JPanel(new BorderLayout());
         personHeader.setOpaque(false);
@@ -328,14 +345,16 @@ public class BankFlowUI extends JFrame implements AnalysisView {
         gbc.anchor = GridBagConstraints.NORTHWEST;
 
         gbc.gridy = 0;
-        groupStack.add(createGroupHeader("目标人员", personGroupCount), gbc);
+        personGroupHeader = createGroupHeader("目标人员", personGroupCount);
+        groupStack.add(personGroupHeader, gbc);
 
         gbc.gridy = 1;
         groupStack.add(personList, gbc);
 
         gbc.gridy = 2;
         gbc.insets = new Insets(UIConstants.SPACING_SM, 0, 0, 0);
-        groupStack.add(createGroupHeader("目标企业", companyGroupCount), gbc);
+        companyGroupHeader = createGroupHeader("目标企业", companyGroupCount);
+        groupStack.add(companyGroupHeader, gbc);
 
         gbc.gridy = 3;
         gbc.insets = new Insets(0, 0, 0, 0);
@@ -346,6 +365,22 @@ public class BankFlowUI extends JFrame implements AnalysisView {
         personScrollPanel.setOpaque(false);
         personScrollPanel.setBorder(null);
         personScrollPanel.getVerticalScrollBar().setUnitIncrement(16);
+
+        // 吸顶标题条：样式与 createGroupHeader 一致，装在滚动区列头上，默认高度 0（隐藏）
+        stickyGroupHeader = new JPanel(new BorderLayout(UIConstants.SPACING_SM, 0));
+        stickyGroupHeader.setBackground(UIConstants.TABLE_HEADER_BG);
+        stickyGroupHeader.setBorder(new EmptyBorder(0, 14, 0, 14));
+        stickyGroupTitle = new JLabel();
+        stickyGroupTitle.setFont(UIConstants.CHINESE_FONT.deriveFont(Font.BOLD, 12f));
+        stickyGroupTitle.setForeground(UIConstants.TEXT_PRIMARY);
+        stickyGroupCount = new JLabel();
+        stickyGroupCount.setFont(UIConstants.CAPTION_FONT);
+        stickyGroupCount.setForeground(UIConstants.TEXT_PLACEHOLDER);
+        stickyGroupCount.setHorizontalAlignment(SwingConstants.RIGHT);
+        stickyGroupHeader.add(stickyGroupTitle, BorderLayout.WEST);
+        stickyGroupHeader.add(stickyGroupCount, BorderLayout.EAST);
+        stickyGroupHeader.setPreferredSize(new Dimension(0, 0));
+        personScrollPanel.getViewport().addChangeListener(e -> updateStickyGroupHeader());
 
         // 默认提示
         JLabel defaultTip = new JLabel("  未加载，点击上方「加载数据」读取人员列表");
@@ -415,8 +450,10 @@ public class BankFlowUI extends JFrame implements AnalysisView {
         if (uniqueNames == null || uniqueNames.isEmpty()) {
             isNameLoaded = false;
         } else {
-            // 清除未加载提示
-            personScrollPanel.setColumnHeaderView(null);
+            // 清除未加载提示，换装吸顶分组标题
+            if (personScrollPanel.getColumnHeader().getView() != stickyGroupHeader) {
+                personScrollPanel.setColumnHeaderView(stickyGroupHeader);
+            }
             java.util.List<String> sorted = new java.util.ArrayList<>(uniqueNames);
             java.util.Collections.sort(sorted);
             loadedNames.addAll(sorted);
@@ -436,6 +473,8 @@ public class BankFlowUI extends JFrame implements AnalysisView {
         updateListSizes();
         personScrollPanel.revalidate();
         personScrollPanel.repaint();
+        // 布局完成后刷新吸顶标题（列表重建后分组标题坐标已变）
+        SwingUtilities.invokeLater(this::updateStickyGroupHeader);
         pushTargetPersonNames();
 
         // 名单为空时右侧回到引导态，避免一排空页签
@@ -572,6 +611,8 @@ public class BankFlowUI extends JFrame implements AnalysisView {
         updateListSizes();
         personScrollPanel.revalidate();
         personScrollPanel.repaint();
+        // 布局完成后刷新吸顶标题（列表重建后分组标题坐标已变）
+        SwingUtilities.invokeLater(this::updateStickyGroupHeader);
         pushTargetPersonNames();
     }
 
@@ -604,6 +645,54 @@ public class BankFlowUI extends JFrame implements AnalysisView {
         header.add(titleLabel, BorderLayout.WEST);
         header.add(countLabel, BorderLayout.EAST);
         return header;
+    }
+
+    /**
+     * 更新「分析主体」分组标题吸顶状态：
+     * 「目标人员」标题完全滚出视口顶部后，吸顶条固定显示该分组；滚到「目标企业」区域后切换为企业标题。
+     * 必须等标题"完全滚出"才吸顶，否则流内标题下半截仍可见，会与吸顶条重复显示两个标题。
+     */
+    private void updateStickyGroupHeader() {
+        if (stickyGroupHeader == null || stickyGroupHeader.getParent() == null) return;
+        int viewY = personScrollPanel.getViewport().getViewPosition().y;
+        int headerH = personGroupHeader.getHeight();
+        if (headerH <= 0) headerH = UIConstants.LIST_CELL_HEIGHT;
+        int personOutY = personGroupHeader.getY() + headerH;
+        int companyOutY = companyGroupHeader.getY() + companyGroupHeader.getHeight();
+
+        String title;
+        String count;
+        if (companyOutY <= viewY) {
+            title = "目标企业";
+            count = companyGroupCount.getText();
+        } else if (personOutY <= viewY) {
+            title = "目标人员";
+            count = personGroupCount.getText();
+        } else {
+            if (stickyGroupShown) {
+                stickyGroupShown = false;
+                stickyGroupHeader.setPreferredSize(new Dimension(0, 0));
+                // 必须重排列头视口本身：revalidate 滚动面板不会重算列头高度，
+                // 吸顶条会残留占位，与流内标题形成"两个标题"
+                stickyGroupHeader.getParent().revalidate();
+                stickyGroupHeader.getParent().repaint();
+            }
+            return;
+        }
+
+        boolean needShow = !stickyGroupShown;
+        boolean needText = !title.equals(stickyGroupTitle.getText())
+                || !count.equals(stickyGroupCount.getText());
+        stickyGroupTitle.setText(title);
+        stickyGroupCount.setText(count);
+        if (needShow) {
+            stickyGroupShown = true;
+            stickyGroupHeader.setPreferredSize(new Dimension(0, UIConstants.LIST_CELL_HEIGHT));
+        }
+        if (needShow || needText) {
+            stickyGroupHeader.getParent().revalidate();
+            stickyGroupHeader.getParent().repaint();
+        }
     }
 
     /** 列表高度随条目数自适应（外层滚动条统一滚动，避免嵌套滚动）；行高必须与渲染一致，否则条目多时尾部被截 */

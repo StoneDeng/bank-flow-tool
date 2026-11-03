@@ -28,12 +28,6 @@ public class IncomeGapAnalyzer {
 
     // ==================== 分类关键词 ====================
 
-    /** 工资/薪金/法定福利类进账 */
-    private static final String[] SALARY_KEYS = {
-            "工资", "薪", "奖金", "绩效", "津贴", "补贴", "公积金", "住房资金", "社保",
-            "养老", "医保", "代发", "劳务报酬", "稿酬", "报销款"
-    };
-
     /** 消费性支出（用途关键词或对手方商户特征） */
     private static final String[] CONSUMPTION_KEYS = {
             "消费", "购物", "餐饮", "美食", "超市", "商场", "便利店", "百货", "专卖",
@@ -49,12 +43,6 @@ public class IncomeGapAnalyzer {
     private static final String[] LOAN_KEYS = {
             "信用卡", "贷记卡", "贷款", "按揭", "房贷", "车贷", "借呗", "花呗",
             "白条", "分期", "小额贷款", "网贷", "还款"
-    };
-
-    /** 投资理财对手方 */
-    private static final String[] INVESTMENT_KEYS = {
-            "证券", "基金", "理财", "信托", "投资", "资管", "资产管理", "期货", "股权",
-            "申购", "赎回", "保险", "人寿", "财险", "寿险", "年金", "股票", "债券"
     };
 
     /** 现金支取 */
@@ -124,6 +112,8 @@ public class IncomeGapAnalyzer {
         public String bank;
         public String account;
         public BigDecimal amount = BigDecimal.ZERO;
+        /** 原始行（用于在汇总流水中定位） */
+        public List<String> originalRow;
     }
 
     /** 一处房产/车辆的付款对撞结果 */
@@ -146,8 +136,10 @@ public class IncomeGapAnalyzer {
         }
     }
 
-    /** 一笔"不明流入"（非工资、非理财赎回的他人转账等进账），供人工双击穿透核实 */
-    public static class OtherInflowEntry {
+    /** 一笔分类后的交易明细（通用，供台账各列双击穿透核实；原"不明流入"专用条目泛化而来） */
+    public static class CategoryEntry {
+        public int category;           // CAT_*
+        public boolean income;         // 进账方向（工资冲减/理财申购等为出账方向）
         public LocalDateTime time;
         public String counterparty;
         public BigDecimal amount = BigDecimal.ZERO;
@@ -165,7 +157,8 @@ public class IncomeGapAnalyzer {
         public GapRow maxGapMonth;
         public List<AssetHit> propertyHits = new ArrayList<>();
         public List<AssetHit> vehicleHits = new ArrayList<>();
-        public List<OtherInflowEntry> otherInflows = new ArrayList<>();
+        /** 全部分类明细（按类别+期间过滤后供各列穿透） */
+        public List<CategoryEntry> entries = new ArrayList<>();
         public int transactionCount;
         public int accountCount;
         public LocalDateTime earliest;
@@ -207,15 +200,15 @@ public class IncomeGapAnalyzer {
 
     // ==================== 分类编码 ====================
 
-    private static final int CAT_SALARY = 1;
-    private static final int CAT_INVEST_REDEEM = 2;
-    private static final int CAT_OTHER_IN = 3;
-    private static final int CAT_CONSUMPTION = 4;
-    private static final int CAT_CASH = 5;
-    private static final int CAT_INVEST_BUY = 6;
-    private static final int CAT_LOAN = 7;
-    private static final int CAT_OTHER_OUT = 8;
-    private static final int CAT_ASSET = 9;
+    public static final int CAT_SALARY = 1;
+    public static final int CAT_INVEST_REDEEM = 2;
+    public static final int CAT_OTHER_IN = 3;
+    public static final int CAT_CONSUMPTION = 4;
+    public static final int CAT_CASH = 5;
+    public static final int CAT_INVEST_BUY = 6;
+    public static final int CAT_LOAN = 7;
+    public static final int CAT_OTHER_OUT = 8;
+    public static final int CAT_ASSET = 9;
 
     private static class Item {
         final TransactionRecord record;
@@ -236,23 +229,28 @@ public class IncomeGapAnalyzer {
     // ==================== 主入口 ====================
 
     /**
-     * @param person               分析主体姓名
-     * @param records              该主体本人的全部流水（已按本方名称过滤）
-     * @param salaryCounterparties 已判定为工资的对手方（来自家庭资产的薪资识别）
-     * @param taxIncomes           个税申报月度收入（全量，内部按姓名过滤）
-     * @param properties           房产记录（全量，内部按产权人过滤）
-     * @param vehicles             车辆记录（全量，内部按所有人过滤）
+     * @param person        分析主体姓名
+     * @param records       该主体本人的全部流水（已按本方名称过滤）
+     * @param salaryCpFlows 已判定为工资的对手方归桶明细（来自家庭资产的薪资识别）：
+     *                      对手方 → [进账, 出账]。与家庭资产「工资收入」同源，保证口径一致
+     * @param investCpFlows 已判定为理财的对手方归桶明细（来自家庭资产的投资识别）：
+     *                      对手方 → [赎回进账, 申购出账]。与家庭资产「理财」同源，不再二次关键词判定
+     * @param taxIncomes    个税申报月度收入（全量，内部按姓名过滤）
+     * @param properties    房产记录（全量，内部按产权人过滤）
+     * @param vehicles      车辆记录（全量，内部按所有人过滤）
      */
     public static Result analyze(String person,
                                  List<TransactionRecord> records,
-                                 Set<String> salaryCounterparties,
+                                 Map<String, BigDecimal[]> salaryCpFlows,
+                                 Map<String, BigDecimal[]> investCpFlows,
                                  List<TaxIncomeRecord> taxIncomes,
                                  List<PropertyRecord> properties,
                                  List<VehicleRecord> vehicles) {
         Result result = new Result();
         result.person = person;
         if (records == null) records = Collections.emptyList();
-        if (salaryCounterparties == null) salaryCounterparties = Collections.emptySet();
+        if (salaryCpFlows == null) salaryCpFlows = Collections.emptyMap();
+        if (investCpFlows == null) investCpFlows = Collections.emptyMap();
 
         List<Item> items = new ArrayList<>(records.size());
         Set<String> accounts = new LinkedHashSet<>();
@@ -272,8 +270,8 @@ public class IncomeGapAnalyzer {
 
             String text = joinText(r.counterparty, r.summary, r.remark, r.tradeType);
             boolean income = isIncome(r);
-            int cat = income ? classifyIncome(counterparty, text, amount, salaryCounterparties)
-                             : classifyExpense(r, counterparty, text);
+            int cat = income ? classifyIncome(counterparty, salaryCpFlows, investCpFlows)
+                             : classifyExpense(r, counterparty, text, salaryCpFlows, investCpFlows);
 
             items.add(new Item(r, income, amount, r.time, cat));
             if (r.accountClean != null && !r.accountClean.isEmpty()) accounts.add(r.accountClean);
@@ -309,7 +307,7 @@ public class IncomeGapAnalyzer {
                     k -> rowOf(year, it.time.getMonthValue()));
             apply(y, it);
             apply(m, it);
-            if (it.cat == CAT_OTHER_IN) result.otherInflows.add(otherInflowOf(it));
+            result.entries.add(categoryEntryOf(it));
         }
         for (Map.Entry<Integer, BigDecimal> e : taxByYear.entrySet()) {
             yearMap.computeIfAbsent(e.getKey(), k -> rowOf(k, 0)).taxIncome = e.getValue();
@@ -348,7 +346,11 @@ public class IncomeGapAnalyzer {
 
     private static void apply(GapRow row, Item it) {
         switch (it.cat) {
-            case CAT_SALARY: row.salaryFlow = row.salaryFlow.add(it.amount); break;
+            case CAT_SALARY:
+                // 进账加、出账冲减（净额口径），与家庭资产「工资收入」一致
+                row.salaryFlow = it.income ? row.salaryFlow.add(it.amount)
+                                           : row.salaryFlow.subtract(it.amount);
+                break;
             case CAT_INVEST_REDEEM: row.investRedeem = row.investRedeem.add(it.amount); break;
             case CAT_OTHER_IN: row.otherInflow = row.otherInflow.add(it.amount); break;
             case CAT_CONSUMPTION: row.consumption = row.consumption.add(it.amount); break;
@@ -361,8 +363,10 @@ public class IncomeGapAnalyzer {
         }
     }
 
-    private static OtherInflowEntry otherInflowOf(Item it) {
-        OtherInflowEntry e = new OtherInflowEntry();
+    private static CategoryEntry categoryEntryOf(Item it) {
+        CategoryEntry e = new CategoryEntry();
+        e.category = it.cat;
+        e.income = it.income;
         e.time = it.time;
         e.counterparty = it.record.counterparty;
         e.amount = it.amount;
@@ -384,23 +388,27 @@ public class IncomeGapAnalyzer {
         return text.contains("存现") || text.contains("转入") || text.contains("入账") || text.contains("存入");
     }
 
-    private static int classifyIncome(String counterparty, String text, BigDecimal amount,
-                                      Set<String> salaryCps) {
-        if (salaryCps.contains(counterparty) || containsAny(counterparty, SALARY_KEYS)
-                || containsAny(text, SALARY_KEYS)) {
-            return CAT_SALARY;
-        }
-        if (containsAny(counterparty, INVESTMENT_KEYS)) return CAT_INVEST_REDEEM;
+    /** 工资/理财对手方均来自家庭资产的同源判定（先判工资，防止工资对手方的理财字样误吞） */
+    private static int classifyIncome(String counterparty,
+                                      Map<String, BigDecimal[]> salaryCpFlows,
+                                      Map<String, BigDecimal[]> investCpFlows) {
+        if (salaryCpFlows.containsKey(counterparty)) return CAT_SALARY;
+        if (investCpFlows.containsKey(counterparty)) return CAT_INVEST_REDEEM;
         return CAT_OTHER_IN;
     }
 
-    private static int classifyExpense(TransactionRecord r, String counterparty, String text) {
+    private static int classifyExpense(TransactionRecord r, String counterparty, String text,
+                                       Map<String, BigDecimal[]> salaryCpFlows,
+                                       Map<String, BigDecimal[]> investCpFlows) {
         String cashText = joinText(r.summary, r.remark, r.tradeType);
         boolean cashOut = (r.isCashTransaction && "取款".equals(r.cashType))
                 || containsAny(cashText, CASH_KEYS);
         if (cashOut) return CAT_CASH;
 
-        if (containsAny(counterparty, INVESTMENT_KEYS)) return CAT_INVEST_BUY;
+        // 工资对手方的出账按工资冲减处理（如发错退回），与家庭资产「工资收入」的净额口径一致
+        if (salaryCpFlows.containsKey(counterparty)) return CAT_SALARY;
+        // 理财对手方的出账按申购处理，与家庭资产「理财」同源
+        if (investCpFlows.containsKey(counterparty)) return CAT_INVEST_BUY;
         if (containsAny(counterparty, LOAN_KEYS) || containsAny(text, LOAN_KEYS)) return CAT_LOAN;
         if (containsAny(counterparty, CONSUMPTION_KEYS) || containsAny(text, CONSUMPTION_KEYS)) {
             return CAT_CONSUMPTION;
@@ -489,6 +497,7 @@ public class IncomeGapAnalyzer {
             pay.bank = it.record.bank;
             pay.account = it.record.account;
             pay.amount = it.amount;
+            pay.originalRow = it.record.originalRow;
             hit.payments.add(pay);
         }
         hit.payments.sort(Comparator.comparing(p -> p.time));

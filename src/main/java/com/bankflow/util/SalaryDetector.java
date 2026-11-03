@@ -17,12 +17,17 @@ import java.util.Set;
  *   <li>交易笔数 ≥ 6</li>
  *   <li>净流入 > 0（收入 &gt; 支出）</li>
  *   <li>净流入比例 ≥ 50%</li>
+ *   <li>无大额回流：出账 ≤ 进账 × 10%（真实发薪账户不存在员工大额往回转，
+ *       防止银行代发行/理财/还贷账户因"有来有回的月度规律"混入工资）</li>
  *   <li>月度规律性：≥ 6个月有交易，且覆盖 ≥ 30% 的时间跨度</li>
  * </ol>
  */
 public final class SalaryDetector {
 
     private SalaryDetector() {}
+
+    /** 大额回流判定阈值：出账超过进账的 10% 即视为非发薪账户 */
+    public static final BigDecimal OUTFLOW_RATIO_LIMIT = new BigDecimal("0.1");
 
     // ==================== 支付通道判定 ====================
 
@@ -101,7 +106,12 @@ public final class SalaryDetector {
             double netRatio = income.subtract(expense).doubleValue() / totalFlow.doubleValue();
             if (netRatio < 0.5) return false;
         }
-        // 6. 月度规律性
+        // 6. 无大额回流：出账 ≤ 进账 × 10%
+        if (income.signum() > 0
+                && expense.compareTo(income.multiply(OUTFLOW_RATIO_LIMIT)) > 0) {
+            return false;
+        }
+        // 7. 月度规律性
         return hasMonthlyPattern(months);
     }
 

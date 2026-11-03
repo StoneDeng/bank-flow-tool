@@ -47,22 +47,18 @@ public class IncomeGapPanel extends JPanel {
 
     private static final String[] YEAR_COLUMNS = {
             "年份", "工资流水(万)", "个税申报(万)", "消费性支出(万)", "现金支取(万)",
-            "理财净投入(万)", "资产购置(万)", "不明流入(万)", "未解释差额(万)", "结论"
+            "理财投入(万)", "理财赎回(万)", "资产购置(万)", "不明流入(万)", "未解释差额(万)", "结论"
     };
-    private static final int YEAR_GAP_COL = 8;
+    private static final int YEAR_GAP_COL = 9;
 
     private static final String[] MONTH_COLUMNS = {
             "月份", "工资流水(万)", "个税申报(万)", "消费性支出(万)", "现金支取(万)",
-            "理财净投入(万)", "资产购置(万)", "不明流入(万)", "未解释差额(万)"
+            "理财投入(万)", "理财赎回(万)", "资产购置(万)", "不明流入(万)", "未解释差额(万)"
     };
-    private static final int MONTH_GAP_COL = 8;
+    private static final int MONTH_GAP_COL = 9;
 
     private static final String[] ASSET_COLUMNS = {
             "资产", "登记日期", "成交价(万)", "匹配付款笔数", "匹配付款合计(万)", "判定"
-    };
-
-    private static final String[] PAYMENT_COLUMNS = {
-            "资产", "付款时间", "对手方", "金额(万)", "银行", "摘要"
     };
 
     private final JPanel statCardsPanel;
@@ -71,7 +67,6 @@ public class IncomeGapPanel extends JPanel {
     private final DefaultTableModel monthModel;
     private final DefaultTableModel propertyModel;
     private final DefaultTableModel vehicleModel;
-    private final DefaultTableModel paymentModel;
     private final JTable yearTable;
     private final JTable monthTable;
     private final JLabel coverageLabel;
@@ -81,7 +76,10 @@ public class IncomeGapPanel extends JPanel {
     private Consumer<List<String>> penetrateCallback;
 
     private Map<String, List<TransactionRecord>> recordsByPerson = Collections.emptyMap();
-    private Map<String, Set<String>> salaryCpsByPerson = Collections.emptyMap();
+    /** 每人的薪资对手方归桶明细：人名 → (对手方 → [进账, 出账])。与家庭资产工资同源，保证口径一致 */
+    private Map<String, Map<String, BigDecimal[]>> salaryFlowsByPerson = Collections.emptyMap();
+    /** 每人的理财对手方归桶明细：人名 → (对手方 → [赎回进账, 申购出账])。与家庭资产理财同源 */
+    private Map<String, Map<String, BigDecimal[]>> investFlowsByPerson = Collections.emptyMap();
     private List<TaxIncomeRecord> taxIncomes = Collections.emptyList();
     private List<PropertyRecord> properties = Collections.emptyList();
     private List<VehicleRecord> vehicles = Collections.emptyList();
@@ -125,22 +123,21 @@ public class IncomeGapPanel extends JPanel {
         monthModel = createModel(MONTH_COLUMNS);
         propertyModel = createModel(ASSET_COLUMNS);
         vehicleModel = createModel(ASSET_COLUMNS);
-        paymentModel = createModel(PAYMENT_COLUMNS);
 
         yearTable = createTable(yearModel, YEAR_GAP_COL);
         monthTable = createTable(monthModel, MONTH_GAP_COL);
-        // 办案穿透：双击台账行 → 该年/月的"不明流入"明细
+        // 列敏感穿透：双击单元格 → 弹出该列对应类别的明细（行=年/月做时间过滤）
         yearTable.addMouseListener(new MouseAdapter() {
             @Override public void mouseClicked(MouseEvent e) {
                 if (e.getClickCount() == 2 && yearTable.getSelectedRow() >= 0) {
-                    showOtherInflowDetail(String.valueOf(yearModel.getValueAt(yearTable.getSelectedRow(), 0)));
+                    drillGapCell(yearTable, yearModel, e);
                 }
             }
         });
         monthTable.addMouseListener(new MouseAdapter() {
             @Override public void mouseClicked(MouseEvent e) {
                 if (e.getClickCount() == 2 && monthTable.getSelectedRow() >= 0) {
-                    showOtherInflowDetail(String.valueOf(monthModel.getValueAt(monthTable.getSelectedRow(), 0)));
+                    drillGapCell(monthTable, monthModel, e);
                 }
             }
         });
@@ -152,15 +149,13 @@ public class IncomeGapPanel extends JPanel {
         stack.add(strut(8));
         stack.add(section("年度缺口时序（万元）", chartHost));
         stack.add(strut(8));
-        stack.add(section("年度收支缺口台账（双击行查看不明流入明细）", wrap(yearTable)));
+        stack.add(section("年度收支缺口台账（双击单元格穿透对应类别明细）", wrap(yearTable)));
         stack.add(strut(8));
-        stack.add(section("缺口最大的月份（双击行查看不明流入明细）", wrap(monthTable)));
+        stack.add(section("缺口最大的月份（双击单元格穿透对应类别明细）", wrap(monthTable)));
         stack.add(strut(8));
         stack.add(section("房产购置对撞（登记日前后付款流水）", wrap(createTable(propertyModel, -1))));
         stack.add(strut(8));
         stack.add(section("车辆购置对撞（登记日前后付款流水）", wrap(createTable(vehicleModel, -1))));
-        stack.add(strut(8));
-        stack.add(section("对撞命中的付款明细", wrap(createTable(paymentModel, -1))));
         stack.add(Box.createVerticalGlue());
 
         JScrollPane scroll = TabUIHelper.createStyledScrollPane(stack);
@@ -173,12 +168,14 @@ public class IncomeGapPanel extends JPanel {
 
     /** 仅存数据；若已有当前主体则立即重渲染（家庭成员列表的选中事件可能先于本方法触发） */
     public void setData(Map<String, List<TransactionRecord>> recordsByPerson,
-                        Map<String, Set<String>> salaryCpsByPerson,
+                        Map<String, Map<String, BigDecimal[]>> salaryFlowsByPerson,
+                        Map<String, Map<String, BigDecimal[]>> investFlowsByPerson,
                         List<TaxIncomeRecord> taxIncomes,
                         List<PropertyRecord> properties,
                         List<VehicleRecord> vehicles) {
         this.recordsByPerson = recordsByPerson != null ? recordsByPerson : Collections.emptyMap();
-        this.salaryCpsByPerson = salaryCpsByPerson != null ? salaryCpsByPerson : Collections.emptyMap();
+        this.salaryFlowsByPerson = salaryFlowsByPerson != null ? salaryFlowsByPerson : Collections.emptyMap();
+        this.investFlowsByPerson = investFlowsByPerson != null ? investFlowsByPerson : Collections.emptyMap();
         this.taxIncomes = taxIncomes != null ? taxIncomes : Collections.emptyList();
         this.properties = properties != null ? properties : Collections.emptyList();
         this.vehicles = vehicles != null ? vehicles : Collections.emptyList();
@@ -198,7 +195,8 @@ public class IncomeGapPanel extends JPanel {
 
     public void clearAll() {
         recordsByPerson = Collections.emptyMap();
-        salaryCpsByPerson = Collections.emptyMap();
+        salaryFlowsByPerson = Collections.emptyMap();
+        investFlowsByPerson = Collections.emptyMap();
         taxIncomes = Collections.emptyList();
         properties = Collections.emptyList();
         vehicles = Collections.emptyList();
@@ -233,7 +231,8 @@ public class IncomeGapPanel extends JPanel {
             IncomeGapAnalyzer.Result result = IncomeGapAnalyzer.analyze(
                     currentPerson,
                     lookupRecords(currentPerson),
-                    lookupSalaryCps(currentPerson),
+                    lookupSalaryFlows(currentPerson),
+                    lookupInvestFlows(currentPerson),
                     taxIncomes, properties, vehicles);
             this.lastResult = result;
 
@@ -241,7 +240,6 @@ public class IncomeGapPanel extends JPanel {
             fillMonthTable(result);
             fillAssetTable(propertyModel, result.propertyHits);
             fillAssetTable(vehicleModel, result.vehicleHits);
-            fillPaymentTable(result);
             buildChart(result);
             buildStatCards(result);
             updateCoverage(result);
@@ -271,14 +269,24 @@ public class IncomeGapPanel extends JPanel {
         return Collections.emptyList();
     }
 
-    private Set<String> lookupSalaryCps(String person) {
-        Set<String> exact = salaryCpsByPerson.get(person);
+    private Map<String, BigDecimal[]> lookupSalaryFlows(String person) {
+        return lookupCpFlows(salaryFlowsByPerson, person);
+    }
+
+    private Map<String, BigDecimal[]> lookupInvestFlows(String person) {
+        return lookupCpFlows(investFlowsByPerson, person);
+    }
+
+    /** 对手方归桶明细查找：精确命中优先，再按统一清洗口径兜底 */
+    private static Map<String, BigDecimal[]> lookupCpFlows(Map<String, Map<String, BigDecimal[]>> source,
+                                                           String person) {
+        Map<String, BigDecimal[]> exact = source.get(person);
         if (exact != null) return exact;
         String key = cleanName(person);
-        for (Map.Entry<String, Set<String>> e : salaryCpsByPerson.entrySet()) {
+        for (Map.Entry<String, Map<String, BigDecimal[]>> e : source.entrySet()) {
             if (e.getKey().equals(person) || cleanName(e.getKey()).equals(key)) return e.getValue();
         }
-        return Collections.emptySet();
+        return Collections.emptyMap();
     }
 
     private void fillYearTable(IncomeGapAnalyzer.Result result) {
@@ -289,7 +297,8 @@ public class IncomeGapPanel extends JPanel {
                     IncomeGapAnalyzer.wan(row.taxIncome),
                     IncomeGapAnalyzer.wan(row.consumption),
                     IncomeGapAnalyzer.wan(row.cashWithdraw),
-                    IncomeGapAnalyzer.wan(row.investNet()),
+                    IncomeGapAnalyzer.wan(row.investBuy),
+                    IncomeGapAnalyzer.wan(row.investRedeem),
                     IncomeGapAnalyzer.wan(row.assetPurchase),
                     IncomeGapAnalyzer.wan(row.otherInflow),
                     IncomeGapAnalyzer.wan(row.gap()),
@@ -310,7 +319,8 @@ public class IncomeGapPanel extends JPanel {
                     IncomeGapAnalyzer.wan(row.taxIncome),
                     IncomeGapAnalyzer.wan(row.consumption),
                     IncomeGapAnalyzer.wan(row.cashWithdraw),
-                    IncomeGapAnalyzer.wan(row.investNet()),
+                    IncomeGapAnalyzer.wan(row.investBuy),
+                    IncomeGapAnalyzer.wan(row.investRedeem),
                     IncomeGapAnalyzer.wan(row.assetPurchase),
                     IncomeGapAnalyzer.wan(row.otherInflow),
                     IncomeGapAnalyzer.wan(row.gap())
@@ -340,24 +350,6 @@ public class IncomeGapPanel extends JPanel {
         }
     }
 
-    private void fillPaymentTable(IncomeGapAnalyzer.Result result) {
-        for (IncomeGapAnalyzer.AssetHit hit : result.propertyHits) addPayments(hit);
-        for (IncomeGapAnalyzer.AssetHit hit : result.vehicleHits) addPayments(hit);
-    }
-
-    private void addPayments(IncomeGapAnalyzer.AssetHit hit) {
-        for (IncomeGapAnalyzer.AssetPayment pay : hit.payments) {
-            paymentModel.addRow(new Object[]{
-                    hit.assetType + "：" + hit.assetName,
-                    pay.time != null ? pay.time.toString().replace('T', ' ') : "—",
-                    pay.counterparty,
-                    IncomeGapAnalyzer.wan(pay.amount),
-                    pay.bank,
-                    pay.summary
-            });
-        }
-    }
-
     private void buildStatCards(IncomeGapAnalyzer.Result result) {
         BigDecimal gap = result.totalGap();
         statCardsPanel.add(statCard("未解释差额合计",
@@ -373,7 +365,7 @@ public class IncomeGapPanel extends JPanel {
         JPanel otherInflowCard = statCard("不明流入合计",
                 IncomeGapAnalyzer.wan(result.totalOtherInflow()) + " 万",
                 UIConstants.WARNING_COLOR);
-        otherInflowCard.setToolTipText("双击下方年度/月度台账行穿透不明流入明细");
+        otherInflowCard.setToolTipText("双击台账单元格可穿透对应类别明细（工资/消费/现金/理财/资产/不明流入）");
         statCardsPanel.add(otherInflowCard);
         String maxMonth = result.maxGapMonth == null ? "无"
                 : result.maxGapMonth.label() + "（" + IncomeGapAnalyzer.wan(result.maxGapMonth.gap()) + " 万）";
@@ -428,72 +420,152 @@ public class IncomeGapPanel extends JPanel {
         coverageLabel.setText(sb.toString());
     }
 
-    // ==================== 不明流入穿透 ====================
+    // ==================== 列敏感穿透 ====================
 
-    /**
-     * 双击年度/月度台账行：弹出该期间"不明流入"明细（金额降序）。
-     * label 形如 "2023" 或 "2023-05"。
-     */
-    private void showOtherInflowDetail(String label) {
-        if (lastResult == null || lastResult.otherInflows.isEmpty()) {
-            JOptionPane.showMessageDialog(this, "当前主体在该口径下没有不明流入记录。",
-                    "不明流入明细", JOptionPane.INFORMATION_MESSAGE);
-            return;
+    /** 双击缺口台账单元格：按列名路由到对应类别的明细弹窗 */
+    private void drillGapCell(JTable table, DefaultTableModel model, MouseEvent e) {
+        int col = table.columnAtPoint(e.getPoint());
+        if (col < 0) return;
+        String header = model.getColumnName(table.convertColumnIndexToModel(col));
+        String label = String.valueOf(model.getValueAt(table.getSelectedRow(), 0));
+        if (header.contains("工资流水")) showCategoryDetail(label, IncomeGapAnalyzer.CAT_SALARY, "工资流水明细（含冲减出账）");
+        else if (header.contains("消费性支出")) showCategoryDetail(label, IncomeGapAnalyzer.CAT_CONSUMPTION, "消费性支出明细");
+        else if (header.contains("现金支取")) showCategoryDetail(label, IncomeGapAnalyzer.CAT_CASH, "现金支取明细");
+        else if (header.contains("理财投入")) showCategoryDetail(label, IncomeGapAnalyzer.CAT_INVEST_BUY, "理财申购明细");
+        else if (header.contains("理财赎回")) showCategoryDetail(label, IncomeGapAnalyzer.CAT_INVEST_REDEEM, "理财赎回明细");
+        else if (header.contains("不明流入")) showCategoryDetail(label, IncomeGapAnalyzer.CAT_OTHER_IN, "不明流入明细");
+        else if (header.contains("资产购置")) showAssetPaymentDetail(label);
+        else if (header.contains("个税申报")) {
+            JOptionPane.showMessageDialog(this, "个税为申报静态数据，无对应流水可穿透。",
+                    "个税申报", JOptionPane.INFORMATION_MESSAGE);
         }
-        int year, month = 0;
+        // 未解释差额/结论/年份列为复合汇总，不做穿透
+    }
+
+    /** 解析行标签（"2023" / "2023-05"）为年月；解析失败返回 false */
+    private static boolean parseLabel(String label, int[] out) {
         try {
             if (label.contains("-")) {
                 String[] parts = label.split("-");
-                year = Integer.parseInt(parts[0]);
-                month = Integer.parseInt(parts[1]);
+                out[0] = Integer.parseInt(parts[0]);
+                out[1] = Integer.parseInt(parts[1]);
             } else {
-                year = Integer.parseInt(label.trim());
+                out[0] = Integer.parseInt(label.trim());
+                out[1] = 0;
             }
-        } catch (NumberFormatException e) {
-            return;
+            return true;
+        } catch (NumberFormatException ex) {
+            return false;
         }
+    }
 
-        List<IncomeGapAnalyzer.OtherInflowEntry> matched = new ArrayList<>();
-        for (IncomeGapAnalyzer.OtherInflowEntry entry : lastResult.otherInflows) {
-            if (entry.time == null) continue;
-            if (entry.time.getYear() != year) continue;
-            if (month > 0 && entry.time.getMonthValue() != month) continue;
+    /**
+     * 双击单元格：弹出该期间指定类别的交易明细（金额降序），双击明细行可在汇总流水中定位。
+     * @param category IncomeGapAnalyzer.CAT_*
+     */
+    private void showCategoryDetail(String label, int category, String title) {
+        if (lastResult == null) return;
+        int[] ym = new int[2];
+        if (!parseLabel(label, ym)) return;
+
+        List<IncomeGapAnalyzer.CategoryEntry> matched = new ArrayList<>();
+        BigDecimal total = BigDecimal.ZERO;
+        for (IncomeGapAnalyzer.CategoryEntry entry : lastResult.entries) {
+            if (entry.category != category || entry.time == null) continue;
+            if (entry.time.getYear() != ym[0]) continue;
+            if (ym[1] > 0 && entry.time.getMonthValue() != ym[1]) continue;
             matched.add(entry);
+            total = total.add(entry.income ? entry.amount : entry.amount.negate());
         }
         if (matched.isEmpty()) {
-            JOptionPane.showMessageDialog(this, label + " 没有不明流入记录。",
-                    "不明流入明细", JOptionPane.INFORMATION_MESSAGE);
+            JOptionPane.showMessageDialog(this, label + " 没有该类别记录。", title, JOptionPane.INFORMATION_MESSAGE);
             return;
         }
         matched.sort((a, b) -> b.amount.compareTo(a.amount));
 
-        String[] cols = {"时间", "对手方", "金额(万)", "银行", "摘要"};
+        String[] cols = {"时间", "方向", "对手方", "金额(万)", "银行", "摘要"};
         DefaultTableModel model = new DefaultTableModel(cols, 0) {
             @Override public boolean isCellEditable(int row, int column) { return false; }
         };
-        BigDecimal total = BigDecimal.ZERO;
-        for (IncomeGapAnalyzer.OtherInflowEntry entry : matched) {
-            total = total.add(entry.amount);
+        for (IncomeGapAnalyzer.CategoryEntry entry : matched) {
             model.addRow(new Object[]{
                     entry.time.toString().replace('T', ' '),
+                    entry.income ? "进账" : "出账",
                     entry.counterparty,
                     IncomeGapAnalyzer.wan(entry.amount),
                     entry.bank,
                     entry.summary
             });
         }
+        showEntryDialog(label, title, model, matched.size(), total, 3, matched, e -> e.originalRow);
+    }
 
+    /** 资产购置列穿透：该期间对撞命中的付款流水 */
+    private void showAssetPaymentDetail(String label) {
+        if (lastResult == null) return;
+        int[] ym = new int[2];
+        if (!parseLabel(label, ym)) return;
+
+        List<Object[]> matched = new ArrayList<>();    // [0]=AssetPayment, [1]=资产标签
+        BigDecimal total = BigDecimal.ZERO;
+        List<IncomeGapAnalyzer.AssetHit> allHits = new ArrayList<>();
+        allHits.addAll(lastResult.propertyHits);
+        allHits.addAll(lastResult.vehicleHits);
+        for (IncomeGapAnalyzer.AssetHit hit : allHits) {
+            for (IncomeGapAnalyzer.AssetPayment pay : hit.payments) {
+                if (pay.time == null) continue;
+                if (pay.time.getYear() != ym[0]) continue;
+                if (ym[1] > 0 && pay.time.getMonthValue() != ym[1]) continue;
+                matched.add(new Object[]{pay, hit.assetType + "：" + hit.assetName});
+                total = total.add(pay.amount);
+            }
+        }
+        if (matched.isEmpty()) {
+            JOptionPane.showMessageDialog(this, label + " 没有对撞命中的资产付款。", "资产购置付款明细",
+                    JOptionPane.INFORMATION_MESSAGE);
+            return;
+        }
+        matched.sort((a, b) -> ((IncomeGapAnalyzer.AssetPayment) b[0]).amount
+                .compareTo(((IncomeGapAnalyzer.AssetPayment) a[0]).amount));
+
+        String[] cols = {"资产", "时间", "对手方", "金额(万)", "银行", "摘要"};
+        DefaultTableModel model = new DefaultTableModel(cols, 0) {
+            @Override public boolean isCellEditable(int row, int column) { return false; }
+        };
+        for (Object[] m : matched) {
+            IncomeGapAnalyzer.AssetPayment pay = (IncomeGapAnalyzer.AssetPayment) m[0];
+            model.addRow(new Object[]{
+                    m[1],
+                    pay.time.toString().replace('T', ' '),
+                    pay.counterparty,
+                    IncomeGapAnalyzer.wan(pay.amount),
+                    pay.bank,
+                    pay.summary
+            });
+        }
+        showEntryDialog(label, "资产购置付款明细（对撞命中）", model, matched.size(), total, 3, matched,
+                m -> ((IncomeGapAnalyzer.AssetPayment) m[0]).originalRow);
+    }
+
+    /**
+     * 明细弹窗通用骨架。
+     * @param moneyCol 金额列（套金额渲染器）
+     * @param rowOf    行 → 汇总流水原始记录（用于双击穿透定位）
+     */
+    private <T> void showEntryDialog(String label, String title, DefaultTableModel model,
+                                     int count, BigDecimal total, int moneyCol, List<T> entries,
+                                     java.util.function.Function<T, List<String>> rowOf) {
         JTable table = new JTable(model);
         TabUIHelper.styleDataTable(table);
         table.setAutoResizeMode(JTable.AUTO_RESIZE_ALL_COLUMNS);
-        table.getColumnModel().getColumn(2).setCellRenderer(new MoneyRenderer());
+        table.getColumnModel().getColumn(moneyCol).setCellRenderer(new MoneyRenderer());
 
         JDialog dialog = new JDialog(SwingUtilities.getWindowAncestor(this),
-                label + " 不明流入明细（" + matched.size() + " 笔 · 合计 " + IncomeGapAnalyzer.wan(total) + " 万）",
+                label + " " + title + "（" + count + " 笔 · 净额 " + IncomeGapAnalyzer.wan(total) + " 万）",
                 Dialog.ModalityType.MODELESS);
         dialog.setLayout(new BorderLayout(0, 6));
 
-        JLabel tip = new JLabel("  双击明细行 → 在汇总流水中定位原始记录（谁给目标转的账，一目了然）");
+        JLabel tip = new JLabel("  双击明细行 → 在汇总流水中定位原始记录");
         tip.setFont(UIConstants.CAPTION_FONT);
         tip.setForeground(UIConstants.TEXT_SECONDARY);
         tip.setBorder(new EmptyBorder(8, 8, 0, 8));
@@ -503,12 +575,11 @@ public class IncomeGapPanel extends JPanel {
         scroll.setBorder(new EmptyBorder(0, 8, 8, 8));
         dialog.add(scroll, BorderLayout.CENTER);
 
-        List<IncomeGapAnalyzer.OtherInflowEntry> entries = matched;
         table.addMouseListener(new MouseAdapter() {
             @Override public void mouseClicked(MouseEvent e) {
                 if (e.getClickCount() == 2 && table.getSelectedRow() >= 0 && penetrateCallback != null) {
-                    int row = table.convertRowIndexToModel(table.getSelectedRow());
-                    List<String> originalRow = entries.get(row).originalRow;
+                    T entry = entries.get(table.getSelectedRow());
+                    List<String> originalRow = entry != null ? rowOf.apply(entry) : null;
                     if (originalRow != null) {
                         penetrateCallback.accept(originalRow);
                         dialog.dispose();
@@ -606,7 +677,6 @@ public class IncomeGapPanel extends JPanel {
         monthModel.setRowCount(0);
         propertyModel.setRowCount(0);
         vehicleModel.setRowCount(0);
-        paymentModel.setRowCount(0);
     }
 
     /** 与 TransactionRecord 的 nameClean / FamilyAssetTab 的索引口径一致：去普通空格、全角空格、零宽字符 */

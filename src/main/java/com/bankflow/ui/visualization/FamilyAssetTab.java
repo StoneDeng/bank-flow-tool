@@ -38,6 +38,10 @@ public class FamilyAssetTab extends JPanel {
     private Map<String, RelationshipInfo> familyRelationMap;
     private Map<String, List<String[]>> personSalaryMap;
     private Map<String, Set<String>> personSalaryCounterparties; // 每人的已判定薪资对手方名称（用于投资检测排除）
+    /** 每人的薪资对手方归桶明细：人名 → (对手方 → [进账, 出账])。收支缺口复用同一份数据，保证口径一致 */
+    private Map<String, Map<String, BigDecimal[]>> personSalaryCpFlows;
+    /** 每人的理财对手方归桶明细：人名 → (对手方 → [赎回进账, 申购出账])。收支缺口复用同一份数据 */
+    private Map<String, Map<String, BigDecimal[]>> personInvestCpFlows;
     private Map<String, BigDecimal> personInvestmentMap; // 每人的理财净流出
     private Map<String, List<String[]>> personInvestmentDetailMap; // 每人的理财明细：[对手方, 收入(赎回), 支出(申购), 笔数]
     private List<String> familySelectedSubjects;
@@ -251,7 +255,7 @@ public class FamilyAssetTab extends JPanel {
         if (incomeGapPanel != null) {
             try {
                 incomeGapPanel.setData(getTransactionNameIndex(),
-                        personSalaryCounterparties, taxIncomeRecords,
+                        personSalaryCpFlows, personInvestCpFlows, taxIncomeRecords,
                         this.familyProperties, this.familyVehicles);
             } catch (Throwable t) {
                 com.bankflow.util.BankFlowLogger.error(FamilyAssetTab.class,
@@ -517,6 +521,8 @@ public class FamilyAssetTab extends JPanel {
     private void detectFamilyAssets() {
         this.personSalaryMap = new LinkedHashMap<>();
         this.personSalaryCounterparties = new LinkedHashMap<>();
+        this.personSalaryCpFlows = new LinkedHashMap<>();
+        this.personInvestCpFlows = new LinkedHashMap<>();
         this.personInvestmentMap = new LinkedHashMap<>();
         this.personInvestmentDetailMap = new LinkedHashMap<>();
         if (transactions == null || transactions.isEmpty()) return;
@@ -572,13 +578,20 @@ public class FamilyAssetTab extends JPanel {
                 personSalaryMap.put(personName, salaries);
                 // 收集薪资对手方名称，用于投资检测排除
                 Set<String> cpNames = new LinkedHashSet<>();
-                for (String[] s : salaries) cpNames.add(s[0]);
+                Map<String, BigDecimal[]> cpFlows = new LinkedHashMap<>();
+                for (String[] s : salaries) {
+                    cpNames.add(s[0]);
+                    BigDecimal[] flow = personEntry.getValue().get(s[0]);
+                    if (flow != null) cpFlows.put(s[0], new BigDecimal[]{flow[0], flow[1]});
+                }
                 personSalaryCounterparties.put(personName, cpNames);
+                personSalaryCpFlows.put(personName, cpFlows);
             }
 
             // 理财：同一份归桶结果里筛出投资类对手方（排除已判定为工资的对手方）
             // 留存明细：[对手方, 收入(赎回), 支出(申购), 净流出, 笔数]
             List<String[]> details = new ArrayList<>();
+            Map<String, BigDecimal[]> investCpFlows = new LinkedHashMap<>();
             BigDecimal totalPurchase = BigDecimal.ZERO;   // 申购总额（所有对手方）
             BigDecimal totalRedemption = BigDecimal.ZERO; // 赎回总额（所有对手方）
             Set<String> salaryCps = personSalaryCounterparties.get(personName);
@@ -590,11 +603,13 @@ public class FamilyAssetTab extends JPanel {
                 BigDecimal cpNet = flow[1].subtract(flow[0]); // 支出(申购) - 收入(赎回)
                 details.add(new String[]{cpName, flow[0].toPlainString(), flow[1].toPlainString(),
                         cpNet.toPlainString(), String.valueOf(flow[2].intValue())});
+                investCpFlows.put(cpName, new BigDecimal[]{flow[0], flow[1]});
                 totalPurchase = totalPurchase.add(flow[1]);
                 totalRedemption = totalRedemption.add(flow[0]);
             }
             if (!details.isEmpty()) {
                 personInvestmentDetailMap.put(personName, details);
+                personInvestCpFlows.put(personName, investCpFlows);
                 // 按人汇总净流出：申购总额 - 赎回总额，仅当 > 0 时计入理财资产
                 BigDecimal netOutflow = totalPurchase.subtract(totalRedemption);
                 if (netOutflow.compareTo(BigDecimal.ZERO) > 0) {
@@ -624,12 +639,15 @@ public class FamilyAssetTab extends JPanel {
         return raw == null ? "" : NAME_WS.matcher(raw).replaceAll("");
     }
 
-    /** 投资理财类对手方判定（口径与原实现一致） */
+    /** 投资理财类对手方判定（唯一来源，收支缺口复用本判定的结果；含原缺口侧关键词并集） */
     private static boolean isInvestmentCounterparty(String counterparty) {
         return counterparty.contains("证券") || counterparty.contains("基金") || counterparty.contains("理财")
                 || counterparty.contains("信托") || counterparty.contains("投资") || counterparty.contains("资管")
                 || counterparty.contains("资产管理") || counterparty.contains("期货") || counterparty.contains("股权")
-                || counterparty.contains("申购") || counterparty.contains("赎回");
+                || counterparty.contains("申购") || counterparty.contains("赎回")
+                || counterparty.contains("保险") || counterparty.contains("人寿") || counterparty.contains("财险")
+                || counterparty.contains("寿险") || counterparty.contains("年金") || counterparty.contains("股票")
+                || counterparty.contains("债券");
     }
 
     /** 家庭成员集合：本人 + 房产/车辆持有人 + 家庭关系对象（去空） */
