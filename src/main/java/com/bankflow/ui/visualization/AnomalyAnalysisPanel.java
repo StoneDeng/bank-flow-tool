@@ -3,6 +3,8 @@ package com.bankflow.ui.visualization;
 import com.bankflow.analysis.AnomalyDetector;
 import com.bankflow.ui.UIConstants;
 import com.bankflow.ui.theme.RoundedLineBorder;
+import com.bankflow.ui.util.TableFiller;
+import com.bankflow.util.TimingLogger;
 
 import javax.swing.*;
 import javax.swing.table.DefaultTableCellRenderer;
@@ -291,9 +293,10 @@ public class AnomalyAnalysisPanel extends JPanel {
     }
 
     private void populateAnomalyTable() {
-        anomalyTableModel.setRowCount(0);
-        if (currentAnomalyTransactions == null || currentAnomalyTransactions.isEmpty()) return;
+        // 取数（内存过滤 + 组装行数据）与灌入分开打点
+        TimingLogger.start("anomaly.prepare");
         List<AnomalyDetector.AnomalyTransaction> filteredData = filterAnomalyData();
+        List<Object[]> rows = new ArrayList<>(filteredData.size());
         for (AnomalyDetector.AnomalyTransaction anomaly : filteredData) {
             String type = anomaly.getAnomalyType() != null ? anomaly.getAnomalyType() : "其他";
             String riskLevel = anomaly.getRiskLevel() != null ? anomaly.getRiskLevel() : "";
@@ -311,8 +314,17 @@ public class AnomalyAnalysisPanel extends JPanel {
             } else if ("拆分交易".equals(type)) {
                 keyInfo = anomaly.getCounterparty() != null && !anomaly.getCounterparty().isEmpty() ? anomaly.getCounterparty() : "";
             }
-            anomalyTableModel.addRow(new Object[]{type, riskLevel, formatAmount(amount), debitCredit, time, keyInfo, desc});
+            rows.add(new Object[]{type, riskLevel, formatAmount(amount), debitCredit, time, keyInfo, desc});
         }
+        TimingLogger.stop("anomaly.prepare");
+
+        TimingLogger.start("anomaly.fill");
+        TableFiller.fill(anomalyTableModel, rows, () -> {
+            TimingLogger.stop("anomaly.fill");
+            // 首次绘制只能近似：紧随其后的 EDT 任务通常已过一轮重绘（拿不到真实 paint 时刻）
+            TimingLogger.start("anomaly.firstPaint");
+            SwingUtilities.invokeLater(() -> TimingLogger.stop("anomaly.firstPaint"));
+        });
     }
 
     private List<AnomalyDetector.AnomalyTransaction> filterAnomalyData() {

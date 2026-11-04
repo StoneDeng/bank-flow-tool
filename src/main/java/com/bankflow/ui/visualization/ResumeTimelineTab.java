@@ -23,6 +23,8 @@ import com.bankflow.model.TransactionRecord;
 import com.bankflow.ui.UIConstants;
 import com.bankflow.ui.theme.DialogStyle;
 import com.bankflow.ui.theme.UIComponents;
+import com.bankflow.ui.util.TableFiller;
+import com.bankflow.util.TimingLogger;
 import com.bankflow.util.TransactionClassifier;
 
 import javax.swing.*;
@@ -2420,13 +2422,14 @@ public class ResumeTimelineTab extends JPanel {
                 });
             }
 
-            model.setRowCount(0);
+            TimingLogger.start("resume.overlay.prepare");
+            List<Object[]> rows = new ArrayList<>(filtered.size());
             BigDecimal total = BigDecimal.ZERO;
             int cashCount = 0;
             for (OverlayItem item : filtered) {
                 total = total.add(nullSafeAmount(item));
                 if (item.cash) cashCount++;
-                model.addRow(new Object[]{
+                rows.add(new Object[]{
                         item.time != null ? item.time.format(TIME_FMT) : "",
                         item.amount != null ? AMOUNT_FMT.format(item.amount) : "",
                         item.debitCredit != null ? item.debitCredit : "",
@@ -2436,8 +2439,19 @@ public class ResumeTimelineTab extends JPanel {
                         item.cash ? "是" : "否"
                 });
             }
+            TimingLogger.stop("resume.overlay.prepare");
+
+            // 循环里夹带的汇总文案抽成灌入前的独立副作用，数值口径不变
             summary.setText("共 " + filtered.size() + " 笔　·　合计 " + AMOUNT_FMT.format(total)
                     + " 元　·　现金 " + cashCount + " 笔");
+
+            TimingLogger.start("resume.overlay.fill");
+            TableFiller.fill(model, rows, () -> {
+                TimingLogger.stop("resume.overlay.fill");
+                // 首次绘制近似打点：紧随其后的 EDT 任务通常已过一轮重绘
+                TimingLogger.start("resume.overlay.firstPaint");
+                SwingUtilities.invokeLater(() -> TimingLogger.stop("resume.overlay.firstPaint"));
+            });
         };
 
         table.addMouseListener(new MouseAdapter() {

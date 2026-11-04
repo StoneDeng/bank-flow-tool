@@ -13,6 +13,7 @@ import com.bankflow.model.VehicleRecord;
 import com.bankflow.analysis.AddressAnalyzer;
 import com.bankflow.risk.RiskEvaluator;
 import com.bankflow.ui.UIConstants;
+import com.bankflow.ui.theme.AppIcons;
 
 import javax.swing.*;
 import java.util.function.Consumer;
@@ -116,15 +117,15 @@ public class VisualizationPanel extends JPanel {
 
         // 1. 概览
         overviewTab = new OverviewTab();
-        tabbedPane.addTab("综合概览", overviewTab);
+        tabbedPane.addTab("综合概览", AppIcons.overview(), overviewTab);
 
         // 2. 银行流水分析（内含4个子页签）
         bankFlowAnalysisTab = new BankFlowAnalysisTab();
-        tabbedPane.addTab("银行流水分析", bankFlowAnalysisTab);
+        tabbedPane.addTab("银行流水分析", AppIcons.flow(), bankFlowAnalysisTab);
 
         // 3. 人物画像分析（企业主体时整组替换为企业画像分析，位置不变）
         familyAssetTab = new FamilyAssetTab();
-        tabbedPane.addTab("人物画像分析", familyAssetTab);
+        tabbedPane.addTab("人物画像分析", AppIcons.profile(), familyAssetTab);
         companyAnalysisTab = new CompanyAnalysisTab();
         // 企业「资金链路」明细双击 → 银行流水分析页签的汇总流水定位（与人员版一致）
         companyAnalysisTab.setLocateCallback(tx -> bankFlowAnalysisTab.locateFundFlowTransaction(tx));
@@ -140,7 +141,7 @@ public class VisualizationPanel extends JPanel {
 
         // 4. 关联分析（内含3个子页签：人员列表/人员关系/碰撞分析）
         relatedPersonAnalysisTab = new RelatedPersonAnalysisTab();
-        tabbedPane.addTab("关联人员分析", relatedPersonAnalysisTab);
+        tabbedPane.addTab("关联人员分析", AppIcons.relation(), relatedPersonAnalysisTab);
         // 交集分析交易明细双击 → 银行流水分析页签的汇总流水定位
         relatedPersonAnalysisTab.getCollisionAnalysisTab().setPenetrateCallback(row -> bankFlowAnalysisTab.penetrateSummary(row));
         // 交集分析链条箭头点击 → 按双方姓名筛选汇总流水
@@ -265,6 +266,7 @@ public class VisualizationPanel extends JPanel {
         Component target = organization ? companyAnalysisTab : familyAssetTab;
         tabbedPane.setComponentAt(PROFILE_TAB_INDEX, target);
         tabbedPane.setTitleAt(PROFILE_TAB_INDEX, organization ? "企业画像分析" : "人物画像分析");
+        tabbedPane.setIconAt(PROFILE_TAB_INDEX, organization ? AppIcons.company() : AppIcons.profile());
         // 换组后该页签需按最新数据重绘
         mainTabRefreshVersion.remove(target);
         if (tabbedPane.getSelectedIndex() == PROFILE_TAB_INDEX) {
@@ -285,6 +287,7 @@ public class VisualizationPanel extends JPanel {
         Component target = organization ? companyAnalysisTab : familyAssetTab;
         tabbedPane.setComponentAt(PROFILE_TAB_INDEX, target);
         tabbedPane.setTitleAt(PROFILE_TAB_INDEX, organization ? "企业画像分析" : "人物画像分析");
+        tabbedPane.setIconAt(PROFILE_TAB_INDEX, organization ? AppIcons.company() : AppIcons.profile());
         mainTabRefreshVersion.remove(target);
     }
 

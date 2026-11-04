@@ -3,13 +3,16 @@ package com.bankflow.ui.theme;
 import com.bankflow.ui.UIConstants;
 import com.formdev.flatlaf.ui.FlatTabbedPaneUI;
 
+import java.awt.Color;
 import java.awt.Graphics;
 import java.awt.Graphics2D;
 import java.awt.Insets;
+import java.awt.Rectangle;
 import java.awt.RenderingHints;
 import java.awt.event.MouseAdapter;
 import java.awt.event.MouseEvent;
 
+import javax.swing.Icon;
 import javax.swing.JComponent;
 import javax.swing.JTabbedPane;
 
@@ -81,6 +84,20 @@ public class UnderlineTabbedPaneUI extends FlatTabbedPaneUI {
                 ? UIConstants.PRIMARY_COLOR
                 : (tabIndex == hoverIndex ? UIConstants.TEXT_PRIMARY : UIConstants.TEXT_SECONDARY));
         g.drawString(title, textRect.x, textRect.y + metrics.getAscent());
+    }
+
+    /** 图标着色随文字状态同步：选中主蓝 / 悬停深灰 / 默认次灰 */
+    @Override
+    protected void paintIcon(Graphics g, int tabPlacement, int tabIndex, Icon icon,
+                             Rectangle iconRect, boolean isSelected) {
+        if (icon instanceof AppIcons.TintableIcon) {
+            Color color = isSelected
+                    ? UIConstants.PRIMARY_COLOR
+                    : (tabIndex == hoverIndex ? UIConstants.TEXT_PRIMARY : UIConstants.TEXT_SECONDARY);
+            ((AppIcons.TintableIcon) icon).paint(g, iconRect.x, iconRect.y, color);
+        } else {
+            super.paintIcon(g, tabPlacement, tabIndex, icon, iconRect, isSelected);
+        }
     }
 
     @Override

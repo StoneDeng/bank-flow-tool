@@ -29,3 +29,6 @@ logs/
 .DS_Store
 Thumbs.db
 *.tmp
+
+# 本地恢复备份（非源码，来自 2026-11-02 回滚事故的恢复副本）
+backup-restore/

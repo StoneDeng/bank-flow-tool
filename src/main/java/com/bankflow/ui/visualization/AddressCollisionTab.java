@@ -3,6 +3,8 @@ package com.bankflow.ui.visualization;
 import com.bankflow.analysis.AddressAnalyzer;
 import com.bankflow.model.PropertyRecord;
 import com.bankflow.ui.UIConstants;
+import com.bankflow.ui.util.TableFiller;
+import com.bankflow.util.TimingLogger;
 
 import javax.swing.*;
 import javax.swing.border.EmptyBorder;
@@ -196,10 +198,9 @@ public class AddressCollisionTab extends JPanel {
                                          List<AddressAnalyzer.AddressEntry> addresses) {
         this.collisionResults = collisions != null ? collisions : new ArrayList<>();
 
-        // 合并房产和各源地址到统一表格
-        addressTableModel.setRowCount(0);
-
-        // 先加房产坐落
+        TimingLogger.start("address.prepare");
+        // 合并房产和各源地址到统一表格：先组装行数据
+        List<Object[]> addressRows = new ArrayList<>();
         if (properties != null) {
             for (PropertyRecord p : properties) {
                 StringBuilder extra = new StringBuilder();
@@ -212,7 +213,7 @@ public class AddressCollisionTab extends JPanel {
                     if (extra.length() > 0) extra.append("; ");
                     extra.append("状态: ").append(p.getStatus());
                 }
-                addressTableModel.addRow(new Object[]{
+                addressRows.add(new Object[]{
                         "房产坐落",
                         p.getLocation(),
                         "自然资源部",
@@ -220,11 +221,9 @@ public class AddressCollisionTab extends JPanel {
                 });
             }
         }
-
-        // 再加各源地址
         if (addresses != null) {
             for (AddressAnalyzer.AddressEntry entry : addresses) {
-                addressTableModel.addRow(new Object[]{
+                addressRows.add(new Object[]{
                         entry.addressType,
                         entry.originalAddress,
                         entry.source,
@@ -233,13 +232,12 @@ public class AddressCollisionTab extends JPanel {
             }
         }
 
-        // 更新碰撞表格
-        collisionTableModel.setRowCount(0);
+        List<Object[]> collisionRows = new ArrayList<>(this.collisionResults.size());
         for (AddressAnalyzer.AddressCollisionResult result : this.collisionResults) {
             String persons = String.join("、", result.personNames);
             String types = String.join("、", result.addressTypes);
             String sources = String.join("、", result.sources);
-            collisionTableModel.addRow(new Object[]{
+            collisionRows.add(new Object[]{
                     result.displayAddress,
                     persons,
                     result.personNames.size(),
@@ -247,9 +245,24 @@ public class AddressCollisionTab extends JPanel {
                     sources
             });
         }
+        TimingLogger.stop("address.prepare");
 
-        // 更新分区标题（条数并进标题，不再单独占一行）
-        updateTitles(addressTableModel.getRowCount(), this.collisionResults.size());
+        TimingLogger.start("address.fill");
+        // 两个表格都灌完后才算「灌入结束」
+        int[] pendingTables = {2};
+        Runnable onTableFilled = () -> {
+            if (--pendingTables[0] == 0) {
+                TimingLogger.stop("address.fill");
+                // 首次绘制近似打点：紧随其后的 EDT 任务通常已过一轮重绘
+                TimingLogger.start("address.firstPaint");
+                SwingUtilities.invokeLater(() -> TimingLogger.stop("address.firstPaint"));
+            }
+        };
+        TableFiller.fill(addressTableModel, addressRows, onTableFilled);
+        TableFiller.fill(collisionTableModel, collisionRows, onTableFilled);
+
+        // 更新分区标题（条数并进标题，不再单独占一行；取组装行数，分片时也不受影响）
+        updateTitles(addressRows.size(), this.collisionResults.size());
     }
 
     /** 把统计数字并进两个分区标题，避免顶部再占一整行 */
