@@ -79,7 +79,8 @@ Write-Host "      logs: $root\logs"
 Write-Host ""
 
 $watch = [System.Diagnostics.Stopwatch]::StartNew()
-& $java '-Dfile.encoding=UTF-8' '-Dsun.jnu.encoding=UTF-8' '-cp' "$classesDir;$deps" 'com.bankflow.ui.BankFlowUI'
+# 堆设置：8GB 内存机器建议 6g，机器更小按实际下调
+& $java '-Dfile.encoding=UTF-8' '-Dsun.jnu.encoding=UTF-8' '-Xmx6g' '-cp' "$classesDir;$deps" 'com.bankflow.ui.BankFlowUI'
 $exitCode = $LASTEXITCODE
 $watch.Stop()
 

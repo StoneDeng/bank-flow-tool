@@ -10,6 +10,7 @@ import com.bankflow.ui.UIConstants;
 import com.bankflow.ui.theme.DialogStyle;
 import com.bankflow.util.ColumnIndexFinder;
 import com.bankflow.util.ColumnIndices;
+import com.bankflow.util.TimingLogger;
 
 import javax.swing.*;
 import javax.swing.event.DocumentEvent;
@@ -36,6 +37,9 @@ import java.time.LocalDateTime;
 import java.time.format.DateTimeFormatter;
 import java.util.*;
 import java.util.List;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
+import java.util.function.IntPredicate;
 import java.util.stream.Collectors;
 
 import static com.bankflow.ui.visualization.TabUIHelper.*;
@@ -109,6 +113,7 @@ public class SummaryFlowPanel extends JPanel {
     private boolean summaryHighlightActive = false; // 顶部高亮条件是否激活
     private int summaryHighlightNavIndex = -1; // 高亮定位当前命中序号（-1未定位）
     private String summaryHighlightCondKey = null; // 上次高亮条件指纹（条件不变时再次触发=跳下一处）
+    private String summaryFilterCondKey = null;    // 上次列筛选条件指纹（全空/未变时跳过重装 RowFilter）
     // 汇总流水操作按钮（回调由外部设置）
     private JButton summaryGenerateBtn;
     private JButton summaryOpenDirBtn;
@@ -117,8 +122,33 @@ public class SummaryFlowPanel extends JPanel {
 
     // 核查标注：模型行 -> 标注缓存（doUpdateSummaryFlow 末尾重建，渲染时直接取用避免拼指纹）
     private AnnotationRecord[] summaryRowAnnotations = new AnnotationRecord[0];
-    // 数据版本号：每次 update() 递增，供延迟的标注重建任务检查，防止覆盖用户手动修改
-    private int summaryDataVersion = 0;
+    // 数据版本号：每次 update() 递增，供后台的标注重建任务检查，防止旧结果覆盖新数据
+    private volatile int summaryDataVersion = 0;
+    // 标注变更版本号：后台重建期间用户手动改过标注时递增，旧缓存结果作废重算
+    private volatile int annotationMutationVersion = 0;
+    // 金额统计版本号：每次请求递增，后台算完后仅版本未变才允许贴到 EDT
+    private volatile int summaryStatsVersion = 0;
+    // 金额统计请求指纹：同一口径（数据版本/行数/可见数/列/高亮条件）重复调用不重复计算
+    private volatile String summaryStatsPendingKey = null;
+
+    // 标注指纹重建专用后台线程（单线程串行，避免多次切换时并发跑多份 947k 行）
+    private static final ExecutorService ANNOTATION_REBUILD_EXECUTOR =
+            Executors.newSingleThreadExecutor(r -> {
+                Thread t = new Thread(r, "annotation-rebuild");
+                t.setDaemon(true);
+                // 原 MIN_PRIORITY 在 4 线程分析 + 扫描同时跑时会被压到残渣（实测慢 10.2×）
+                t.setPriority(Thread.NORM_PRIORITY - 1);
+                return t;
+            });
+
+    // 汇总金额统计专用单线程：与标注重建分开，避免统计排在 30s 标注重建之后再等一次
+    private static final ExecutorService SUMMARY_STATS_EXECUTOR =
+            Executors.newSingleThreadExecutor(r -> {
+                Thread t = new Thread(r, "summary-stats");
+                t.setDaemon(true);
+                t.setPriority(Thread.NORM_PRIORITY - 1);
+                return t;
+            });
 
     // 数据
     private List<List<String>> deduplicatedData;
@@ -381,20 +411,86 @@ public class SummaryFlowPanel extends JPanel {
     private void applySummaryFilter() {
         if (summarySorter == null) return;
 
-        RowFilter<DefaultTableModel, Integer> filter = new RowFilter<DefaultTableModel, Integer>() {
+        String condKey = summaryFilterCondKey(summaryColumnFilterComponents, tracePathRows);
+        installSummaryFilter(summarySorter, summaryColumnFilterComponents, tracePathRows,
+                condKey, summaryFilterCondKey);
+        summaryFilterCondKey = condKey;
+
+        updateSummaryCountLabel();
+        // 追踪激活时不执行 scrollToSummaryTargetRow，由 scrollToCurrentTraceStep 处理焦点
+        if (tracePathRows.isEmpty()) {
+            scrollToSummaryTargetRow();
+        }
+        // 金额统计已改为后台计算（requestSummaryStats 由 updateSummaryCountLabel 触发），此处不再重复排队
+    }
+
+    /**
+     * 条件指纹：追踪路径优先；否则按各列筛选控件的值拼接。
+     * 全空（无追踪且所有输入框为空/下拉为"全部"）时返回空串，调用方据此跳过安装 RowFilter。
+     */
+    static String summaryFilterCondKey(List<JComponent> components, Set<Integer> traceRows) {
+        if (traceRows != null && !traceRows.isEmpty()) {
+            List<Integer> rows = new ArrayList<>(traceRows);
+            Collections.sort(rows);
+            return "trace|" + rows;
+        }
+        StringBuilder sb = new StringBuilder();
+        boolean any = false;
+        if (components != null) {
+            for (JComponent comp : components) {
+                String value = "";
+                if (comp instanceof JTextField) {
+                    value = ((JTextField) comp).getText().trim();
+                } else if (comp instanceof JComboBox) {
+                    Object selected = ((JComboBox<?>) comp).getSelectedItem();
+                    value = selected == null ? "" : selected.toString();
+                    if ("--全部--".equals(value) || "--All--".equals(value)) value = "";
+                }
+                if (!value.isEmpty()) any = true;
+                sb.append(value.length()).append(':').append(value).append('|');
+            }
+        }
+        return any ? sb.toString() : "";
+    }
+
+    /**
+     * 安装/移除列筛选，返回 true 表示本次真正调用了 setRowFilter（便于测试与诊断）。
+     * 全空条件且当前无过滤器时直接返回，避免 94 万行 × 17 列的全量 getValueAt（实测约 13s）。
+     */
+    static boolean installSummaryFilter(TableRowSorter<DefaultTableModel> sorter,
+                                        List<JComponent> components, Set<Integer> traceRows,
+                                        String condKey, String lastCondKey) {
+        if (condKey == null || condKey.isEmpty()) {
+            if (sorter.getRowFilter() != null) {
+                sorter.setRowFilter(null); // 有条件→无条件的唯一一次全量恢复
+                return true;
+            }
+            return false; // 本来就是无筛选状态，setRowFilter(null) 也会早退，这里直接跳过
+        }
+        if (condKey.equals(lastCondKey) && sorter.getRowFilter() != null) {
+            return false; // 条件没变且过滤器已装，无需重复安装（数据重建时 sorter 会自行 refilter）
+        }
+        sorter.setRowFilter(buildSummaryRowFilter(components, traceRows));
+        return true;
+    }
+
+    /** 按当前列筛选值与追踪路径构造 RowFilter（逻辑与原匿名类完全一致） */
+    static RowFilter<DefaultTableModel, Integer> buildSummaryRowFilter(List<JComponent> components,
+                                                                      Set<Integer> traceRows) {
+        return new RowFilter<DefaultTableModel, Integer>() {
             @Override
             public boolean include(Entry<? extends DefaultTableModel, ? extends Integer> entry) {
                 int modelRow = entry.getIdentifier();
                 DefaultTableModel model = entry.getModel();
 
                 // 追踪路径过滤：追踪激活时只显示路径中的行
-                if (!tracePathRows.isEmpty() && !tracePathRows.contains(modelRow)) {
+                if (traceRows != null && !traceRows.isEmpty() && !traceRows.contains(modelRow)) {
                     return false;
                 }
 
                 // 列筛选行条件（AND组合）
-                for (int c = 0; c < summaryColumnFilterComponents.size() && c < model.getColumnCount(); c++) {
-                    JComponent comp = summaryColumnFilterComponents.get(c);
+                for (int c = 0; c < components.size() && c < model.getColumnCount(); c++) {
+                    JComponent comp = components.get(c);
                     Object cellVal = model.getValueAt(modelRow, c);
                     String cellStr = (cellVal != null) ? cellVal.toString().trim() : "";
 
@@ -420,14 +516,6 @@ public class SummaryFlowPanel extends JPanel {
                 return true;
             }
         };
-        summarySorter.setRowFilter(filter);
-        updateSummaryCountLabel();
-        // 追踪激活时不执行 scrollToSummaryTargetRow，由 scrollToCurrentTraceStep 处理焦点
-        if (tracePathRows.isEmpty()) {
-            scrollToSummaryTargetRow();
-        }
-        // 筛选后延迟更新金额统计（等待表格视图更新完成）
-        SwingUtilities.invokeLater(() -> updateSummaryStats());
     }
 
     /**
@@ -484,48 +572,183 @@ public class SummaryFlowPanel extends JPanel {
             }
         }
         countLabel.setText(sb.toString());
-        updateSummaryStats();
+        requestSummaryStats();
     }
 
     /**
-     * 更新筛选金额统计标签：遍历当前可见行，累加收入/支出/净额
-     * 高亮激活时只统计匹配高亮条件的行
+     * 请求刷新筛选金额统计标签（只算一次、移出 EDT）：
+     * EDT 侧只快照「可见行 → 模型行」映射与高亮条件，后台累加收入/支出/净额，
+     * 回 EDT 时校验版本与 model 行数，过期结果直接丢弃。
      */
-    private void updateSummaryStats() {
-        if (summaryStatsLabel == null || summaryFlowTableModel == null) return;
+    private void requestSummaryStats() {
+        if (summaryStatsLabel == null || summaryFlowTableModel == null || summaryFlowTable == null) return;
         if (summaryAmountColIndex < 0 || summaryDebitCreditColIndex < 0) {
             summaryStatsLabel.setVisible(false);
             return;
         }
-        int visible = summaryFlowTable.getRowCount();
-        if (visible == 0) {
+        final int total = summaryFlowTableModel.getRowCount();
+        final int visible = summaryFlowTable.getRowCount();
+        if (visible == 0 || total == 0) {
             summaryStatsLabel.setVisible(false);
             return;
         }
-        double income = 0, expense = 0;
-        for (int vr = 0; vr < visible; vr++) {
-            int modelRow = summaryFlowTable.convertRowIndexToModel(vr);
-            // 高亮激活时只统计匹配行
-            if (summaryHighlightActive && !isSummaryRowMatch(modelRow)) {
-                continue;
+        final boolean highlight = summaryHighlightActive;
+        final HighlightCond cond = highlight ? captureHighlightCond() : null;
+        final int[] modelRows = snapshotVisibleModelRows(visible, total);
+        // 口径指纹：数据版本 + 行数 + 可见数 + 列索引 + 列筛选条件 + 高亮条件
+        // （仅按可见数去重会漏掉「不同筛选、同一可见数」的情况，导致贴出上一口径的金额）
+        final String key = summaryDataVersion + "|" + total + "|" + visible + "|"
+                + summaryAmountColIndex + "|" + summaryDebitCreditColIndex + "|"
+                + (summaryFilterCondKey == null ? "-" : summaryFilterCondKey) + "|"
+                + (highlight ? cond.key() : "-");
+        if (key.equals(summaryStatsPendingKey)) return; // 同一口径已算过/正在算，不重复
+        summaryStatsPendingKey = key;
+        final int version = ++summaryStatsVersion;
+        final int amountCol = summaryAmountColIndex;
+        final int dcCol = summaryDebitCreditColIndex;
+        final int timeCol = summaryTimeColIndex;
+        final DefaultTableModel model = summaryFlowTableModel;
+        SUMMARY_STATS_EXECUTOR.execute(() -> {
+            TimingLogger.start("summary.stats");
+            double income = 0, expense = 0;
+            boolean stale = false;
+            try {
+                for (int vr = 0; vr < visible; vr++) {
+                    if (version != summaryStatsVersion) { stale = true; break; }
+                    int modelRow = (modelRows == null) ? vr : modelRows[vr];
+                    // 高亮激活时只统计匹配行，口径与原来的 EDT 同步实现一致
+                    if (highlight && !isSummaryRowMatch(model, modelRow, amountCol, timeCol, cond)) continue;
+                    Object dcVal = model.getValueAt(modelRow, dcCol);
+                    Object amtVal = model.getValueAt(modelRow, amountCol);
+                    if (dcVal == null || amtVal == null) continue;
+                    String dc = dcVal.toString().trim();
+                    double amt = parseAmountDouble(amtVal.toString());
+                    if (Double.isNaN(amt)) continue;
+                    if (dc.contains("进")) {
+                        income += amt;
+                    } else if (dc.contains("出")) {
+                        expense += amt;
+                    }
+                }
+            } catch (RuntimeException e) {
+                stale = true; // 数据正在被替换，本次结果不可用
             }
-            Object dcVal = summaryFlowTableModel.getValueAt(modelRow, summaryDebitCreditColIndex);
-            Object amtVal = summaryFlowTableModel.getValueAt(modelRow, summaryAmountColIndex);
-            if (dcVal == null || amtVal == null) continue;
-            String dc = dcVal.toString().trim();
-            double amt = parseAmountDouble(amtVal.toString());
-            if (Double.isNaN(amt)) continue;
-            if (dc.contains("进")) {
-                income += amt;
-            } else if (dc.contains("出")) {
-                expense += amt;
+            TimingLogger.stop("summary.stats", "rows=" + visible + " total=" + total
+                    + (highlight ? " highlight=1" : "") + (stale ? " stale" : ""));
+            if (stale || version != summaryStatsVersion) {
+                if (key.equals(summaryStatsPendingKey)) summaryStatsPendingKey = null;
+                return;
+            }
+            final double fIncome = income;
+            final double fExpense = expense;
+            SwingUtilities.invokeLater(() -> {
+                if (!summaryStatsResultUsable(version, summaryStatsVersion, total,
+                        summaryFlowTableModel == null ? -1 : summaryFlowTableModel.getRowCount())) {
+                    return;
+                }
+                TimingLogger.start("summary.stats.apply");
+                java.text.DecimalFormat df = new java.text.DecimalFormat("#,##0.00");
+                summaryStatsLabel.setText("收入合计: " + df.format(fIncome)
+                        + "  支出合计: " + df.format(fExpense)
+                        + "  净额: " + df.format(fIncome - fExpense));
+                summaryStatsLabel.setVisible(true);
+                TimingLogger.stop("summary.stats.apply", "rows=" + visible);
+            });
+        });
+    }
+
+    /** 统计结果是否仍可贴标签：版本未变且 model 行数未变（数据/条件/行数三重校验） */
+    static boolean summaryStatsResultUsable(int version, int currentVersion, int rowCount, int currentRowCount) {
+        return version == currentVersion && rowCount == currentRowCount;
+    }
+
+    /** 可见行 → 模型行映射；无筛选且无排序时返回 null，表示恒等映射（后台直接按行号遍历） */
+    private int[] snapshotVisibleModelRows(int visible, int total) {
+        if (visible == total && summarySorter != null
+                && summarySorter.getRowFilter() == null && summarySorter.getSortKeys().isEmpty()) {
+            return null;
+        }
+        int[] rows = new int[visible];
+        for (int vr = 0; vr < visible; vr++) {
+            rows[vr] = summaryFlowTable.convertRowIndexToModel(vr);
+        }
+        return rows;
+    }
+
+    /** 顶部高亮条件快照：后台线程不能直接读 Swing 组件 */
+    private HighlightCond captureHighlightCond() {
+        return new HighlightCond(summaryKeywordField.getText().trim(),
+                summaryMinAmountField.getText().trim(), summaryMaxAmountField.getText().trim(),
+                summaryStartDateField.getText().trim(), summaryEndDateField.getText().trim());
+    }
+
+    /** 高亮条件快照（纯数据，可安全跨线程传递） */
+    private static final class HighlightCond {
+        final String keyword;
+        final double minAmt;
+        final double maxAmt;
+        final String startDate;
+        final String endDate;
+
+        HighlightCond(String keyword, String minAmtStr, String maxAmtStr, String startDate, String endDate) {
+            this.keyword = (keyword == null ? "" : keyword).toLowerCase();
+            this.minAmt = (minAmtStr == null || minAmtStr.isEmpty()) ? Double.NaN : parseAmountDouble(minAmtStr);
+            this.maxAmt = (maxAmtStr == null || maxAmtStr.isEmpty()) ? Double.NaN : parseAmountDouble(maxAmtStr);
+            this.startDate = startDate == null ? "" : startDate;
+            this.endDate = endDate == null ? "" : endDate;
+        }
+
+        String key() {
+            return keyword + "|" + minAmt + "|" + maxAmt + "|" + startDate + "|" + endDate;
+        }
+    }
+
+    /**
+     * 纯匹配逻辑：与 isSummaryRowMatch 同一口径，但条件来自快照，供后台统计线程使用。
+     */
+    private static boolean isSummaryRowMatch(DefaultTableModel model, int modelRow,
+                                             int amountCol, int timeCol, HighlightCond cond) {
+        if (model == null || modelRow < 0 || modelRow >= model.getRowCount()) return false;
+
+        // 关键词匹配任意列
+        if (!cond.keyword.isEmpty()) {
+            boolean matched = false;
+            for (int c = 0; c < model.getColumnCount(); c++) {
+                Object val = model.getValueAt(modelRow, c);
+                if (val != null && val.toString().toLowerCase().contains(cond.keyword)) {
+                    matched = true;
+                    break;
+                }
+            }
+            if (!matched) return false;
+        }
+
+        // 金额范围
+        if (!Double.isNaN(cond.minAmt) || !Double.isNaN(cond.maxAmt)) {
+            if (amountCol >= 0 && amountCol < model.getColumnCount()) {
+                Object amtVal = model.getValueAt(modelRow, amountCol);
+                double amt = (amtVal != null) ? parseAmountDouble(amtVal.toString()) : Double.NaN;
+                if (!Double.isNaN(amt)) {
+                    if (!Double.isNaN(cond.minAmt) && amt < cond.minAmt) return false;
+                    if (!Double.isNaN(cond.maxAmt) && amt > cond.maxAmt) return false;
+                }
             }
         }
-        double net = income - expense;
-        java.text.DecimalFormat df = new java.text.DecimalFormat("#,##0.00");
-        String text = "收入合计: " + df.format(income) + "  支出合计: " + df.format(expense) + "  净额: " + df.format(net);
-        summaryStatsLabel.setText(text);
-        summaryStatsLabel.setVisible(true);
+
+        // 时间范围
+        if (!cond.startDate.isEmpty() || !cond.endDate.isEmpty()) {
+            if (timeCol >= 0 && timeCol < model.getColumnCount()) {
+                Object timeVal = model.getValueAt(modelRow, timeCol);
+                if (timeVal != null) {
+                    String timeStr = timeVal.toString().trim();
+                    String dateStr = timeStr.length() >= 10 ? timeStr.substring(0, 10) : timeStr;
+                    if (!cond.startDate.isEmpty() && dateStr.compareTo(cond.startDate) < 0) return false;
+                    if (!cond.endDate.isEmpty() && dateStr.compareTo(cond.endDate) > 0) return false;
+                }
+            }
+        }
+
+        return true;
     }
 
     /**
@@ -722,28 +945,116 @@ public class SummaryFlowPanel extends JPanel {
 
     // ==================== 核查标注 ====================
 
-    /** 数据重建后按指纹重建行标注缓存并刷新统计 */
-    private void refreshAnnotationState() {
-        rebuildAnnotationCacheForHeaders(dataHeaders);
-        refreshAnnotationStats();
-        if (summaryFlowTable != null) {
-            summaryFlowTable.repaint();
+    /**
+     * 分析期预构建的标注缓存：与去重数据引用绑定，供 UI 建表时直接复用（避免 EDT 期再等 30s）。
+     * 缓存三态：
+     * <ul>
+     *   <li>构建中：{@code cache == null && !aborted}，UI 走 waited-prebuilt 排队等它定稿；</li>
+     *   <li>可用：{@code cache != null}（含零标注的「空缓存」——长度对齐、逐行 null），UI 直接整体复用；</li>
+     *   <li>不可复用：{@code aborted}（被新数据取代 / 分析取消 / 标注已变更），UI 回退重算。</li>
+     * </ul>
+     * 零标注空缓存的有效性同样由 {@code annotationEpoch} 保证：首次新增标注后 epoch 变化即失配，不会贴出旧空缓存。
+     */
+    static final class PrebuiltAnnotationCache {
+        final List<List<String>> data;
+        final List<String> headers;
+        final int rowCount;
+        final int annotationEpoch;
+        volatile AnnotationRecord[] cache;
+        volatile boolean aborted;
+        /** 该缓存是否为「零标注」路径直接产出的空缓存（有效但全 null，未扫描任何行） */
+        volatile boolean noAnnotations;
+        /** 实际扫描的行数；-1 表示尚未完成，0 表示零标注短路 */
+        volatile int rowsScanned = -1;
+
+        PrebuiltAnnotationCache(List<List<String>> data, List<String> headers, int rowCount, int annotationEpoch) {
+            this.data = data;
+            this.headers = headers;
+            this.rowCount = rowCount;
+            this.annotationEpoch = annotationEpoch;
         }
     }
 
-    /** 按指定 headers 重建行标数组（供 invokeLater 回调使用） */
-    private void rebuildAnnotationCacheForHeaders(List<String> headers) {
-        int rowCount = (summaryFlowTableModel != null) ? summaryFlowTableModel.getRowCount() : 0;
-        AnnotationRecord[] cache = new AnnotationRecord[rowCount];
-        if (deduplicatedData != null && deduplicatedData.size() > 1
-                && headers != null && !headers.isEmpty()) {
-            for (int i = 1; i < deduplicatedData.size() && (i - 1) < rowCount; i++) {
-                List<String> row = deduplicatedData.get(i);
-                if (row == null) continue;
-                cache[i - 1] = AnnotationService.get(AnnotationService.fingerprint(headers, row));
-            }
+    /** 供测试/诊断读取当前预构建任务（只读，不改变其状态） */
+    static PrebuiltAnnotationCache peekPrebuiltAnnotationCache() {
+        return prebuiltAnnotationCache;
+    }
+
+    /** 当前预构建任务；新任务会覆盖旧任务，旧任务在下一个 4096 行检查点自行中止 */
+    private static volatile PrebuiltAnnotationCache prebuiltAnnotationCache;
+
+    /**
+     * 分析阶段提前构建标注缓存：去重数据与表头稳定后调用（basicFlow/逐人分析之前），
+     * 把 947k 行 fingerprint 的耗时藏进分析等待窗口，界面建表时若版本匹配则直接整体复用。
+     * <p>零标注短路：当前案件没有任何标注时，逐行算指纹必然全部返回 null（实测 947k 行白扫 307s），
+     * 因此不投递后台任务、一条行都不扫，直接在调用线程产出长度对齐的空缓存并标记 noAnnotations。
+     * 该空缓存对 UI 同样「可用」，可直接复用；首条标注产生后 epoch 变化，UI 侧自动失配重算。</p>
+     */
+    public static void prebuildAnnotationCache(List<List<String>> data, List<String> headers) {
+        if (data == null || data.size() <= 1 || headers == null || headers.isEmpty()) return;
+        final int rowCount = data.size() - 1;
+        // 先取 epoch 再判空：若判断与产出之间恰好新增了标注，epoch 已变 → UI 侧失配重算，不会贴出旧空缓存
+        final int epoch = AnnotationService.getAnnotationEpoch();
+        final PrebuiltAnnotationCache task = new PrebuiltAnnotationCache(data, headers, rowCount, epoch);
+        if (!AnnotationService.hasAnnotations()) {
+            task.cache = new AnnotationRecord[rowCount];
+            task.rowsScanned = 0;
+            task.noAnnotations = true;
+            prebuiltAnnotationCache = task;
+            TimingLogger.record("annotation.rebuild.prebuilt", 0,
+                    "rows=" + rowCount + " reason=no-annotations thread="
+                            + Thread.currentThread().getName());
+            return;
         }
-        summaryRowAnnotations = cache;
+        prebuiltAnnotationCache = task;
+        ANNOTATION_REBUILD_EXECUTOR.execute(() -> {
+            TimingLogger.start("annotation.rebuild.prebuilt");
+            AnnotationRecord[] cache = null;
+            try {
+                cache = buildAnnotationCache(data, headers, rowCount,
+                        i -> prebuiltAnnotationCache == task && AnnotationService.getAnnotationEpoch() == epoch);
+            } catch (RuntimeException ignore) {
+                cache = null;
+            } finally {
+                TimingLogger.stop("annotation.rebuild.prebuilt",
+                        "rows=" + rowCount + " thread=" + Thread.currentThread().getName()
+                                + (cache == null ? " aborted" : ""));
+            }
+            if (cache == null) {
+                task.aborted = true;
+                return;
+            }
+            // 构建期间标注被改动/案件被切换 → 结果不可用，交给 UI 期回退重算
+            if (AnnotationService.getAnnotationEpoch() != epoch || prebuiltAnnotationCache != task) {
+                task.aborted = true;
+                return;
+            }
+            task.rowsScanned = rowCount;
+            task.cache = cache;
+        });
+    }
+
+    /** 分析取消/失败时作废预构建任务（后台在下一个 4096 行检查点中止，已完成的缓存也不再复用） */
+    public static void abortPrebuiltAnnotationCache() {
+        PrebuiltAnnotationCache task = prebuiltAnnotationCache;
+        prebuiltAnnotationCache = null;
+        if (task != null) task.aborted = true;
+    }
+
+    /** 预构建缓存是否可直接复用：数据/表头/行数/标注纪元全部匹配且已构建完成 */
+    static boolean prebuiltMatches(PrebuiltAnnotationCache task, List<List<String>> data, List<String> headers,
+                                   int rowCount, int currentEpoch) {
+        return task != null && !task.aborted
+                && task.data == data
+                && task.rowCount == rowCount
+                && (task.headers == headers || (task.headers != null && task.headers.equals(headers)))
+                && task.cache != null && task.cache.length == rowCount
+                && task.annotationEpoch == currentEpoch;
+    }
+
+    /** 数据重建后按指纹重建行标注缓存（后台线程，统计与重绘由替换完成回调负责） */
+    private void refreshAnnotationState() {
+        rebuildAnnotationCache();
     }
 
     private void rebuildAnnotationCache() {
@@ -751,7 +1062,135 @@ public class SummaryFlowPanel extends JPanel {
         if (headers == null || headers.isEmpty()) {
             headers = (deduplicatedData != null && !deduplicatedData.isEmpty()) ? deduplicatedData.get(0) : null;
         }
-        rebuildAnnotationCacheForHeaders(headers);
+        adoptOrRebuildAnnotationCache(headers);
+    }
+
+    /**
+     * 建表后接入标注缓存：
+     * 1) 预构建已完成且版本匹配 → EDT 直接整体替换（mode=reused-prebuilt）；
+     * 2) 预构建还在跑 → 在 annotation-rebuild 单线程池排队等它完成再换（mode=waited-prebuilt）；
+     * 3) 无预构建或已失效 → 回退到原有后台重算（mode=recompute）。
+     */
+    private void adoptOrRebuildAnnotationCache(List<String> headers) {
+        if (summaryFlowTableModel == null) return;
+        final List<List<String>> dataSnapshot = deduplicatedData;
+        final List<String> headersSnapshot = headers;
+        final int rowCount = summaryFlowTableModel.getRowCount();
+        final int taskVersion = summaryDataVersion;
+        final int mutationVersion = annotationMutationVersion;
+        final int epoch = AnnotationService.getAnnotationEpoch();
+
+        PrebuiltAnnotationCache task = prebuiltAnnotationCache;
+        String reason = "no-prebuilt";
+        if (task != null && !task.aborted && task.data == dataSnapshot && task.rowCount == rowCount) {
+            if (prebuiltMatches(task, dataSnapshot, headersSnapshot, rowCount, epoch)) {
+                summaryRowAnnotations = task.cache;
+                refreshAnnotationStats();
+                if (summaryFlowTable != null) summaryFlowTable.repaint();
+                TimingLogger.record("annotation.rebuild.ui", 0,
+                        "rows=" + rowCount + " mode=reused-prebuilt");
+                return;
+            }
+            // 仍在构建且标注纪元未变 → 等它定稿；已完成但版本失配（标注被改/表头变化）→ 直接作废重算，
+            // 否则会在“每次校验都失败”的等待路径里空转。
+            if (task.cache == null && task.annotationEpoch == epoch) {
+                awaitPrebuiltThenSwap(task, dataSnapshot, headersSnapshot, rowCount, taskVersion, mutationVersion);
+                return;
+            }
+            task.aborted = true;
+            reason = "prebuilt-invalid";
+        }
+        rebuildAnnotationCacheNow(dataSnapshot, headersSnapshot, rowCount, taskVersion, mutationVersion, reason);
+    }
+
+    /** 排队等待预构建完成：它在同池先执行，本任务执行时 task.cache/aborted 已定稿 */
+    private void awaitPrebuiltThenSwap(final PrebuiltAnnotationCache task,
+                                       final List<List<String>> dataSnapshot,
+                                       final List<String> headersSnapshot,
+                                       final int rowCount,
+                                       final int taskVersion,
+                                       final int mutationVersion) {
+        final long requestNanos = System.nanoTime();
+        ANNOTATION_REBUILD_EXECUTOR.execute(() -> {
+            long waitedMs = (System.nanoTime() - requestNanos) / 1_000_000;
+            if (prebuiltMatches(task, dataSnapshot, headersSnapshot, rowCount,
+                    AnnotationService.getAnnotationEpoch())) {
+                final AnnotationRecord[] cache = task.cache;
+                TimingLogger.record("annotation.rebuild.ui", waitedMs,
+                        "rows=" + rowCount + " mode=waited-prebuilt");
+                SwingUtilities.invokeLater(() -> {
+                    if (summaryFlowTableModel == null || summaryFlowTableModel.getRowCount() != cache.length) return;
+                    summaryRowAnnotations = cache;
+                    refreshAnnotationStats();
+                    if (summaryFlowTable != null) summaryFlowTable.repaint();
+                });
+            } else {
+                TimingLogger.record("annotation.rebuild.ui", waitedMs,
+                        "rows=" + rowCount + " mode=recompute reason=prebuilt-invalid");
+                rebuildAnnotationCacheNow(dataSnapshot, headersSnapshot, rowCount, taskVersion, mutationVersion,
+                        "prebuilt-invalid");
+            }
+        });
+    }
+
+    /**
+     * 后台重建行标注缓存：947k 行 fingerprint 全部在 annotation-rebuild 线程完成，EDT 只做最终替换。
+     * 数据版本或标注变更版本变化时旧结果作废，保证不覆盖用户刚改的标注、也不与新数据错位。
+     */
+    private void rebuildAnnotationCacheNow(final List<List<String>> dataSnapshot,
+                                           final List<String> headersSnapshot,
+                                           final int rowCountSnapshot,
+                                           final int taskVersion,
+                                           final int mutationVersion,
+                                           final String reason) {
+        if (dataSnapshot == null) return;
+        ANNOTATION_REBUILD_EXECUTOR.execute(() -> {
+            TimingLogger.start("annotation.rebuild");
+            AnnotationRecord[] cache = null;
+            try {
+                cache = buildAnnotationCache(dataSnapshot, headersSnapshot, rowCountSnapshot,
+                        i -> summaryDataVersion == taskVersion);
+            } catch (RuntimeException ignore) {
+                cache = null;
+            } finally {
+                TimingLogger.stop("annotation.rebuild",
+                        "rows=" + rowCountSnapshot + " thread=" + Thread.currentThread().getName()
+                                + " mode=recompute reason=" + reason
+                                + (cache == null ? " aborted" : ""));
+            }
+            if (cache == null) return;
+            final AnnotationRecord[] finalCache = cache;
+            SwingUtilities.invokeLater(() -> {
+                if (summaryDataVersion != taskVersion || summaryFlowTableModel == null) return;
+                if (annotationMutationVersion != mutationVersion) {
+                    // 重建期间用户改过标注：旧数组与全局标注可能不一致，丢弃后重新接入
+                    adoptOrRebuildAnnotationCache(headersSnapshot);
+                    return;
+                }
+                if (summaryFlowTableModel.getRowCount() != finalCache.length) return;
+                summaryRowAnnotations = finalCache;
+                refreshAnnotationStats();
+                if (summaryFlowTable != null) summaryFlowTable.repaint();
+            });
+        });
+    }
+
+    /**
+     * 纯构建：按行生成标注缓存。stillValid 每 4096 行回调一次，返回 false 表示任务已被新数据取代。
+     * 抽成静态方法便于等价性测试（与原先同步构建结果逐行一致）。
+     */
+    static AnnotationRecord[] buildAnnotationCache(List<List<String>> data, List<String> headers,
+                                                   int rowCount, IntPredicate stillValid) {
+        AnnotationRecord[] cache = new AnnotationRecord[Math.max(0, rowCount)];
+        if (data == null || data.size() <= 1 || headers == null || headers.isEmpty()) return cache;
+        int[] indices = AnnotationService.snapshotFingerprintColumnIndices(headers);
+        for (int i = 1; i < data.size() && (i - 1) < cache.length; i++) {
+            if ((i & 0xFFF) == 0 && !stillValid.test(i)) return null;
+            List<String> row = data.get(i);
+            if (row == null) continue;
+            cache[i - 1] = AnnotationService.get(AnnotationService.fingerprintWithIndices(row, indices));
+        }
+        return cache;
     }
 
     /** 刷新顶部统计标签：已核查 N｜关注 N｜重点 N｜排除 N */
@@ -798,6 +1237,13 @@ public class SummaryFlowPanel extends JPanel {
                 fp = AnnotationService.fingerprint(headers, deduplicatedData.get(modelRow + 1));
             }
             summaryRowAnnotations[modelRow] = (fp != null) ? AnnotationService.get(fp) : null;
+            annotationMutationVersion++;
+        }
+        // 预构建空缓存只对「零标注」这一刻有效：首条标注产生后显式作废，
+        // 避免后续建表/刷新把旧空缓存当成可用结果复用（本次已就地 patch，当前表格颜色不受影响）
+        PrebuiltAnnotationCache prebuilt = prebuiltAnnotationCache;
+        if (prebuilt != null && prebuilt.noAnnotations) {
+            prebuilt.aborted = true;
         }
         refreshAnnotationStats();
         if (summaryFlowTable != null) {
@@ -924,7 +1370,7 @@ public class SummaryFlowPanel extends JPanel {
     /**
      * 解析金额字符串为double（支持含逗号、万、亿等格式）
      */
-    private double parseAmountDouble(String s) {
+    private static double parseAmountDouble(String s) {
         if (s == null || s.trim().isEmpty()) return Double.NaN;
         String t = s.trim().replace(",", "").replace("，", "");
         try {
@@ -1013,6 +1459,7 @@ public class SummaryFlowPanel extends JPanel {
         Object[] colHeaders = visibleHeaders.toArray(new Object[0]);
 
         // 准备数据数组（跳过第一行表头），一次性填充避免逐行fireTableRowsInserted
+        TimingLogger.start("summary.model");
         int dataRowCount = deduplicatedData.size() - 1;
         Object[][] data = new Object[dataRowCount][colCount];
         for (int i = 1; i < deduplicatedData.size(); i++) {
@@ -1027,6 +1474,7 @@ public class SummaryFlowPanel extends JPanel {
 
         // 一次性设置数据（只触发一次fireTableStructureChanged）
         summaryFlowTableModel.setDataVector(data, colHeaders);
+        TimingLogger.stop("summary.model", "rows=" + dataRowCount + " cols=" + colCount);
 
         // 识别特殊列索引（基于过滤后的可见列）
         int origAmountIdx = ColumnNameConfig.findAmountColumnIndex(headers);
@@ -1136,19 +1584,14 @@ public class SummaryFlowPanel extends JPanel {
         // 重建列筛选行（使用过滤后的可见列）
         rebuildSummaryColumnFilterRow(visibleHeaders);
 
-        // 核查标注重计算延迟到 EDT 空闲时执行——每行 fingerprint 有 5 次正则 + BigDecimal 归一化 + 时间解析，
-        // 是首次打开的主要瓶颈。先让表格内容渲染出来（无标注背景色），再补标注色，用户几乎感觉不到延迟
-        final List<String> headersSnapshot = headers;
-        final int taskVersion = summaryDataVersion;
-        SwingUtilities.invokeLater(() -> {
-            if (summaryDataVersion != taskVersion || summaryFlowTableModel == null) return;
-            rebuildAnnotationCacheForHeaders(headersSnapshot);
-            refreshAnnotationStats();
-            if (summaryFlowTable != null) summaryFlowTable.repaint();
-        });
+        // 核查标注接入：优先复用分析期预构建结果；否则后台重算后再在 EDT 整体替换
+        adoptOrRebuildAnnotationCache(headers);
 
         // 重新应用筛选和高亮（数据已重建，重置高亮导航状态）
+        summaryFilterCondKey = null; // 数据重建后强制重新评估一次筛选条件
+        TimingLogger.start("summary.filter");
         applySummaryFilter();
+        TimingLogger.stop("summary.filter", "rows=" + dataRowCount);
         applySummaryHighlight();
         summaryHighlightNavIndex = -1;
         summaryHighlightCondKey = null;

@@ -8,7 +8,9 @@ import com.bankflow.analysis.StatisticsCalculator;
 import com.bankflow.model.AnalysisResultStore;
 import com.bankflow.model.TransactionRecord;
 import com.bankflow.ui.AnalysisView;
+import com.bankflow.ui.SummaryFlowPanel;
 import com.bankflow.util.BankFlowLogger;
+import com.bankflow.util.TimingLogger;
 
 import java.math.BigDecimal;
 import java.text.SimpleDateFormat;
@@ -84,21 +86,30 @@ public class FullAnalysisTask {
 
         resultStore.setDeduplicatedData(finalData);
         resultStore.setHeaders(finalData.get(0));
+        // 分析期预构建核查标注缓存：此刻去重数据/表头已稳定，把 947k 行 fingerprint 的耗时
+        // 藏进 basicFlow 与逐人分析的等待窗口，界面建表时直接复用，避免分析完成后再等 ~30s。
+        SummaryFlowPanel.prebuildAnnotationCache(finalData, finalData.get(0));
         // 原始未去重数据已不再需要（去重版已在 deduplicatedData 里），立即释放
         resultStore.setOriginalData(null);
         rawOriginal = null;
 
         view.updateProgress(8, "正在转换为强类型交易记录...");
-        resultStore.setDeduplicatedTransactions(ctx.preprocessingPipeline.toTransactions(finalData));
+        TimingLogger.start("toRecords");
+        List<TransactionRecord> records = ctx.preprocessingPipeline.toTransactions(finalData);
+        TimingLogger.stop("toRecords", "records=" + records.size());
+        resultStore.setDeduplicatedTransactions(records);
 
         // 2. 全局基础统计（BasicFlowAnalyzer）
+        TimingLogger.start("basicFlow");
         executeBasicStatistics(finalData, view, resultStore);
+        TimingLogger.stop("basicFlow", "records=" + resultStore.getDeduplicatedTransactions().size());
 
         if (ctx.isCancelled()) throw new InterruptedException("用户取消了操作");
 
         // 3. 执行案件分析（多源扫描 + 并行计算每人结果）
         String firstName = resultStore.getUniqueNames().iterator().next();
-        executeCaseAnalysis(finalData, firstName, view, resultStore);
+        // originalSize 含表头，线程数规则按“原始数据行数”判断，这里减 1
+        executeCaseAnalysis(finalData, firstName, view, resultStore, Math.max(0, originalSize - 1));
 
         if (ctx.isCancelled()) throw new InterruptedException("用户取消了操作");
 
@@ -127,7 +138,7 @@ public class FullAnalysisTask {
     }
 
     private void executeCaseAnalysis(List<List<String>> data, String targetName,
-                                      AnalysisView view, AnalysisResultStore resultStore) {
+                                      AnalysisView view, AnalysisResultStore resultStore, int rawRowCount) {
         view.updateProgress(35, "执行全局分析...");
         initCaseAnalysis(data);
 
@@ -151,7 +162,7 @@ public class FullAnalysisTask {
         ctx.multiSourceService.analyzeAddressCollisions(getCaseDir(), msListener);
 
         // 并行计算每人结果
-        computeAllPersonResults(data, view, resultStore);
+        computeAllPersonResults(data, view, resultStore, rawRowCount);
     }
 
     private void initCaseAnalysis(List<List<String>> data) {
@@ -199,7 +210,8 @@ public class FullAnalysisTask {
      * 为每个目标人员计算分析结果（资金流向、关联关系、统计、风险评估）
      * 预过滤一次全量 → 并行每人算 filtered records → 统计后处理串行
      */
-    private void computeAllPersonResults(List<List<String>> data, AnalysisView view, AnalysisResultStore resultStore) {
+    private void computeAllPersonResults(List<List<String>> data, AnalysisView view, AnalysisResultStore resultStore,
+                                          int rawRowCount) {
         Set<String> persons = resultStore.getUniqueNames();
         if (persons == null || persons.isEmpty()) return;
 
@@ -273,12 +285,36 @@ public class FullAnalysisTask {
             maxThreadsByHeap = 1;
         }
         int threadCount = Math.min(4, totalPersons);
+        String threadReason = "默认上限 " + Math.min(4, totalPersons) + "（人数限制）；堆上限 " + heapMB
+                + " MB 允许 " + maxThreadsByHeap + " 线程";
+        int beforeHeapCap = threadCount;
         threadCount = Math.min(threadCount, maxThreadsByHeap);
-        // 数据量兜底：超过 100 万行即使用 8GB 堆也别开满（transactionMap 索引本身 ~300MB/线程 × 4 = 1.2GB）
-        if (allRecords.size() > 1_000_000 && threadCount > 2) threadCount = 2;
-        if (allRecords.size() > 2_000_000 && threadCount > 1) threadCount = 1;
-        log.info("进入全量分析：总人数 " + totalPersons + "，总流水 " + allRecords.size()
-                + "，线程数 " + threadCount + "（堆上限 " + heapMB + " MB）");
+        if (threadCount < beforeHeapCap) {
+            threadReason += "；堆上限限制为 " + threadCount + " 线程";
+        }
+        // 数据量兜底必须按“原始行数”判断：去重会砍掉 10%~20%，用去重后行数会让阈值失效。
+        // 上一轮实测 1,142,887 行 × 4 线程在 6GB 堆跑完未 OOM，因此废除“>100 万限 2”，
+        // 只保留 >200 万行的单线程安全兜底（避免极端数据的换页/GC 抖动）。
+        if (rawRowCount > 2_000_000) {
+            threadCount = 1;
+            threadReason += "；原始行数 " + rawRowCount + " > 2,000,000 强制单线程";
+        } else {
+            threadReason += "；原始行数 " + rawRowCount + " ≤ 2,000,000，不降级";
+        }
+        // 每线程索引/薄包装对象按 125 MB 估算（8GB 堆下 94 万行 × 4 线程额外约 500MB 的实测口径）
+        long perThreadMB = 125;
+        long extraMB = perThreadMB * threadCount;
+        long usedMB = (Runtime.getRuntime().totalMemory() - Runtime.getRuntime().freeMemory()) / 1024 / 1024;
+        threadReason += "；每线程索引约 " + perThreadMB + " MB × " + threadCount + " = " + extraMB
+                + " MB，当前已用 " + usedMB + " MB，堆余量约 " + (heapMB - usedMB) + " MB";
+        List<List<String>> dedupData = resultStore.getDeduplicatedData();
+        int dedupRowCount = (dedupData == null) ? -1 : Math.max(0, dedupData.size() - 1);
+        log.info("进入全量分析：总人数 " + totalPersons
+                + "，原始行数 " + rawRowCount
+                + "，去重后行数 " + dedupRowCount
+                + "（有效流水 " + allRecords.size() + " 条）"
+                + "，线程数=" + threadCount
+                + "（" + threadReason + "，堆上限 " + heapMB + " MB）");
         ExecutorService pool = Executors.newFixedThreadPool(threadCount);
 
         // 每个线程复用一个资金流向分析器：交易索引按数据引用缓存，全量数据只构建一次

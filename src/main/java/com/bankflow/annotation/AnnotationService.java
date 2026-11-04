@@ -50,6 +50,8 @@ public class AnnotationService {
     /** 案件目录不可写时降级使用的文件 */
     private static Path fallbackStorePath;
     private static boolean fallbackWarned;
+    /** 标注变更纪元：任何标注增删改/案件切换都会递增，供后台预构建缓存判断是否已过期 */
+    private static volatile int annotationEpoch;
 
     private AnnotationService() {
     }
@@ -63,6 +65,19 @@ public class AnnotationService {
         return caseDir;
     }
 
+    /** 当前标注变更纪元。后台批量构建缓存时记录起点，完成/复用时比对，变了就作废重算 */
+    public static synchronized int getAnnotationEpoch() {
+        return annotationEpoch;
+    }
+
+    /**
+     * 当前案件是否没有任何标注（只读判断）。
+     * 供标注缓存预构建短路：零标注时逐行算指纹必然全部返回 null，一条行都不用扫。
+     */
+    public static synchronized boolean hasAnnotations() {
+        return !annotations.isEmpty();
+    }
+
     /**
      * 切换案件目录：清空内存标注并尝试加载该目录下的标注文件
      */
@@ -70,6 +85,7 @@ public class AnnotationService {
         annotations = new LinkedHashMap<>();
         fallbackStorePath = null;
         fallbackWarned = false;
+        annotationEpoch++;
         if (caseDirPath == null || caseDirPath.trim().isEmpty()) {
             caseDir = null;
             return;
@@ -122,6 +138,7 @@ public class AnnotationService {
             record.setStatus(status);
             record.setUpdatedTime(now());
         }
+        annotationEpoch++;
         saveAsync();
     }
 
@@ -143,6 +160,7 @@ public class AnnotationService {
         if (isBlank(record)) {
             annotations.remove(fingerprint);
         }
+        annotationEpoch++;
         saveAsync();
     }
 
@@ -186,8 +204,25 @@ public class AnnotationService {
         if (row == null || row.isEmpty()) {
             return null;
         }
-        int[] idx = fingerprintColumnIndices(headers);
+        return fingerprintWithIndices(row, fingerprintColumnIndices(headers));
+    }
 
+    /**
+     * 取一份独立的指纹列索引快照（克隆）。
+     * 供后台线程批量计算时只解析一次列名，同时避免读到别的线程正在替换的共享数组。
+     */
+    public static synchronized int[] snapshotFingerprintColumnIndices(List<String> headers) {
+        return fingerprintColumnIndices(headers).clone();
+    }
+
+    /**
+     * 用已快照的列索引计算指纹，算法与 {@link #fingerprint(List, List)} 完全一致。
+     * 后台批量重建时调用，避免每行都进 synchronized 的列索引缓存。
+     */
+    public static String fingerprintWithIndices(List<String> row, int[] idx) {
+        if (row == null || row.isEmpty() || idx == null || idx.length < 5) {
+            return null;
+        }
         String name = safeGet(row, idx[0]);
         String account = safeGet(row, idx[1]);
         String amount = normalizeAmount(safeGet(row, idx[2]));

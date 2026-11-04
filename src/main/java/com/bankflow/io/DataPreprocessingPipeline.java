@@ -6,6 +6,7 @@ import com.bankflow.util.ColumnIndices;
 import com.bankflow.util.DataDeduplicator;
 import com.bankflow.util.DateTimeParser;
 import com.bankflow.util.BankFlowLogger;
+import com.bankflow.util.TimingLogger;
 
 import java.math.BigDecimal;
 import java.util.ArrayList;
@@ -28,13 +29,19 @@ public class DataPreprocessingPipeline {
      * @return 处理后的数据。注意去重可能新增"曾用账号"列，调用方应重新读取表头
      */
     public List<List<String>> process(List<List<String>> data) {
+        TimingLogger.start("dedup");
         List<List<String>> result = deduplicator.deduplicate(data);
+        TimingLogger.stop("dedup", "rows=" + (data.size() - 1) + "->" + (result.size() - 1));
         log.info("预处理完成：去重后 " + result.size() + " 行（含表头）");
 
         int timeColIdx = ColumnNameConfig.findTimeColumnIndex(result.get(0));
         if (timeColIdx >= 0) {
+            TimingLogger.start("sort");
             // 预解析时间键排序：每行仅解析一次，避免比较过程中重复解析（性能优化）
             new DateTimeParser(msg -> {}).sortRowsByTime(result.subList(1, result.size()), timeColIdx);
+            TimingLogger.stop("sort", "rows=" + (result.size() - 1));
+        } else {
+            TimingLogger.record("sort", 0, "rows=" + (result.size() - 1) + " skipped(no time column)");
         }
         return result;
     }

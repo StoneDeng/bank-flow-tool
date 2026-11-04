@@ -58,10 +58,16 @@ class TableFillerTest {
         });
         List<Object[]> rows = rows(5001);
         CountDownLatch done = new CountDownLatch(1);
-        SwingUtilities.invokeAndWait(() -> TableFiller.fill(model, rows, done::countDown));
+        // 首片行数必须在 EDT 内、fill 刚返回时快照：若放到 invokeAndWait 之后读取，
+        // 排队的后续分片可能已被 EDT 执行完，读到 5001 行（跨线程读 EDT 中间态本就不可靠）
+        int[] firstChunkRows = {0};
+        SwingUtilities.invokeAndWait(() -> {
+            TableFiller.fill(model, rows, done::countDown);
+            firstChunkRows[0] = model.getRowCount();
+        });
 
         // 首片同步写入，返回时立即可见 2000 行
-        assertEquals(2000, model.getRowCount());
+        assertEquals(2000, firstChunkRows[0]);
         assertTrue(done.await(5, TimeUnit.SECONDS), "分片填充应在 5s 内完成");
         assertEquals(5001, model.getRowCount());
         assertEquals(3, inserts[0], "5001 行应分 3 片、发 3 次 INSERT 事件");

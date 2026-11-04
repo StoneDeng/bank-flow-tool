@@ -392,14 +392,12 @@ public class AnalysisController {
                     lastFinalData = outcome.finalData;
                     precomputedAnomalyRiskMap = outcome.anomalyRiskMap;
 
-                    view.updateProgress(100, "分析完成！点击左侧人员查看分析结果");
+                    // 此刻 EDT 上还排着碰撞/汇总/风险标注三个 invokeLater 刷新任务，
+                    // 界面尚不可交互，因此进度与文案只报“分析完成、正在准备”，不承诺可以点击
+                    view.updateProgress(100, "分析完成，正在准备分析界面，请稍候…");
                     view.appendLog("\n=== 全量分析完成 ===\n");
-                    view.appendLog("请在左侧点击人员名称查看分析结果\n");
-                    view.setGenerateReportEnabled(true);
-                    view.setLoadNameButtonEnabled(true);
-                    view.setAppendFlowButtonEnabled(true);
-                    view.setResumeUploadEnabled(true);
-                    view.setStatusText("就绪：分析完成，点击左侧人员切换");
+                    view.appendLog("正在准备分析界面，请稍候…\n");
+                    log.info("[ANALYSIS_UI] 分析完成，进度100%，开始准备分析界面（碰撞/汇总/风险刷新排队中）");
 
                     view.updateCollisionResult(resultStore.getCollisionResult(),
                         resultStore.getDeduplicatedData(), resultStore.getHeaders(),
@@ -412,13 +410,25 @@ public class AnalysisController {
                     if (anomalyRowRiskMap == null) anomalyRowRiskMap = new java.util.HashMap<>();
                     view.updateAnomalyRiskMap(anomalyRowRiskMap);
 
-                    // 完成弹窗必须在进度条刷到 100% 之后再显示：
-                    // updateProgress(100) 是通过 invokeLater 异步入队的，而 showInfo 是同步模态弹窗，
-                    // 若直接调用会抢在进度更新前弹出。这里同样用 invokeLater 排到 EDT 队列末尾，
-                    // 确保进度条先到 100% 再弹窗。
-                    SwingUtilities.invokeLater(() -> com.bankflow.ui.theme.UIComponents.showInfo(null,
-                            "全量分析完成！\n\n请在左侧点击人员名称查看分析结果",
-                            "分析完成"));
+                    // 完成弹窗与“可以点击”的提示必须排在前面三个 invokeLater 刷新任务之后：
+                    // 本段同样用 invokeLater 排到 EDT 队列末尾，执行到这里时碰撞/汇总/风险标注
+                    // 的同步刷新已经结束，才是真正的可交互时机，此时再放开按钮并提示用户可以点人员。
+                    SwingUtilities.invokeLater(() -> {
+                        view.setGenerateReportEnabled(true);
+                        view.setLoadNameButtonEnabled(true);
+                        view.setAppendFlowButtonEnabled(true);
+                        view.setResumeUploadEnabled(true);
+                        view.setStatusText("就绪：可以点击左侧人员查看分析结果");
+                        view.appendLog("分析界面已就绪，点击左侧人员名称查看分析结果\n");
+                        // 这里是“真正可交互”的锚点：前面的碰撞/汇总/风险刷新都已同步完成
+                        log.info("[ANALYSIS_UI] 分析界面已就绪：按钮已启用、表格可交互，完成弹窗即将显示");
+                        long dialogStartNanos = System.nanoTime();
+                        com.bankflow.ui.theme.UIComponents.showInfo(null,
+                                "全量分析完成！\n\n分析界面已准备就绪，可以点击左侧人员名称查看分析结果",
+                                "分析完成");
+                        log.info("[ANALYSIS_UI] 完成弹窗已关闭，弹窗停留 "
+                                + ((System.nanoTime() - dialogStartNanos) / 1_000_000) + "ms");
+                    });
                 } catch (java.util.concurrent.CancellationException | InterruptedException e) {
                     handleAnalysisCancelled();
                 } catch (Exception e) {
@@ -444,6 +454,8 @@ public class AnalysisController {
     }
 
     private void handleAnalysisCancelled() {
+        // 取消后作废分析期预构建的标注缓存，避免后台继续跑完一整份 947k 行指纹
+        com.bankflow.ui.SummaryFlowPanel.abortPrebuiltAnnotationCache();
         String msg = "分析操作已取消";
         view.updateProgress(0, msg);
         view.appendLog("\n" + msg + "\n=== 操作已取消 ===\n");
@@ -454,6 +466,8 @@ public class AnalysisController {
     }
 
     private void handleAnalysisError(Exception e) {
+        // 分析失败后作废预构建缓存，避免其占用后台线程继续跑
+        com.bankflow.ui.SummaryFlowPanel.abortPrebuiltAnnotationCache();
         String errorMsg = "分析失败：" + (e.getMessage() != null ? e.getMessage() : "未知错误");
         view.updateProgress(0, errorMsg);
         view.appendLog("\n=== 分析失败 ===\n");
