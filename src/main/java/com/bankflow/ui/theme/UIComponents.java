@@ -1,6 +1,7 @@
 package com.bankflow.ui.theme;
 
 import com.bankflow.ui.UIConstants;
+import com.bankflow.ui.visualization.TabUIHelper;
 
 import javax.swing.BorderFactory;
 import javax.swing.JButton;
@@ -307,5 +308,50 @@ public final class UIComponents {
             }
             return this;
         }
+    }
+
+    /**
+     * 风险行渲染器：按风险等级整行着色；风险等级列加粗；借贷方向列“进”绿、“出”红并加粗。
+     * 行为与 AnomalyAnalysisPanel 原匿名渲染器逐项一致（颜色、字体、边框、缺值显示均未改动）。
+     */
+    public static class RiskRowRenderer extends DefaultTableCellRenderer {
+        private final int riskColumn;
+        private final int directionColumn;
+
+        /**
+         * @param riskColumn      风险等级所在列下标，传负数表示本表无风险列
+         * @param directionColumn 借贷方向所在列下标，传负数表示本表无方向列
+         */
+        public RiskRowRenderer(int riskColumn, int directionColumn) {
+            this.riskColumn = riskColumn;
+            this.directionColumn = directionColumn;
+        }
+
+        @Override
+        public Component getTableCellRendererComponent(JTable table, Object value, boolean isSelected,
+                                                       boolean hasFocus, int row, int column) {
+            super.getTableCellRendererComponent(table, value, isSelected, hasFocus, row, column);
+            String rowRisk = riskColumn >= 0 ? (String) table.getValueAt(row, riskColumn) : null;
+            TabUIHelper.applyRiskRowStyle(this, rowRisk, isSelected);
+            if (column == riskColumn) {
+                if (rowRisk != null && !rowRisk.isEmpty()) setFont(UIConstants.BODY_BOLD_FONT);
+            } else if (column == directionColumn) {
+                String dc = (value != null) ? value.toString().trim() : "";
+                if (dc.contains("进")) {
+                    setForeground(UIConstants.SUCCESS_COLOR);
+                    setFont(UIConstants.BODY_BOLD_FONT);
+                } else if (dc.contains("出")) {
+                    setForeground(UIConstants.DANGER_COLOR);
+                    setFont(UIConstants.BODY_BOLD_FONT);
+                }
+            }
+            setBorder(BorderFactory.createEmptyBorder(5, 10, 5, 10));
+            return this;
+        }
+    }
+
+    /** 工厂方法：风险行渲染器（见 {@link RiskRowRenderer}） */
+    public static RiskRowRenderer riskRowRenderer(int riskColumn, int directionColumn) {
+        return new RiskRowRenderer(riskColumn, directionColumn);
     }
 }

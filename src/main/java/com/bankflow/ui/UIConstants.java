@@ -119,6 +119,17 @@ public final class UIConstants {
     public static final Color ANNOTATION_KEY_BG       = DANGER_BG;     // 重点（浅红）
     public static final Color ANNOTATION_EXCLUDED_BG  = BORDER_LIGHT;  // 排除（浅灰）
 
+    // 关联人详情弹窗设计令牌（原 RelatedPersonAnalysisTab 内 DT_* 私有常量，值保持不变）
+    public static final Color DETAIL_TEXT_FG    = new Color(0x1F, 0x23, 0x29); // 详情主文字
+    public static final Color DETAIL_WEAK_FG    = new Color(0x8F, 0x95, 0x9E); // 详情次要文字
+    public static final Color DETAIL_FAINT_FG   = new Color(0xB7, 0xBC, 0xC4); // 详情弱化/空态文字
+    public static final Color DETAIL_BORDER     = new Color(0xEE, 0xF0, 0xF3); // 详情卡片描边
+    public static final Color DETAIL_FILL_BG    = new Color(0xFA, 0xFB, 0xFC); // 详情备注/信息区浅色填充底
+    public static final Color DETAIL_INFO_BG    = new Color(0xEA, 0xF2, 0xFF); // 详情信息标签浅蓝底
+    public static final Color DETAIL_DANGER_BG  = new Color(0xFF, 0xF1, 0xF0); // 详情风险标签浅红底
+    public static final Color DETAIL_DANGER_FG  = new Color(0xD4, 0x38, 0x0D); // 详情风险文字
+    public static final Color DETAIL_ACCENT_DOT = new Color(0x91, 0xC4, 0xFF); // 详情时间轴/点缀圆点
+
     // ===================== 表格样式（Ant 风格：浅灰表头、斑马纹、蓝色选中） =====================
     public static final Color TABLE_HEADER_BG    = new Color(250, 250, 250); // 表头底 #FAFAFA
     public static final Color TABLE_HEADER_FG    = new Color(31, 31, 31);    // 表头字

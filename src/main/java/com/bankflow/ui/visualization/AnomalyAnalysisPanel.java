@@ -3,11 +3,11 @@ package com.bankflow.ui.visualization;
 import com.bankflow.analysis.AnomalyDetector;
 import com.bankflow.ui.UIConstants;
 import com.bankflow.ui.theme.RoundedLineBorder;
+import com.bankflow.ui.theme.UIComponents;
 import com.bankflow.ui.util.TableFiller;
 import com.bankflow.util.TimingLogger;
 
 import javax.swing.*;
-import javax.swing.table.DefaultTableCellRenderer;
 import javax.swing.table.DefaultTableModel;
 import javax.swing.table.TableRowSorter;
 import java.awt.*;
@@ -131,26 +131,8 @@ public class AnomalyAnalysisPanel extends JPanel {
         anomalyTable.getColumnModel().getColumn(5).setPreferredWidth(150);
         anomalyTable.getColumnModel().getColumn(6).setPreferredWidth(200);
 
-        // 渲染器只装一次（原在 populateAnomalyTable 填充循环里反复 new）
-        anomalyTable.setDefaultRenderer(Object.class, new DefaultTableCellRenderer() {
-            @Override
-            public Component getTableCellRendererComponent(JTable table, Object value, boolean isSelected, boolean hasFocus, int row, int column) {
-                super.getTableCellRendererComponent(table, value, isSelected, hasFocus, row, column);
-                String rowRisk = (String) table.getValueAt(row, 1);
-                TabUIHelper.applyRiskRowStyle(this, rowRisk, isSelected);
-                // 风险等级列：加粗
-                if (column == 1) {
-                    if (rowRisk != null && !rowRisk.isEmpty()) setFont(BODY_BOLD_FONT);
-                } else if (column == 3) {
-                    // 借贷标志列：进=绿色加粗，出=红色加粗（覆盖风险行颜色）
-                    String dc = (value != null) ? value.toString().trim() : "";
-                    if (dc.contains("进")) { setForeground(SUCCESS_COLOR); setFont(BODY_BOLD_FONT); }
-                    else if (dc.contains("出")) { setForeground(DANGER_COLOR); setFont(BODY_BOLD_FONT); }
-                }
-                setBorder(BorderFactory.createEmptyBorder(5, 10, 5, 10));
-                return this;
-            }
-        });
+        // 渲染器只装一次（通用风险行渲染器：风险行底色 + 借贷“进绿出红”加粗）
+        anomalyTable.setDefaultRenderer(Object.class, UIComponents.riskRowRenderer(1, 3));
 
         anomalyTable.addMouseListener(new java.awt.event.MouseAdapter() {
             public void mouseClicked(java.awt.event.MouseEvent e) {

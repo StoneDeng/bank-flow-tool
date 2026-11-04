@@ -549,11 +549,11 @@ public class RelatedPersonAnalysisTab extends JPanel {
         notesHint.setForeground(UIConstants.TEXT_PLACEHOLDER);
         notesHead.add(notesHint, BorderLayout.EAST);
 
-        // 备注区用 DT_FILL 浅灰背景降权，与上方白卡形成层次区分
+        // 备注区用 DETAIL_FILL_BG 浅灰背景降权，与上方白卡形成层次区分
         JPanel notesCard = new JPanel(new BorderLayout(0, 8));
-        notesCard.setBackground(DT_FILL);
+        notesCard.setBackground(UIConstants.DETAIL_FILL_BG);
         notesCard.setBorder(BorderFactory.createCompoundBorder(
-                new com.bankflow.ui.theme.RoundedLineBorder(DT_BORDER, UIConstants.RADIUS_MD),
+                new com.bankflow.ui.theme.RoundedLineBorder(UIConstants.DETAIL_BORDER, UIConstants.RADIUS_MD),
                 new EmptyBorder(UIConstants.SPACING_MD, UIConstants.SPACING_LG,
                         UIConstants.SPACING_MD, UIConstants.SPACING_LG)));
         notesCard.add(notesHead, BorderLayout.NORTH);
@@ -638,15 +638,7 @@ public class RelatedPersonAnalysisTab extends JPanel {
     // ==================== 关联人详情弹窗：Swing 原生卡片构建 ====================
 
     // 设计令牌（克制配色，对齐"编辑档案"弹窗风格）
-    private static final Color DT_TEXT   = new Color(0x1F, 0x23, 0x29);
-    private static final Color DT_WEAK   = new Color(0x8F, 0x95, 0x9E);
-    private static final Color DT_FAINT  = new Color(0xB7, 0xBC, 0xC4);
-    private static final Color DT_BORDER = new Color(0xEE, 0xF0, 0xF3);
-    private static final Color DT_FILL   = new Color(0xFA, 0xFB, 0xFC);
-    private static final Color DT_BLUEBG = new Color(0xEA, 0xF2, 0xFF);
-    private static final Color DT_REDBG  = new Color(0xFF, 0xF1, 0xF0);
-    private static final Color DT_RED    = new Color(0xD4, 0x38, 0x0D);
-    private static final Color DT_DOT    = new Color(0x91, 0xC4, 0xFF);
+    // 关联人详情弹窗设计令牌已收敛到 UIConstants.DETAIL_*
 
     private static boolean notEmpty(String s) { return s != null && !s.isEmpty(); }
 
@@ -690,13 +682,13 @@ public class RelatedPersonAnalysisTab extends JPanel {
         nameRow.setAlignmentX(Component.LEFT_ALIGNMENT);
         JLabel nameLbl = new JLabel(name != null ? name : "");
         nameLbl.setFont(PAGE_TITLE_FONT);
-        nameLbl.setForeground(DT_TEXT);
+        nameLbl.setForeground(UIConstants.DETAIL_TEXT_FG);
         nameRow.add(nameLbl);
         if (relation != null) {
             if (notEmpty(relation.getRelationshipType()))
-                nameRow.add(new Chip(relation.getRelationshipType(), DT_BLUEBG, UIConstants.PRIMARY_COLOR));
+                nameRow.add(new Chip(relation.getRelationshipType(), UIConstants.DETAIL_INFO_BG, UIConstants.PRIMARY_COLOR));
             if (notEmpty(relation.getSuspicionLevel()))
-                nameRow.add(new Chip(relation.getSuspicionLevel(), DT_REDBG, DT_RED));
+                nameRow.add(new Chip(relation.getSuspicionLevel(), UIConstants.DETAIL_DANGER_BG, UIConstants.DETAIL_DANGER_FG));
         }
         mid.add(nameRow);
 
@@ -710,7 +702,7 @@ public class RelatedPersonAnalysisTab extends JPanel {
         }
         if (sub.length() > 0) {
             // 来源/往来行：只读 JTextArea，长文本自动换行且可鼠标选择复制
-            JTextArea subLbl = selectableText(sub.toString(), UIConstants.SMALL_FONT, DT_WEAK);
+            JTextArea subLbl = selectableText(sub.toString(), UIConstants.SMALL_FONT, UIConstants.DETAIL_WEAK_FG);
             subLbl.setBorder(new EmptyBorder(4, 2, 0, 0));
             subLbl.setAlignmentX(Component.LEFT_ALIGNMENT);
             mid.add(subLbl);
@@ -747,11 +739,11 @@ public class RelatedPersonAnalysisTab extends JPanel {
         p.setLayout(new BoxLayout(p, BoxLayout.Y_AXIS));
         JLabel v = new JLabel(value);
         v.setFont(TITLE_FONT);
-        v.setForeground(DT_TEXT);
+        v.setForeground(UIConstants.DETAIL_TEXT_FG);
         v.setAlignmentX(Component.CENTER_ALIGNMENT);
         JLabel l = new JLabel(label);
         l.setFont(UIConstants.CAPTION_FONT);
-        l.setForeground(DT_WEAK);
+        l.setForeground(UIConstants.DETAIL_WEAK_FG);
         l.setAlignmentX(Component.CENTER_ALIGNMENT);
         p.add(v); p.add(Box.createVerticalStrut(2)); p.add(l);
         return p;
@@ -783,7 +775,7 @@ public class RelatedPersonAnalysisTab extends JPanel {
         if (kvs.isEmpty()) {
             JLabel empty = new JLabel(personInfo == null ? "无多源身份信息（仅银行流水交易对方）" : "无多源身份信息");
             empty.setFont(UIConstants.SMALL_FONT);
-            empty.setForeground(DT_FAINT);
+            empty.setForeground(UIConstants.DETAIL_FAINT_FG);
             GridBagConstraints g0 = new GridBagConstraints();
             g0.anchor = GridBagConstraints.WEST; g0.gridx = 0; g0.gridy = 0;
             body.add(empty, g0);
@@ -806,14 +798,14 @@ public class RelatedPersonAnalysisTab extends JPanel {
         gc.insets = new Insets(3, 0, 3, 10);
         JLabel l = new JLabel(label);
         l.setFont(UIConstants.SMALL_FONT);
-        l.setForeground(DT_WEAK);
+        l.setForeground(UIConstants.DETAIL_WEAK_FG);
         l.setPreferredSize(new Dimension(76, 20));
         p.add(l, gc);
 
         gc.gridx = 1; gc.weightx = 1; gc.fill = GridBagConstraints.HORIZONTAL;
         gc.insets = new Insets(3, 0, 3, 0);
         // 值用只读 JTextArea：自动换行 + 可鼠标选择复制（替代固定宽度的 HTML JLabel）
-        JTextArea v = selectableText(value, UIConstants.LABEL_FONT, DT_TEXT);
+        JTextArea v = selectableText(value, UIConstants.LABEL_FONT, UIConstants.DETAIL_TEXT_FG);
         p.add(v, gc);
         return row + 1;
     }
@@ -843,17 +835,17 @@ public class RelatedPersonAnalysisTab extends JPanel {
         JPanel chips = new JPanel(new FlowLayout(FlowLayout.LEFT, 8, 0));
         chips.setOpaque(false);
         chips.setAlignmentX(Component.LEFT_ALIGNMENT);
-        if (loan != null) chips.add(new Chip("贷款 " + loan, DT_BLUEBG, UIConstants.PRIMARY_COLOR));
-        if (credit != null) chips.add(new Chip("贷记卡 " + credit, DT_BLUEBG, UIConstants.PRIMARY_COLOR));
-        if (guarantee != null) chips.add(new Chip("担保 " + guarantee, DT_BLUEBG, UIConstants.PRIMARY_COLOR));
-        if (overdue != null) chips.add(new Chip("逾期 " + overdue, DT_REDBG, DT_RED));
+        if (loan != null) chips.add(new Chip("贷款 " + loan, UIConstants.DETAIL_INFO_BG, UIConstants.PRIMARY_COLOR));
+        if (credit != null) chips.add(new Chip("贷记卡 " + credit, UIConstants.DETAIL_INFO_BG, UIConstants.PRIMARY_COLOR));
+        if (guarantee != null) chips.add(new Chip("担保 " + guarantee, UIConstants.DETAIL_INFO_BG, UIConstants.PRIMARY_COLOR));
+        if (overdue != null) chips.add(new Chip("逾期 " + overdue, UIConstants.DETAIL_DANGER_BG, UIConstants.DETAIL_DANGER_FG));
         body.add(chips);
 
         if (notEmpty(largeLoans)) {
             List<String> active = new ArrayList<>(), settled = new ArrayList<>();
             for (String ll : largeLoans.split("；")) { if (ll.contains("[已结清]")) settled.add(ll.trim()); else active.add(ll.trim()); }
-            if (!active.isEmpty()) { body.add(Box.createVerticalStrut(8)); body.add(alertBox("⚠ 大额贷款（未结清）", active, DT_RED, DT_REDBG)); }
-            if (!settled.isEmpty()) { body.add(Box.createVerticalStrut(8)); body.add(alertBox("历史贷款（均已结清）", settled, DT_WEAK, DT_FILL)); }
+            if (!active.isEmpty()) { body.add(Box.createVerticalStrut(8)); body.add(alertBox("⚠ 大额贷款（未结清）", active, UIConstants.DETAIL_DANGER_FG, UIConstants.DETAIL_DANGER_BG)); }
+            if (!settled.isEmpty()) { body.add(Box.createVerticalStrut(8)); body.add(alertBox("历史贷款（均已结清）", settled, UIConstants.DETAIL_WEAK_FG, UIConstants.DETAIL_FILL_BG)); }
         }
         card.add(body, BorderLayout.CENTER);
         // 高度不在构建时锁死：构建时首选高度按无限宽度计算（长文本不换行），
@@ -881,7 +873,7 @@ public class RelatedPersonAnalysisTab extends JPanel {
         for (String ln : lines) {
             JLabel l = new JLabel("<html><body style='width:360px; margin:0;'>" + escapeHtml(ln) + "</body></html>");
             l.setFont(UIConstants.SMALL_FONT);
-            l.setForeground(DT_TEXT);
+            l.setForeground(UIConstants.DETAIL_TEXT_FG);
             l.setBorder(new EmptyBorder(2, 0, 0, 0));
             l.setAlignmentX(Component.LEFT_ALIGNMENT);
             wrap.add(l);
@@ -959,9 +951,9 @@ public class RelatedPersonAnalysisTab extends JPanel {
 
     private static JPanel evidenceItem(String title, List<String[]> kvs) {
         JPanel box = new JPanel(new BorderLayout(0, 6));
-        box.setBackground(DT_FILL);
+        box.setBackground(UIConstants.DETAIL_FILL_BG);
         box.setBorder(BorderFactory.createCompoundBorder(
-                new com.bankflow.ui.theme.RoundedLineBorder(DT_BORDER, 8),
+                new com.bankflow.ui.theme.RoundedLineBorder(UIConstants.DETAIL_BORDER, 8),
                 new EmptyBorder(10, 12, 10, 12)));
         box.setAlignmentX(Component.LEFT_ALIGNMENT);
 
@@ -969,11 +961,11 @@ public class RelatedPersonAnalysisTab extends JPanel {
         head.setOpaque(false);
         JLabel dot = new JLabel();
         dot.setOpaque(true);
-        dot.setBackground(DT_DOT);
+        dot.setBackground(UIConstants.DETAIL_ACCENT_DOT);
         dot.setPreferredSize(new Dimension(3, 13));
         JLabel t = new JLabel(title);
         t.setFont(SMALL_BOLD_FONT);
-        t.setForeground(DT_TEXT);
+        t.setForeground(UIConstants.DETAIL_TEXT_FG);
         head.add(dot, BorderLayout.WEST);
         head.add(t, BorderLayout.CENTER);
         box.add(head, BorderLayout.NORTH);
@@ -991,14 +983,14 @@ public class RelatedPersonAnalysisTab extends JPanel {
 
     private static JPanel evidenceTextItem(String text) {
         JPanel box = new JPanel(new BorderLayout());
-        box.setBackground(DT_FILL);
+        box.setBackground(UIConstants.DETAIL_FILL_BG);
         box.setBorder(BorderFactory.createCompoundBorder(
-                new com.bankflow.ui.theme.RoundedLineBorder(DT_BORDER, 8),
+                new com.bankflow.ui.theme.RoundedLineBorder(UIConstants.DETAIL_BORDER, 8),
                 new EmptyBorder(9, 12, 9, 12)));
         box.setAlignmentX(Component.LEFT_ALIGNMENT);
         JLabel l = new JLabel("<html><body style='width:400px; margin:0;'>" + escapeHtml(text) + "</body></html>");
         l.setFont(UIConstants.SMALL_FONT);
-        l.setForeground(DT_TEXT);
+        l.setForeground(UIConstants.DETAIL_TEXT_FG);
         box.add(l, BorderLayout.CENTER);
         box.setMaximumSize(new Dimension(Integer.MAX_VALUE, box.getPreferredSize().height));
         return box;
