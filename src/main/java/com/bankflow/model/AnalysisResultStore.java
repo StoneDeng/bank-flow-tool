@@ -982,9 +982,12 @@ public class AnalysisResultStore {
         }
         long t0 = System.nanoTime();
         Map<String, List<TransactionRecord>> index = new HashMap<>();
+        // nameClean 已是清洗后的值，只需对去重后的原始 key 归一化一次，
+        // 避免对每一行都跑一遍正则（结果与逐行调用 normalizePersonName 完全一致）
+        Map<String, String> normalizedKeyCache = new HashMap<>();
         for (TransactionRecord r : deduplicatedTransactions) {
             if (r.nameClean == null) continue;
-            String key = DataFilterUtil.normalizePersonName(r.nameClean);
+            String key = normalizedKeyCache.computeIfAbsent(r.nameClean, DataFilterUtil::normalizePersonName);
             index.computeIfAbsent(key, k -> new ArrayList<>()).add(r);
         }
         subjectTransactionIndex = index;
