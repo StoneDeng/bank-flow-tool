@@ -29,10 +29,6 @@ public class RelationshipAnalyzer implements Analyzer {
     // ======== 比例/时间阈值 ========
     private static final int TIME_CONCENTRATION_DAYS = 30;          // 时间集中窗口（天）
 
-    // ======== 可疑度等级阈值 ========
-    private static final int SUSPICION_LEVEL_HIGH = 6;   // 可疑度“高”阈值
-    private static final int SUSPICION_LEVEL_MEDIUM = 3; // 可疑度“中”阈值
-
     // ======== 亲密关系特殊金额 ========
     // 基础特殊金额（会自动匹配 x1, x10, x100, x1000 倍）
     private static final int[] INTIMATE_AMOUNT_BASE = {520, 521, 1314, 999, 2099, 2013, 9999, 10001};

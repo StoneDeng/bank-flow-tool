@@ -344,22 +344,6 @@ public class AnomalyDetector implements Analyzer {
         return result;
     }
     
-    private List<List<String>> deduplicateData(List<List<String>> data) {
-        if (data == null || data.isEmpty()) {
-            return data;
-        }
-        List<List<String>> result = new ArrayList<>();
-        Set<String> seen = new HashSet<>();
-        for (int i = 0; i < data.size(); i++) {
-            String key = String.join("|", data.get(i));
-            if (!seen.contains(key)) {
-                seen.add(key);
-                result.add(data.get(i));
-            }
-        }
-        return result;
-    }
-    
     // ========== 优化后的检测方法（使用预解析数据） ==========
     
     private List<AnomalyTransaction> detectLargeAmountTransactionsOptimized(List<TransactionRecord> records) {

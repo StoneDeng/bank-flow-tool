@@ -43,7 +43,6 @@ public class ExcelReaderImpl {
         }
     }
     private static final String TRANSACTION_TIME_COL = "交易时间";
-    private static final String NAME_COL_DEFAULT = "名称";
     private static final List<String> SUPPORTED_EXCEL_TYPES = Arrays.asList("xlsx", "xls");
     
     private static final BankFlowLogger logger = BankFlowLogger.getLogger(ExcelReaderImpl.class);

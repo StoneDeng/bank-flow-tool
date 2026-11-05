@@ -13,32 +13,23 @@ public class CMBBatchQueryParser {
     private static final Charset GBK = Charset.forName("GBK");
 
     // 招行CSV列索引
-    private static final int COL_JUDICIAL_NO = 0;      // 司法编号
-    private static final int COL_SEQ = 1;               // 序号
     private static final int COL_DATE = 2;              // 交易日期
     private static final int COL_TIME = 3;              // 交易时间
-    private static final int COL_CUSTOMER_NO = 4;       // 客户号
     private static final int COL_NAME = 5;              // 客户名称
     private static final int COL_CARD = 6;              // 交易卡号
-    private static final int COL_TX_SERIAL = 7;         // 交易流水
-    private static final int COL_TX_SET = 8;            // 交易套号
     private static final int COL_BRANCH = 9;            // 交易机构
-    private static final int COL_ACCT_CODE = 10;        // 账户代码
     private static final int COL_DIRECTION = 11;        // 交易方向(D:借|C:贷)
     private static final int COL_CURRENCY = 12;         // 币种名称
     private static final int COL_AMOUNT = 13;           // 交易金额
     private static final int COL_BALANCE = 14;          // 联机余额
     private static final int COL_SUMMARY_NAME = 15;     // 摘要名称
     private static final int COL_SUMMARY_TEXT = 16;     // 文字摘要
-    private static final int COL_CHANNEL = 17;          // 交易渠道
-    private static final int COL_REVERSAL = 18;         // 冲补账标记
     private static final int COL_TELLER = 19;           // 经办柜员
     private static final int COL_CP_ACCOUNT = 20;       // 对方帐号
     private static final int COL_CP_NAME = 21;          // 对方客户名称
     private static final int COL_CP_BANK = 22;          // 对方帐号开户机构名称
     private static final int COL_ID_NUMBER = 51;        // 证件号
     private static final int COL_PHONE = 52;            // 手机号
-    private static final int COL_ACCT_NAME = 54;        // 户口名称
     private static final int COL_ACCOUNT = 55;          // 账号
 
     /**

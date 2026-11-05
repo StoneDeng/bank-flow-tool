@@ -1044,19 +1044,6 @@ public class SummaryFlowPanel extends JPanel {
                 && task.annotationEpoch == currentEpoch;
     }
 
-    /** 数据重建后按指纹重建行标注缓存（后台线程，统计与重绘由替换完成回调负责） */
-    private void refreshAnnotationState() {
-        rebuildAnnotationCache();
-    }
-
-    private void rebuildAnnotationCache() {
-        List<String> headers = dataHeaders;
-        if (headers == null || headers.isEmpty()) {
-            headers = (deduplicatedData != null && !deduplicatedData.isEmpty()) ? deduplicatedData.get(0) : null;
-        }
-        adoptOrRebuildAnnotationCache(headers);
-    }
-
     /**
      * 建表后接入标注缓存：
      * 1) 预构建已完成且版本匹配 → EDT 直接整体替换（mode=reused-prebuilt）；
@@ -1891,45 +1878,6 @@ public class SummaryFlowPanel extends JPanel {
         summaryFlowTable.clearSelection(); // 先清除旧选中，再应用筛选和滚动
         applySummaryFilter(); // 内部会调用 scrollToSummaryTargetRow() 滚动回目标行并重新选中
         summaryFlowTable.repaint();
-    }
-
-
-    /**
-     * 创建图例项：色块 + 文字标签
-     */
-    private JPanel createLegendItem(Color color, String text) {
-        JPanel item = new JPanel(new FlowLayout(FlowLayout.LEFT, 4, 0));
-        item.setOpaque(false);
-        JLabel colorBox = new JLabel("  ") {
-            @Override
-            protected void paintComponent(java.awt.Graphics g) {
-                g.setColor(color);
-                g.fillRect(0, 0, getWidth(), getHeight());
-                g.setColor(UIConstants.DIVIDER_DARK);
-                g.drawRect(0, 0, getWidth() - 1, getHeight() - 1);
-            }
-        };
-        colorBox.setPreferredSize(new Dimension(16, 12));
-        colorBox.setOpaque(true);
-        item.add(colorBox);
-        JLabel label = new JLabel(text);
-        label.setFont(LABEL_FONT);
-        label.setForeground(TEXT_SECONDARY);
-        item.add(label);
-        return item;
-    }
-
-    /**
-     * 创建文字色样图例项：彩色加粗文字
-     */
-    private JPanel createTextLegendItem(Color color, String text) {
-        JPanel item = new JPanel(new FlowLayout(FlowLayout.LEFT, 4, 0));
-        item.setOpaque(false);
-        JLabel label = new JLabel(text);
-        label.setFont(SMALL_BOLD_FONT);
-        label.setForeground(color);
-        item.add(label);
-        return item;
     }
 
     /**

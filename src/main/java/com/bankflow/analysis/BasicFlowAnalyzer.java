@@ -71,9 +71,6 @@ public class BasicFlowAnalyzer implements BankFlowAnalyzer {
     // 常量定义，避免魔法字符串
     private static final String DIRECTION_IN = "进";
     private static final String DIRECTION_OUT = "出";
-    private static final String CASH_FLAG_YES = "是";
-    private static final String CASH_TYPE_DEPOSIT = "存现";
-    private static final String CASH_TYPE_WITHDRAW = "取现";
 
     // BigDecimal 常量
     private static final BigDecimal ZERO = BigDecimal.ZERO;
