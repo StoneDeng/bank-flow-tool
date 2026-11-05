@@ -687,11 +687,12 @@ public class CollisionAnalysisTab extends JPanel {
         content.repaint();
 
         JScrollPane scroll = createStyledScrollPane(content);
-        scroll.setPreferredSize(new Dimension(880, 660));
+        // 加宽至 940：涉及主体表 7 列在 13pt 下合计约 880px，原 880 宽的视口只剩约 835px，时间跨度列会被压窄
+        scroll.setPreferredSize(new Dimension(940, 660));
 
         // 统一弹窗风格：MODELESS 详情 + 大尺寸桶（上限跟随 scroll preferredSize）
         DialogStyle.detail(this, "交集点全局视角 · " + cp.getPersonName())
-                .customSize(600, 900, 400, 720)
+                .customSize(600, 960, 400, 720)
                 .content(scroll)
                 .open();
     }
@@ -1335,10 +1336,12 @@ public class CollisionAnalysisTab extends JPanel {
         }
 
         JTable table = buildTable(tableData, cols);
-        // 全列自适应：金额/日期列限宽防拉宽，富余空间优先给"主体"列（长名称）
+        // 全列自适应：列宽按 13pt 单元格实测内容宽设定（含单元格左右 12px 内边距）
+        // 时间跨度 "yyyy-MM-dd ~ yyyy-MM-dd" 实测 170px + 24px 内边距 = 194px，故给 200px 且上限 240px
+        // 主体列不设上限，长名称由富余空间继续撑开；金额/笔数/占比列仍限宽防拉宽
         table.setAutoResizeMode(JTable.AUTO_RESIZE_ALL_COLUMNS);
-        int[] prefWidths = {150, 85, 75, 75, 145, 100, 85};
-        int[] maxWidths = {-1, 95, 95, 95, 165, 110, -1};
+        int[] prefWidths = {200, 80, 90, 90, 200, 110, 110};
+        int[] maxWidths = {-1, 105, 115, 115, 240, 130, -1};
         for (int i = 0; i < prefWidths.length; i++) {
             javax.swing.table.TableColumn col = table.getColumnModel().getColumn(i);
             col.setPreferredWidth(prefWidths[i]);
