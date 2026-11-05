@@ -32,8 +32,8 @@ public final class AppTheme {
         UIManager.put("Button.font", baseFont);
         UIManager.put("TextField.font", baseFont);
         UIManager.put("TextArea.font", UIConstants.CHINESE_FONT.deriveFont(Font.PLAIN, 12f));
-        UIManager.put("Table.font", UIConstants.LABEL_FONT);
-        UIManager.put("TableHeader.font", UIConstants.BODY_BOLD_FONT);
+        UIManager.put("Table.font", UIConstants.TABLE_BODY_FONT);
+        UIManager.put("TableHeader.font", UIConstants.TABLE_HEADER_FONT);
         UIManager.put("List.font", baseFont);
         UIManager.put("ComboBox.font", baseFont);
         UIManager.put("CheckBox.font", baseFont);

@@ -246,7 +246,7 @@ public final class UIComponents {
      */
     public static void styleTable(JTable table) {
         table.setRowHeight(UIConstants.TABLE_ROW_HEIGHT);
-        table.setFont(UIConstants.LABEL_FONT);
+        table.setFont(UIConstants.TABLE_BODY_FONT);
         table.setForeground(UIConstants.TEXT_PRIMARY);
         table.setSelectionBackground(UIConstants.TABLE_SELECTED_BG);
         table.setSelectionForeground(UIConstants.TEXT_PRIMARY);
@@ -270,7 +270,7 @@ public final class UIComponents {
     public static class ModernHeaderRenderer extends DefaultTableCellRenderer {
         public ModernHeaderRenderer() {
             setOpaque(true);
-            setFont(UIConstants.CHINESE_FONT.deriveFont(Font.BOLD, 13f));
+            setFont(UIConstants.TABLE_HEADER_FONT);
             setForeground(UIConstants.TABLE_HEADER_FG);
             setBackground(UIConstants.TABLE_HEADER_BG);
             setBorder(BorderFactory.createCompoundBorder(
@@ -291,7 +291,7 @@ public final class UIComponents {
     public static class ZebraCellRenderer extends DefaultTableCellRenderer {
         public ZebraCellRenderer() {
             setOpaque(true);
-            setFont(UIConstants.LABEL_FONT);
+            setFont(UIConstants.TABLE_BODY_FONT);
             setBorder(new EmptyBorder(0, 12, 0, 12));
         }
 
@@ -334,15 +334,15 @@ public final class UIComponents {
             String rowRisk = riskColumn >= 0 ? (String) table.getValueAt(row, riskColumn) : null;
             TabUIHelper.applyRiskRowStyle(this, rowRisk, isSelected);
             if (column == riskColumn) {
-                if (rowRisk != null && !rowRisk.isEmpty()) setFont(UIConstants.BODY_BOLD_FONT);
+                if (rowRisk != null && !rowRisk.isEmpty()) setFont(UIConstants.TABLE_BOLD_FONT);
             } else if (column == directionColumn) {
                 String dc = (value != null) ? value.toString().trim() : "";
                 if (dc.contains("进")) {
                     setForeground(UIConstants.SUCCESS_COLOR);
-                    setFont(UIConstants.BODY_BOLD_FONT);
+                    setFont(UIConstants.TABLE_BOLD_FONT);
                 } else if (dc.contains("出")) {
                     setForeground(UIConstants.DANGER_COLOR);
-                    setFont(UIConstants.BODY_BOLD_FONT);
+                    setFont(UIConstants.TABLE_BOLD_FONT);
                 }
             }
             setBorder(BorderFactory.createEmptyBorder(5, 12, 5, 12));

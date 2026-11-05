@@ -318,13 +318,13 @@ public class PersonCrossDialog extends JDialog {
     private JTable createStyledTable(DefaultTableModel model) {
         JTable table = new JTable(model);
         // 对齐汇总流水表样式：同字体（13pt）、同行高、同表头规格、横线网格
-        table.setFont(LABEL_FONT);
+        table.setFont(UIConstants.TABLE_BODY_FONT);
         table.setRowHeight(UIConstants.TABLE_ROW_HEIGHT);
         table.setSelectionMode(ListSelectionModel.SINGLE_SELECTION);
         table.setGridColor(UIConstants.BORDER_LIGHT);
         table.setAutoCreateRowSorter(true);
         javax.swing.table.JTableHeader header = table.getTableHeader();
-        header.setFont(BODY_BOLD_FONT);
+        header.setFont(UIConstants.TABLE_HEADER_FONT);
         header.setBackground(UIConstants.TABLE_HEADER_BG);
         header.setForeground(UIConstants.TABLE_HEADER_FG);
         header.setReorderingAllowed(false);

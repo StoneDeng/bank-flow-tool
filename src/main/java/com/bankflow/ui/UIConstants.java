@@ -169,6 +169,13 @@ public final class UIConstants {
     public static final Font SMALL_BOLD_FONT = new Font(CHINESE_FONT.getName(), Font.BOLD, 12); // 表格/标签强调
     public static final Font LABEL_FONT    = new Font(CHINESE_FONT.getName(), Font.PLAIN, 13);  // 常规文字
     public static final Font BODY_BOLD_FONT = new Font(CHINESE_FONT.getName(), Font.BOLD, 13);
+
+    // ===================== 表格专用字号（与标签/按钮令牌解耦） =====================
+    // 表格字号单独成套：以后只调表格字号时，不会连带改掉标签、按钮、复选框、文本域、JList 的字号。
+    // 表内单元格字号一律引用下列三个常量，禁止再写 13f / LABEL_FONT / BODY_BOLD_FONT。
+    public static final Font TABLE_BODY_FONT   = new Font(CHINESE_FONT.getName(), Font.PLAIN, 13); // 表格正文
+    public static final Font TABLE_HEADER_FONT = new Font(CHINESE_FONT.getName(), Font.BOLD, 13);  // 表格表头（浅灰底）
+    public static final Font TABLE_BOLD_FONT   = new Font(CHINESE_FONT.getName(), Font.BOLD, 13);  // 表格正文加粗（金额/方向/风险等级列）
     public static final Font LARGE_FONT    = new Font(CHINESE_FONT.getName(), Font.PLAIN, 14);  // 大号正文 / 页签
     public static final Font SUBTITLE_FONT = new Font(CHINESE_FONT.getName(), Font.BOLD, 14);  // 卡片标题
     public static final Font TITLE_FONT    = new Font(CHINESE_FONT.getName(), Font.BOLD, 16);  // 区块标题

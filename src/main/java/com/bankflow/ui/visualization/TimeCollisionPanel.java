@@ -463,13 +463,13 @@ public class TimeCollisionPanel extends JPanel {
     }
 
     private void styleTable(JTable t) {
-        t.setFont(UIConstants.LABEL_FONT);
+        t.setFont(UIConstants.TABLE_BODY_FONT);
         t.setRowHeight(UIConstants.TABLE_ROW_HEIGHT);
         t.setShowGrid(false);
         t.setIntercellSpacing(new Dimension(0, 0));
         t.setFillsViewportHeight(true);
         t.setAutoCreateRowSorter(true);
-        t.getTableHeader().setFont(UIConstants.BODY_BOLD_FONT);
+        t.getTableHeader().setFont(UIConstants.TABLE_HEADER_FONT);
         t.getTableHeader().setBackground(UIConstants.TABLE_HEADER_BG);
         t.getTableHeader().setForeground(UIConstants.TABLE_HEADER_FG);
         t.getTableHeader().setPreferredSize(new Dimension(t.getTableHeader().getPreferredSize().width, UIConstants.TABLE_HEADER_HEIGHT));
@@ -482,12 +482,12 @@ public class TimeCollisionPanel extends JPanel {
     }
 
     private void styleTenureTable(JTable t) {
-        t.setFont(UIConstants.LABEL_FONT);
+        t.setFont(UIConstants.TABLE_BODY_FONT);
         t.setRowHeight(UIConstants.TABLE_ROW_HEIGHT);
         t.setShowGrid(false);
         t.setIntercellSpacing(new Dimension(0, 0));
         t.setFillsViewportHeight(true);
-        t.getTableHeader().setFont(UIConstants.BODY_BOLD_FONT);
+        t.getTableHeader().setFont(UIConstants.TABLE_HEADER_FONT);
         t.getTableHeader().setBackground(UIConstants.TABLE_HEADER_BG);
         t.getTableHeader().setForeground(UIConstants.TABLE_HEADER_FG);
         t.getTableHeader().setPreferredSize(new Dimension(t.getTableHeader().getPreferredSize().width, UIConstants.TABLE_HEADER_HEIGHT));
@@ -589,9 +589,9 @@ public class TimeCollisionPanel extends JPanel {
                 if (item != null && col == 0) {
                     fg = item.getSeverity() >= 3 ? UIConstants.RISK_SEVERE_FG
                             : item.getSeverity() == 2 ? UIConstants.RISK_HIGH_FG : UIConstants.RISK_MID_FG;
-                    setFont(UIConstants.BODY_BOLD_FONT);
+                    setFont(UIConstants.TABLE_BOLD_FONT);
                 } else {
-                    setFont(UIConstants.LABEL_FONT);
+                    setFont(UIConstants.TABLE_BODY_FONT);
                 }
             }
             setForeground(fg);

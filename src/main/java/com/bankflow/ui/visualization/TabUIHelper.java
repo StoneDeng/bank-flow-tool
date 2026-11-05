@@ -169,7 +169,7 @@ public final class TabUIHelper {
         };
 
         JTable table = new JTable(tableModel);
-        table.setFont(LABEL_FONT);
+        table.setFont(UIConstants.TABLE_BODY_FONT);
         table.setRowHeight(UIConstants.TABLE_ROW_HEIGHT);
         table.setAutoResizeMode(JTable.AUTO_RESIZE_ALL_COLUMNS);
         table.setShowGrid(false);
@@ -177,7 +177,7 @@ public final class TabUIHelper {
         table.setSelectionMode(ListSelectionModel.SINGLE_SELECTION);
 
         JTableHeader header = table.getTableHeader();
-        header.setFont(BODY_BOLD_FONT);
+        header.setFont(UIConstants.TABLE_HEADER_FONT);
         header.setBackground(TABLE_HEADER_BG);
         header.setForeground(TABLE_HEADER_FG);
         header.setReorderingAllowed(false);
