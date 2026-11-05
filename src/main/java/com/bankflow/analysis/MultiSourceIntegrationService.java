@@ -37,6 +37,12 @@ public class MultiSourceIntegrationService {
     private final AnalysisResultStore resultStore;
     private List<File> caseDirs;
 
+    /**
+     * 单次扫描（人物+关系）产出的多源人物，供紧接着的 scanAllPersons 复用。
+     * 一次性消费：用完置空，避免跨分析轮次复用陈旧数据。
+     */
+    private List<PersonInfo> pendingCombinedPersons;
+
     public MultiSourceIntegrationService(AnalysisResultStore resultStore) {
         this.resultStore = resultStore;
     }
@@ -81,16 +87,24 @@ public class MultiSourceIntegrationService {
         listener.onProgress(38, "扫描多源数据关系...");
         listener.onLog("开始多源数据关系扫描...\n");
 
+        // 新一轮分析开始：清空单次解析缓存，避免复用上一轮已被合并修改过的对象
+        BusinessRegistrationParser.clearCache();
+        com.bankflow.io.multisource.TaxInfoParser.clearCache();
+
         try {
             CaseScanner scanner = new CaseScanner();
             List<RelationshipInfo> relationships = new ArrayList<>();
+            List<PersonInfo> persons = new ArrayList<>();
             for (File caseRoot : dirs) {
                 if (!caseRoot.isDirectory()) continue;
                 Set<String> excludeDirs = buildBankFlowExcludeDirs(caseRoot);
-                List<RelationshipInfo> part = scanner.scanRelationships(caseRoot, excludeDirs);
-                listener.onLog("  批次 " + caseRoot.getName() + "：" + part.size() + " 条关系\n");
-                relationships.addAll(part);
+                CaseScanner.ScanResult part = scanner.scanBoth(caseRoot, excludeDirs);
+                listener.onLog("  批次 " + caseRoot.getName() + "：" + part.relationships.size()
+                        + " 条关系、" + part.persons.size() + " 人\n");
+                relationships.addAll(part.relationships);
+                persons.addAll(part.persons);
             }
+            pendingCombinedPersons = persons;
             resultStore.setMultiSourceRelationships(relationships);
 
             if (!relationships.isEmpty()) {
@@ -130,31 +144,38 @@ public class MultiSourceIntegrationService {
 
             List<File> dirs = getEffectiveCaseDirs();
             if (!dirs.isEmpty()) {
-                CaseScanner scanner = new CaseScanner();
+                List<PersonInfo> multiSourcePersons;
+                if (pendingCombinedPersons != null) {
+                    multiSourcePersons = pendingCombinedPersons;
+                    pendingCombinedPersons = null;
+                    listener.onLog("  复用单次扫描的多源人物：" + multiSourcePersons.size() + " 人\n");
+                } else {
+                    CaseScanner scanner = new CaseScanner();
+                    multiSourcePersons = new ArrayList<>();
+                    for (File caseRoot : dirs) {
+                        if (!caseRoot.isDirectory()) continue;
+                        Set<String> excludeDirs = buildBankFlowExcludeDirs(caseRoot);
+                        multiSourcePersons.addAll(scanner.scanExcluding(caseRoot, excludeDirs));
+                    }
+                }
 
-                for (File caseRoot : dirs) {
-                    if (!caseRoot.isDirectory()) continue;
-                    Set<String> excludeDirs = buildBankFlowExcludeDirs(caseRoot);
-
-                    List<PersonInfo> multiSourcePersons = scanner.scanExcluding(caseRoot, excludeDirs);
-                    for (PersonInfo p : multiSourcePersons) {
-                        PersonInfo existing = personMap.get(p.getName());
-                        if (existing != null) {
-                            existing.merge(p);
-                            continue;
-                        }
-                        String key;
-                        if (p.getIdCard() != null && !p.getIdCard().isEmpty()) {
-                            key = "ID:" + p.getIdCard();
-                        } else {
-                            key = "NAME:" + p.getName();
-                        }
-                        existing = personMap.get(key);
-                        if (existing != null) {
-                            existing.merge(p);
-                        } else {
-                            personMap.put(key, p);
-                        }
+                for (PersonInfo p : multiSourcePersons) {
+                    PersonInfo existing = personMap.get(p.getName());
+                    if (existing != null) {
+                        existing.merge(p);
+                        continue;
+                    }
+                    String key;
+                    if (p.getIdCard() != null && !p.getIdCard().isEmpty()) {
+                        key = "ID:" + p.getIdCard();
+                    } else {
+                        key = "NAME:" + p.getName();
+                    }
+                    existing = personMap.get(key);
+                    if (existing != null) {
+                        existing.merge(p);
+                    } else {
+                        personMap.put(key, p);
                     }
                 }
                 listener.onLog("  多源数据补充后总计：" + personMap.size() + " 人\n");

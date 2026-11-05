@@ -52,9 +52,27 @@ public class CreditReportParser implements DataSourceParser {
 
     @Override
     public List<PersonInfo> parse(File directory) {
+        return new ArrayList<>(parseAll(directory).getPersons());
+    }
+
+    /**
+     * 提取关系：配偶关系 + 任职关系
+     */
+    public List<RelationshipInfo> parseAllRelationships(File directory) {
+        return new ArrayList<>(parseAll(directory).getRelationships());
+    }
+
+    @Override
+    public List<RelationshipInfo> parseRelationships(File directory) {
+        return parseAllRelationships(directory);
+    }
+
+    @Override
+    public DataSourceParser.ParseResult parseAll(File directory) {
         List<PersonInfo> persons = new ArrayList<>();
-        File[] files = directory.listFiles((dir, name) -> name.endsWith(".xlsx") || name.endsWith(".xls"));
-        if (files == null || files.length == 0) return persons;
+        List<RelationshipInfo> relationships = new ArrayList<>();
+        File[] files = directory.listFiles((d, name) -> name.endsWith(".xlsx") || name.endsWith(".xls"));
+        if (files == null) return new DataSourceParser.ParseResult(persons, relationships);
 
         for (File file : files) {
             try {
@@ -70,55 +88,36 @@ public class CreditReportParser implements DataSourceParser {
                     if (parts.length > 1) subjectIdCard = parts[1].trim();
                 }
 
-                if (!subjectName.isEmpty()) {
-                    PersonInfo subject = new PersonInfo(subjectName, subjectIdCard);
-                    subject.addDataSource(getDataSourceName());
+                // 每个文件只打开一次：人物属性与关系一起产出
+                try (FileInputStream fis = new FileInputStream(file);
+                     Workbook wb = new XSSFWorkbook(fis)) {
+                    if (!subjectName.isEmpty()) {
+                        try {
+                            PersonInfo subject = new PersonInfo(subjectName, subjectIdCard);
+                            subject.addDataSource(getDataSourceName());
+                            // 解析征信Excel，补充身份、配偶、职业信息
+                            parseCreditReport(wb, subject, subjectName);
+                            persons.add(subject);
+                        } catch (Exception e) {
+                            log.warning("[征信] 解析文件失败: " + file.getName() + " - " + e.getMessage());
+                        }
 
-                    // 解析征信Excel，补充身份、配偶、职业信息
-                    parseCreditReport(file, subject, subjectName);
-                    persons.add(subject);
+                        try {
+                            List<RelationshipInfo> rels = parseRelationshipsFromReport(wb, subjectName);
+                            relationships.addAll(rels);
+                            log.info("[征信] " + subjectName + " → 提取 " + rels.size()
+                                    + " 条关系 (来自: " + file.getName() + ")");
+                        } catch (Exception e) {
+                            log.warning("[征信] 关系提取失败: " + file.getName() + " - " + e.getMessage());
+                        }
+                    }
                 }
             } catch (Exception e) {
                 log.warning("[征信] 解析文件失败: " + file.getName() + " - " + e.getMessage());
             }
         }
 
-        return persons;
-    }
-
-    /**
-     * 提取关系：配偶关系 + 任职关系
-     */
-    public List<RelationshipInfo> parseAllRelationships(File directory) {
-        List<RelationshipInfo> relationships = new ArrayList<>();
-        if (directory == null || !directory.isDirectory()) return relationships;
-
-        File[] files = directory.listFiles((dir, name) -> name.endsWith(".xlsx") || name.endsWith(".xls"));
-        if (files == null) return relationships;
-
-        for (File file : files) {
-            String fileName = file.getName().replaceAll("\\.(xlsx|xls)$", "");
-            Matcher m = FILE_NAME_PATTERN.matcher(fileName);
-            String subjectName = "";
-            if (m.matches()) {
-                subjectName = m.group(1).trim();
-            } else {
-                String[] parts = fileName.split("_", 3);
-                if (parts.length > 0) subjectName = parts[0].trim();
-            }
-            if (subjectName.isEmpty()) continue;
-
-            try {
-                List<RelationshipInfo> rels = parseRelationshipsFromReport(file, subjectName);
-                relationships.addAll(rels);
-                log.info("[征信] " + subjectName + " → 提取 " + rels.size() + " 条关系 (来自: " + file.getName() + ")");
-            } catch (Exception e) {
-                log.warning("[征信] 关系提取失败: " + file.getName() + " - " + e.getMessage());
-            }
-        }
-
-        log.info("[征信] 关系提取完成: " + relationships.size() + " 条");
-        return relationships;
+        return new DataSourceParser.ParseResult(persons, relationships);
     }
 
     // ==================== 征信报告解析 ====================
@@ -156,10 +155,7 @@ public class CreditReportParser implements DataSourceParser {
     /**
      * 解析征信报告，补充PersonInfo的身份/配偶/职业属性
      */
-    private void parseCreditReport(File file, PersonInfo subject, String subjectName) throws Exception {
-        try (FileInputStream fis = new FileInputStream(file);
-             Workbook wb = new XSSFWorkbook(fis)) {
-
+    private void parseCreditReport(Workbook wb, PersonInfo subject, String subjectName) throws Exception {
             // 0. 报告头（提取姓名、身份证号作为兜底）
             parseReportHeader(wb, subject);
 
@@ -174,7 +170,6 @@ public class CreditReportParser implements DataSourceParser {
 
             // 4. 信贷概要（贷款/信用卡/担保/逾期/大额贷款）
             parseCreditSummary(wb, subject);
-        }
     }
 
     /**
@@ -880,11 +875,8 @@ public class CreditReportParser implements DataSourceParser {
     /**
      * 从征信报告提取关系（配偶关系 + 任职关系）
      */
-    private List<RelationshipInfo> parseRelationshipsFromReport(File file, String subjectName) throws Exception {
+    private List<RelationshipInfo> parseRelationshipsFromReport(Workbook wb, String subjectName) throws Exception {
         List<RelationshipInfo> rels = new ArrayList<>();
-
-        try (FileInputStream fis = new FileInputStream(file);
-             Workbook wb = new XSSFWorkbook(fis)) {
 
             // 1. 配偶关系
             Sheet marriageSheet = findSheet(wb, "婚姻信息");
@@ -899,7 +891,6 @@ public class CreditReportParser implements DataSourceParser {
                 List<RelationshipInfo> employerRels = parseEmployerRelationships(occupationSheet, subjectName);
                 rels.addAll(employerRels);
             }
-        }
 
         return rels;
     }

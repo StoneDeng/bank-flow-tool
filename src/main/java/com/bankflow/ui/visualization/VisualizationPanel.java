@@ -346,7 +346,10 @@ public class VisualizationPanel extends JPanel {
         pendingConcentrationRate = concentrationRate;
         pendingRiskAssessment = riskAssessment; pendingTargetPerson = targetPerson;
         // 收支缺口始终分析左侧目标人员（不随家庭资产页签的成员列表选择变化）
+        long faSubjectT0 = System.nanoTime();
         familyAssetTab.setAnalysisSubject(targetPerson);
+        com.bankflow.util.TimingLogger.record("click.charts.familyAsset",
+                (System.nanoTime() - faSubjectT0) / 1_000_000, "target=" + targetPerson);
         // 将目标人员传递给碰撞分析页签，用于筛选碰撞明细
         getCollisionTab().setTargetPersonFilter(targetPerson);
         pendingIncomeStatsMap = incomeStatsMap; pendingExpenseStatsMap = expenseStatsMap;
@@ -363,7 +366,12 @@ public class VisualizationPanel extends JPanel {
         mainTabDataVersion++;
 
         // 碰撞分析是全局数据，加载完线索数据后立即设置深度分析数据
+        long collT0 = System.nanoTime();
         updateCollisionAnalysisTab();
+        com.bankflow.util.TimingLogger.record("click.charts.collision",
+                (System.nanoTime() - collT0) / 1_000_000,
+                "globalRows=" + (pendingGlobalTransactions == null ? 0 : pendingGlobalTransactions.size())
+                        + " target=" + pendingTargetPerson);
 
         // 企业主体：数据一到就在后台把「资金爆发」的上下游链路算好，
         // 打开企业画像时直接可看，不用再等一次计算
@@ -377,7 +385,12 @@ public class VisualizationPanel extends JPanel {
         cardLayout.show(cardHost, CARD_TABS);
 
         // 只刷新当前可见的页签
+        long refreshT0 = System.nanoTime();
         refreshVisibleTab();
+        com.bankflow.util.TimingLogger.record("click.charts.refresh",
+                (System.nanoTime() - refreshT0) / 1_000_000,
+                "tab=" + (tabbedPane.getSelectedIndex() >= 0
+                        ? tabbedPane.getTitleAt(tabbedPane.getSelectedIndex()) : "-"));
     }
 
     /**
@@ -516,7 +529,12 @@ public class VisualizationPanel extends JPanel {
         // 履历时间轴按身份证号绑定同名账户
         familyAssetTab.setBankAccountInfoMap(pendingBankAccountInfoMap);
         // 推送履历时间轴叠加所需的异常上下文（目标人员 + 其异常交易）
+        long resumeT0 = System.nanoTime();
         familyAssetTab.setResumeAnomalyContext(pendingTargetPerson, pendingAnomalyTransactions);
+        com.bankflow.util.TimingLogger.record("click.familyAsset.resumeTimeline",
+                (System.nanoTime() - resumeT0) / 1_000_000,
+                "target=" + pendingTargetPerson + " anomalies="
+                        + (pendingAnomalyTransactions == null ? 0 : pendingAnomalyTransactions.size()));
         // 页签重新激活时同步收支缺口的分析主体（=左侧目标人员）
         familyAssetTab.setAnalysisSubject(pendingTargetPerson);
     }
@@ -683,7 +701,13 @@ public class VisualizationPanel extends JPanel {
         if (pendingTransactions != null) {
             familyAssetTab.setTransactions(pendingTransactions);
         }
+        long faT0 = System.nanoTime();
         familyAssetTab.updateFamilyAssetPanel(subjectList, filteredProps, filteredVehs, familyRels, taxIncomes);
+        com.bankflow.util.TimingLogger.record("click.familyAsset.setSubject",
+                (System.nanoTime() - faT0) / 1_000_000,
+                "subjects=" + (subjectList == null ? 0 : subjectList.size())
+                        + " props=" + (filteredProps == null ? 0 : filteredProps.size())
+                        + " vehs=" + (filteredVehs == null ? 0 : filteredVehs.size()));
     }
 
     /**

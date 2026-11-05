@@ -267,6 +267,16 @@ public class TellerCollisionTab extends JPanel {
     }
 
     private void startBuild(final List<TransactionRecord> records) {
+        int rows = records == null ? 0 : records.size();
+        boolean cancelRestart = worker != null && !worker.isDone();
+        if (cancelRestart) {
+            com.bankflow.util.TimingLogger.record("click.teller.build", 0,
+                    "action=cancel-and-restart rows=" + rows);
+        } else {
+            com.bankflow.util.TimingLogger.record("click.teller.build", 0,
+                    "action=start rows=" + rows);
+        }
+        com.bankflow.util.TimingLogger.start("click.teller.build");
         if (worker != null && !worker.isDone()) {
             worker.cancel(true);
         }
@@ -280,6 +290,7 @@ public class TellerCollisionTab extends JPanel {
         worker = new SwingWorker<Map<String, Map<String, List<TransactionRecord>>>, Void>() {
             @Override
             protected Map<String, Map<String, List<TransactionRecord>>> doInBackground() {
+                long scanT0 = System.nanoTime();
                 Map<String, Map<String, List<TransactionRecord>>> idx = new HashMap<>();
                 Map<String, String> names = new HashMap<>();
                 int seen = 0;
@@ -299,7 +310,14 @@ public class TellerCollisionTab extends JPanel {
                             .add(r);
                     names.putIfAbsent(personKey, rawName);
                 }
-                if (isCancelled()) return null;
+                if (isCancelled()) {
+                    com.bankflow.util.TimingLogger.record("click.teller.scan",
+                            (System.nanoTime() - scanT0) / 1_000_000, "action=cancelled");
+                    return null;
+                }
+                com.bankflow.util.TimingLogger.record("click.teller.scan",
+                        (System.nanoTime() - scanT0) / 1_000_000,
+                        "rows=" + rows + " groups=" + idx.size() + " names=" + names.size());
                 synchronized (TellerCollisionTab.this) {
                     displayNames = names;
                 }
@@ -308,12 +326,16 @@ public class TellerCollisionTab extends JPanel {
 
             @Override
             protected void done() {
-                if (isCancelled()) return;
+                if (isCancelled()) {
+                    com.bankflow.util.TimingLogger.record("click.teller.build", 0, "action=abandoned");
+                    return;
+                }
                 try {
                     index = get();
                     buildError = null;
                 } catch (java.util.concurrent.CancellationException ce) {
                     // 已被新的分析任务取代，不属于构建失败
+                    com.bankflow.util.TimingLogger.record("click.teller.build", 0, "action=superseded");
                     return;
                 } catch (Exception e) {
                     // 构建异常不能吞掉：记录原因并记日志，避免界面误报「数据不含柜员号字段」
@@ -325,12 +347,16 @@ public class TellerCollisionTab extends JPanel {
                 }
                 indexSource = records;
                 renderRows();
+                com.bankflow.util.TimingLogger.stop("click.teller.build",
+                        "action=done rows=" + collisionModel.getRowCount()
+                                + " groups=" + (index == null ? 0 : index.size()));
             }
         };
         worker.execute();
     }
 
     private void renderRows() {
+        long renderT0 = System.nanoTime();
         collisionModel.setRowCount(0);
         detailModel.setRowCount(0);
         rowKeys.clear();
@@ -461,6 +487,12 @@ public class TellerCollisionTab extends JPanel {
                     + (sameDayHitGroups > 0 ? " / 同日存取 " + sameDayHitGroups + " 组（已标红）" : ""));
             setHint("");
         }
+        com.bankflow.util.TimingLogger.record("click.teller.render",
+                (System.nanoTime() - renderT0) / 1_000_000,
+                "rows=" + collisionModel.getRowCount() + " targetGroups=" + targetTellerGroups
+                        + " collisionGroups=" + collisionGroups + " sameDay=" + sameDayHitGroups
+                        + " indexGroups=" + (index == null ? 0 : index.size())
+                        + " target=" + targetPerson);
     }
 
     private void showDetailForSelectedRow() {

@@ -1,6 +1,7 @@
 package com.bankflow.io.multisource;
 
 import com.bankflow.model.CompanyAffiliation;
+import com.bankflow.model.CompanyRegistration;
 import com.bankflow.model.PersonInfo;
 import com.bankflow.model.RelationshipInfo;
 import com.bankflow.util.BankFlowLogger;
@@ -43,88 +44,200 @@ public class BusinessRegistrationParser implements DataSourceParser {
 
     @Override
     public List<PersonInfo> parse(File directory) {
-        List<PersonInfo> persons = new ArrayList<>();
-        File[] files = directory.listFiles((dir, name) -> name.endsWith(".xlsx") || name.endsWith(".xls"));
-        if (files == null || files.length == 0) return persons;
-
-        for (File file : files) {
-            try {
-                // 从文件名提取主体人
-                String fileName = file.getName().replaceAll("\\.(xlsx|xls)$", "");
-                Matcher m = FILE_NAME_PATTERN.matcher(fileName);
-                String subjectName = "", subjectIdCard = "";
-                if (m.matches()) {
-                    subjectName = m.group(1).trim();
-                    subjectIdCard = m.group(2).trim();
-                } else {
-                    String[] parts = fileName.split("_", 3);
-                    if (parts.length > 0) subjectName = parts[0].trim();
-                    if (parts.length > 1) subjectIdCard = parts[1].trim();
-                }
-
-                if (!subjectName.isEmpty()) {
-                    PersonInfo subject = new PersonInfo(subjectName, subjectIdCard);
-                    subject.addDataSource(getDataSourceName());
-                    // 从"企业基本信息"Sheet提取企业住所
-                    extractEnterpriseAddresses(file, subject, subjectName);
-                    persons.add(subject);
-                }
-
-                // 从企业登记信息文件提取其他关联人员
-                List<PersonInfo> relatedPersons = parseRelatedPersons(file, subjectName);
-                persons.addAll(relatedPersons);
-                log.info("[市场监管] " + subjectName + " → 关联人员 " + relatedPersons.size() + " 人 (来自: " + file.getName() + ")");
-
-            } catch (Exception e) {
-                log.warning("[市场监管] 解析文件失败: " + file.getName() + " - " + e.getMessage());
-            }
-        }
-
-        return persons;
+        return new ArrayList<>(parseBundle(directory).persons);
     }
 
     /**
      * 提取关系：企业任职关系 + 共同投资关系
      */
     public List<RelationshipInfo> parseAllRelationships(File directory) {
-        List<RelationshipInfo> relationships = new ArrayList<>();
-        if (directory == null || !directory.isDirectory()) return relationships;
+        return new ArrayList<>(parseBundle(directory).relationships);
+    }
 
-        File[] files = directory.listFiles((dir, name) -> name.endsWith(".xlsx") || name.endsWith(".xls"));
-        if (files == null) return relationships;
+    @Override
+    public List<RelationshipInfo> parseRelationships(File directory) {
+        return parseAllRelationships(directory);
+    }
+
+    @Override
+    public DataSourceParser.ParseResult parseAll(File directory) {
+        ParseBundle bundle = parseBundle(directory);
+        return new DataSourceParser.ParseResult(
+                new ArrayList<>(bundle.persons), new ArrayList<>(bundle.relationships));
+    }
+
+    /**
+     * 单次解析结果：同一批文件只打开一次，各入口按需取用。
+     * 各列表的产出顺序与原方法逐个调用时一致。
+     */
+    public static final class ParseBundle {
+        public final List<PersonInfo> persons = new ArrayList<>();
+        public final List<RelationshipInfo> relationships = new ArrayList<>();
+        public final List<CompanyAffiliation> affiliations = new ArrayList<>();
+        public final List<CompanyAffiliation> corporateShareholders = new ArrayList<>();
+        public final Map<String, CompanyRegistration> registrations = new LinkedHashMap<>();
+    }
+
+    private static final class CachedBundle {
+        private final String fingerprint;
+        private final ParseBundle bundle;
+
+        private CachedBundle(String fingerprint, ParseBundle bundle) {
+            this.fingerprint = fingerprint;
+            this.bundle = bundle;
+        }
+    }
+
+    /**
+     * 目录级缓存：key = 绝对路径，value = 文件指纹 + 单次解析结果。
+     * 文件指纹（名称/大小/修改时间）变化时重新解析，避免拿到过期数据。
+     */
+    private static final int CACHE_MAX = 8;
+    private static final Map<String, CachedBundle> CACHE =
+            Collections.synchronizedMap(new LinkedHashMap<String, CachedBundle>(16, 0.75f, true) {
+                @Override
+                protected boolean removeEldestEntry(Map.Entry<String, CachedBundle> eldest) {
+                    return size() > CACHE_MAX;
+                }
+            });
+
+    /** 清空目录缓存：每轮分析开始时调用，避免跨轮次复用已被合并修改过的对象 */
+    public static void clearCache() {
+        synchronized (CACHE) {
+            CACHE.clear();
+        }
+    }
+
+    /**
+     * 一次遍历、每个文件只打开一次，按 Sheet 判断分别产出人物 / 关系 / 人企任职 / 法人股东 / 企业登记。
+     */
+    public ParseBundle parseBundle(File directory) {
+        if (directory == null || !directory.isDirectory()) {
+            return new ParseBundle();
+        }
+        File[] files = listDataFiles(directory);
+        String fingerprint = fingerprint(files);
+        String key = directory.getAbsolutePath();
+
+        synchronized (CACHE) {
+            CachedBundle cached = CACHE.get(key);
+            if (cached != null && cached.fingerprint.equals(fingerprint)) {
+                return cached.bundle;
+            }
+        }
+
+        ParseBundle computed = computeBundle(files);
+        synchronized (CACHE) {
+            CACHE.put(key, new CachedBundle(fingerprint, computed));
+        }
+        return computed;
+    }
+
+    private static File[] listDataFiles(File directory) {
+        File[] files = directory.listFiles((d, name) -> name.endsWith(".xlsx") || name.endsWith(".xls"));
+        return files != null ? files : new File[0];
+    }
+
+    private static String fingerprint(File[] files) {
+        List<String> parts = new ArrayList<>(files.length);
+        for (File f : files) {
+            parts.add(f.getName() + ":" + f.length() + ":" + f.lastModified());
+        }
+        Collections.sort(parts);
+        return String.join("|", parts);
+    }
+
+    private ParseBundle computeBundle(File[] files) {
+        ParseBundle bundle = new ParseBundle();
+        Map<String, CompanyAffiliation> affDedup = new LinkedHashMap<>();
+        Map<String, CompanyAffiliation> corpDedup = new LinkedHashMap<>();
 
         for (File file : files) {
             String fileName = file.getName().replaceAll("\\.(xlsx|xls)$", "");
             Matcher m = FILE_NAME_PATTERN.matcher(fileName);
-            String subjectName = "";
+            String subjectName = "", subjectIdCard = "";
             if (m.matches()) {
                 subjectName = m.group(1).trim();
+                subjectIdCard = m.group(2).trim();
             } else {
                 String[] parts = fileName.split("_", 3);
                 if (parts.length > 0) subjectName = parts[0].trim();
+                if (parts.length > 1) subjectIdCard = parts[1].trim();
             }
-            if (subjectName.isEmpty()) continue;
 
-            try {
-                log.info("[市场监管] 处理文件: " + file.getName() + "，主体: " + subjectName);
+            // 与原 parseAffiliations / parseCompanyShareholders 的文件过滤保持一致：
+            // 仅 .xlsx 且排除 ~$ 临时文件
+            boolean affiliationFile = file.isFile()
+                    && file.getName().toLowerCase().endsWith(".xlsx")
+                    && !file.getName().startsWith("~$");
 
-                // 企业任职关系（从主要人员Sheet）
-                List<RelationshipInfo> dutyRels = parseDutyRelationships(file, subjectName);
-                relationships.addAll(dutyRels);
-                log.info("[市场监管] " + subjectName + " → 企业任职关系 " + dutyRels.size() + " 条");
+            try (FileInputStream fis = new FileInputStream(file);
+                 Workbook workbook = new XSSFWorkbook(fis)) {
 
-                // 共同投资关系（从自然人出资信息Sheet）
-                List<RelationshipInfo> investRels = parseInvestmentRelationships(file, subjectName);
-                relationships.addAll(investRels);
-                log.info("[市场监管] " + subjectName + " → 共同投资关系 " + investRels.size() + " 条");
+                // 原 parse()：主体人 + 关联人员
+                try {
+                    if (!subjectName.isEmpty()) {
+                        PersonInfo subject = new PersonInfo(subjectName, subjectIdCard);
+                        subject.addDataSource(getDataSourceName());
+                        // 从"企业基本信息"Sheet提取企业住所
+                        extractEnterpriseAddresses(workbook, subject, subjectName);
+                        bundle.persons.add(subject);
+                    }
+                    List<PersonInfo> relatedPersons = parseRelatedPersons(workbook, subjectName);
+                    bundle.persons.addAll(relatedPersons);
+                    log.info("[市场监管] " + subjectName + " → 关联人员 " + relatedPersons.size()
+                            + " 人 (来自: " + file.getName() + ")");
+                } catch (Exception e) {
+                    log.warning("[市场监管] 解析文件失败: " + file.getName() + " - " + e.getMessage());
+                }
 
+                // 原 parseAllRelationships()：主体名为空则整个文件跳过
+                if (!subjectName.isEmpty()) {
+                    try {
+                        // 企业任职关系（从主要人员Sheet）
+                        List<RelationshipInfo> dutyRels = parseDutyRelationships(workbook, subjectName);
+                        bundle.relationships.addAll(dutyRels);
+                        // 共同投资关系（从自然人出资信息Sheet）
+                        List<RelationshipInfo> investRels = parseInvestmentRelationships(workbook, subjectName);
+                        bundle.relationships.addAll(investRels);
+                        log.info("[市场监管] " + subjectName + " → 企业任职关系 " + dutyRels.size()
+                                + " 条、共同投资关系 " + investRels.size() + " 条");
+                    } catch (Exception e) {
+                        log.warning("[市场监管] 关系提取失败: " + file.getName() + " - " + e.getMessage());
+                    }
+                }
+
+                if (affiliationFile) {
+                    try {
+                        collectDutyAffiliations(workbook, affDedup);
+                        collectShareholderAffiliations(workbook, affDedup);
+                    } catch (Exception e) {
+                        log.warning("[市场监管] 解析人企任职关系失败: " + file.getName() + " - " + e.getMessage());
+                    }
+                    try {
+                        collectCorporateShareholderAffiliations(workbook, corpDedup);
+                    } catch (Exception e) {
+                        log.warning("[市场监管] 解析法人股东关系失败: " + file.getName() + " - " + e.getMessage());
+                    }
+                }
+
+                // 原 parseCompanyRegistrations()：所有 .xlsx/.xls
+                try {
+                    collectCompanyRegistrations(workbook, bundle.registrations);
+                } catch (Exception e) {
+                    log.warning("[市场监管] 解析统一社会信用代码文件失败: " + file.getName() + " - " + e.getMessage());
+                }
             } catch (Exception e) {
-                log.warning("[市场监管] 关系提取失败: " + file.getName() + " - " + e.getMessage());
+                log.warning("[市场监管] 打开文件失败: " + file.getName() + " - " + e.getMessage());
             }
         }
 
-        log.info("[市场监管] 关系提取完成: " + relationships.size() + " 条");
-        return relationships;
+        bundle.affiliations.addAll(affDedup.values());
+        bundle.corporateShareholders.addAll(corpDedup.values());
+        if (!bundle.registrations.isEmpty()) {
+            log.info("[市场监管] 企业登记信息（信用代码）：" + bundle.registrations.size() + " 家");
+        }
+        return bundle;
     }
 
     // ==================== 人企任职关系（按行精确解析） ====================
@@ -137,24 +250,7 @@ public class BusinessRegistrationParser implements DataSourceParser {
      * 因此企业名一律取自表内「企业（机构）名称」列，不依赖文件名。
      */
     public List<CompanyAffiliation> parseAffiliations(File directory) {
-        List<CompanyAffiliation> result = new ArrayList<>();
-        File[] files = directory == null ? null : directory.listFiles(
-                f -> f.isFile() && f.getName().toLowerCase().endsWith(".xlsx") && !f.getName().startsWith("~$"));
-        if (files == null) return result;
-
-        Map<String, CompanyAffiliation> dedup = new LinkedHashMap<>();
-        for (File file : files) {
-            try (FileInputStream fis = new FileInputStream(file);
-                 Workbook workbook = new XSSFWorkbook(fis)) {
-                collectDutyAffiliations(workbook, dedup);
-                collectShareholderAffiliations(workbook, dedup);
-            } catch (Exception e) {
-                BankFlowLogger.getLogger(BusinessRegistrationParser.class)
-                        .warning("[市场监管] 解析人企任职关系失败: " + file.getName() + " - " + e.getMessage());
-            }
-        }
-        result.addAll(dedup.values());
-        return result;
+        return new ArrayList<>(parseBundle(directory).affiliations);
     }
 
     /** 「主要人员」Sheet：高管与法定代表人 */
@@ -245,22 +341,7 @@ public class BusinessRegistrationParser implements DataSourceParser {
      * role 固定为股东，detail 为认缴出资额与比例。用于企业↔企业股权关联识别。
      */
     public List<CompanyAffiliation> parseCompanyShareholders(File directory) {
-        List<CompanyAffiliation> result = new ArrayList<>();
-        File[] files = directory == null ? null : directory.listFiles(
-                f -> f.isFile() && f.getName().toLowerCase().endsWith(".xlsx") && !f.getName().startsWith("~$"));
-        if (files == null) return result;
-
-        Map<String, CompanyAffiliation> dedup = new LinkedHashMap<>();
-        for (File file : files) {
-            try (FileInputStream fis = new FileInputStream(file);
-                 Workbook workbook = new XSSFWorkbook(fis)) {
-                collectCorporateShareholderAffiliations(workbook, dedup);
-            } catch (Exception e) {
-                log.warning("[市场监管] 解析法人股东关系失败: " + file.getName() + " - " + e.getMessage());
-            }
-        }
-        result.addAll(dedup.values());
-        return result;
+        return new ArrayList<>(parseBundle(directory).corporateShareholders);
     }
 
     /** 「非自然人出资信息」Sheet：法人股东（企业持股企业） */
@@ -333,10 +414,8 @@ public class BusinessRegistrationParser implements DataSourceParser {
      * 解析企业任职关系（从"主要人员"Sheet）
      * 对每个非主体人，生成一条 RelationshipInfo
      */
-    private List<RelationshipInfo> parseDutyRelationships(File file, String subjectName) throws Exception {
+    private List<RelationshipInfo> parseDutyRelationships(Workbook wb, String subjectName) throws Exception {
         List<RelationshipInfo> rels = new ArrayList<>();
-        try (FileInputStream fis = new FileInputStream(file);
-             Workbook wb = new XSSFWorkbook(fis)) {
 
             Sheet sheet = findSheetByName(wb, "主要人员");
             if (sheet == null) return rels;
@@ -416,7 +495,6 @@ public class BusinessRegistrationParser implements DataSourceParser {
                 rel.setEvidenceCount(companies.size());
                 rels.add(rel);
             }
-        }
         return rels;
     }
 
@@ -424,10 +502,8 @@ public class BusinessRegistrationParser implements DataSourceParser {
      * 解析共同投资关系（从"自然人出资信息"Sheet）
      * 对每个非主体人股东，生成一条 RelationshipInfo
      */
-    private List<RelationshipInfo> parseInvestmentRelationships(File file, String subjectName) throws Exception {
+    private List<RelationshipInfo> parseInvestmentRelationships(Workbook wb, String subjectName) throws Exception {
         List<RelationshipInfo> rels = new ArrayList<>();
-        try (FileInputStream fis = new FileInputStream(file);
-             Workbook wb = new XSSFWorkbook(fis)) {
 
             Sheet sheet = findSheetByName(wb, "自然人出资信息");
             if (sheet == null) return rels;
@@ -500,7 +576,6 @@ public class BusinessRegistrationParser implements DataSourceParser {
                 rel.setEvidenceCount(companies.size());
                 rels.add(rel);
             }
-        }
         return rels;
     }
 
@@ -509,12 +584,9 @@ public class BusinessRegistrationParser implements DataSourceParser {
     /**
      * 从企业登记信息文件中提取关联人员（非主体人）
      */
-    private List<PersonInfo> parseRelatedPersons(File file, String subjectName) throws Exception {
+    private List<PersonInfo> parseRelatedPersons(Workbook wb, String subjectName) throws Exception {
         List<PersonInfo> persons = new ArrayList<>();
         Set<String> addedNames = new HashSet<>();
-
-        try (FileInputStream fis = new FileInputStream(file);
-             Workbook wb = new XSSFWorkbook(fis)) {
 
             // 从"主要人员"Sheet提取
             Sheet personnelSheet = findSheetByName(wb, "主要人员");
@@ -571,7 +643,6 @@ public class BusinessRegistrationParser implements DataSourceParser {
                     }
                 }
             }
-        }
         return persons;
     }
 
@@ -579,9 +650,8 @@ public class BusinessRegistrationParser implements DataSourceParser {
      * 从"企业基本信息"Sheet提取企业住所，存入 PersonInfo.attributes
      * 同一人可能关联多个企业，地址以 List<String> 存储
      */
-    private void extractEnterpriseAddresses(File file, PersonInfo subject, String subjectName) {
-        try (FileInputStream fis = new FileInputStream(file);
-             Workbook wb = new XSSFWorkbook(fis)) {
+    private void extractEnterpriseAddresses(Workbook wb, PersonInfo subject, String subjectName) {
+        try {
 
             Sheet sheet = findSheetByName(wb, "企业基本信息");
             if (sheet == null) return;
@@ -621,7 +691,7 @@ public class BusinessRegistrationParser implements DataSourceParser {
                 }
             }
         } catch (Exception e) {
-            log.warning("[市场监管] 提取企业住所失败: " + file.getName() + " - " + e.getMessage());
+            log.warning("[市场监管] 提取企业住所失败: " + e.getMessage());
         }
     }
 
@@ -633,80 +703,66 @@ public class BusinessRegistrationParser implements DataSourceParser {
      * 同一企业可能出现内容完全相同的重复行，按名称合并去重（非空字段互补）。
      * 与 parse/parseAllRelationships 读取的"企业基本信息/主要人员/自然人出资信息"Sheet 互不冲突。
      */
-    public Map<String, com.bankflow.model.CompanyRegistration> parseCompanyRegistrations(File directory) {
-        Map<String, com.bankflow.model.CompanyRegistration> result = new LinkedHashMap<>();
-        if (directory == null || !directory.isDirectory()) return result;
+    public Map<String, CompanyRegistration> parseCompanyRegistrations(File directory) {
+        return new LinkedHashMap<>(parseBundle(directory).registrations);
+    }
 
-        File[] files = directory.listFiles((dir, name) -> name.endsWith(".xlsx") || name.endsWith(".xls"));
-        if (files == null) return result;
+    /** 「统一社会信用代码」Sheet → 企业登记信息（workbook 由调用方单次打开） */
+    private void collectCompanyRegistrations(Workbook wb, Map<String, CompanyRegistration> result) {
+        Sheet sheet = findSheetByName(wb, "统一社会信用代码");
+        if (sheet == null) return; // 非信用代码单表文件，跳过
 
-        for (File file : files) {
-            try (FileInputStream fis = new FileInputStream(file);
-                 Workbook wb = new XSSFWorkbook(fis)) {
+        Row headerRow = sheet.getRow(0);
+        if (headerRow == null) return;
+        Map<String, Integer> colIdx = buildColIndex(headerRow);
 
-                Sheet sheet = findSheetByName(wb, "统一社会信用代码");
-                if (sheet == null) continue; // 非信用代码单表文件，跳过
+        int nameCol = firstCol(colIdx, "机构名称", "名称");
+        if (nameCol < 0) return;
+        int creditCol = firstCol(colIdx, "统一社会信用代码");
+        int regNoCol = firstCol(colIdx, "注册号");
+        int legalRepCol = firstCol(colIdx, "法定代表人");
+        int regCapCol = firstCol(colIdx, "注册资本");
+        int currencyCol = firstCol(colIdx, "注册资本币种");
+        int paidCol = firstCol(colIdx, "实收资本");
+        int establishCol = firstCol(colIdx, "成立日期");
+        int scopeCol = firstCol(colIdx, "经营范围");
+        int periodFromCol = firstCol(colIdx, "经营期限起");
+        int periodToCol = firstCol(colIdx, "经营期限止");
+        int statusCol = firstCol(colIdx, "经营状态");
+        int authorityCol = firstCol(colIdx, "登记机关");
+        int addrCol = firstCol(colIdx, "机构地址");
 
-                Row headerRow = sheet.getRow(0);
-                if (headerRow == null) continue;
-                Map<String, Integer> colIdx = buildColIndex(headerRow);
+        for (int r = 1; r <= sheet.getLastRowNum(); r++) {
+            Row row = sheet.getRow(r);
+            if (row == null) continue;
+            String name = getCellStr(row.getCell(nameCol));
+            if (name.isEmpty()) continue;
 
-                int nameCol = firstCol(colIdx, "机构名称", "名称");
-                if (nameCol < 0) continue;
-                int creditCol = firstCol(colIdx, "统一社会信用代码");
-                int regNoCol = firstCol(colIdx, "注册号");
-                int legalRepCol = firstCol(colIdx, "法定代表人");
-                int regCapCol = firstCol(colIdx, "注册资本");
-                int currencyCol = firstCol(colIdx, "注册资本币种");
-                int paidCol = firstCol(colIdx, "实收资本");
-                int establishCol = firstCol(colIdx, "成立日期");
-                int scopeCol = firstCol(colIdx, "经营范围");
-                int periodFromCol = firstCol(colIdx, "经营期限起");
-                int periodToCol = firstCol(colIdx, "经营期限止");
-                int statusCol = firstCol(colIdx, "经营状态");
-                int authorityCol = firstCol(colIdx, "登记机关");
-                int addrCol = firstCol(colIdx, "机构地址");
+            CompanyRegistration reg = new CompanyRegistration();
+            reg.setName(name);
+            reg.setCreditCode(cellText(row, creditCol));
+            reg.setRegNumber(cellText(row, regNoCol));
+            reg.setLegalRep(cellText(row, legalRepCol));
+            reg.setRegCapital(cellText(row, regCapCol));
+            reg.setCapitalCurrency(cellText(row, currencyCol));
+            reg.setPaidInCapital(cellText(row, paidCol));
+            reg.setEstablishDate(cellText(row, establishCol));
+            reg.setBusinessScope(cellText(row, scopeCol));
+            reg.setPeriodFrom(cellText(row, periodFromCol));
+            reg.setPeriodTo(cellText(row, periodToCol));
+            reg.setStatus(cellText(row, statusCol));
+            // 登记机关等字段在导出文件中可能含换行，统一压平
+            reg.setRegAuthority(cellText(row, authorityCol).replaceAll("\\s+", ""));
+            reg.setAddress(cellText(row, addrCol));
 
-                for (int r = 1; r <= sheet.getLastRowNum(); r++) {
-                    Row row = sheet.getRow(r);
-                    if (row == null) continue;
-                    String name = getCellStr(row.getCell(nameCol));
-                    if (name.isEmpty()) continue;
-
-                    com.bankflow.model.CompanyRegistration reg = new com.bankflow.model.CompanyRegistration();
-                    reg.setName(name);
-                    reg.setCreditCode(cellText(row, creditCol));
-                    reg.setRegNumber(cellText(row, regNoCol));
-                    reg.setLegalRep(cellText(row, legalRepCol));
-                    reg.setRegCapital(cellText(row, regCapCol));
-                    reg.setCapitalCurrency(cellText(row, currencyCol));
-                    reg.setPaidInCapital(cellText(row, paidCol));
-                    reg.setEstablishDate(cellText(row, establishCol));
-                    reg.setBusinessScope(cellText(row, scopeCol));
-                    reg.setPeriodFrom(cellText(row, periodFromCol));
-                    reg.setPeriodTo(cellText(row, periodToCol));
-                    reg.setStatus(cellText(row, statusCol));
-                    // 登记机关等字段在导出文件中可能含换行，统一压平
-                    reg.setRegAuthority(cellText(row, authorityCol).replaceAll("\\s+", ""));
-                    reg.setAddress(cellText(row, addrCol));
-
-                    String key = com.bankflow.model.CompanyRegistration.cleanName(name);
-                    com.bankflow.model.CompanyRegistration existing = result.get(key);
-                    if (existing == null) {
-                        result.put(key, reg);
-                    } else {
-                        existing.mergeFrom(reg);
-                    }
-                }
-            } catch (Exception e) {
-                log.warning("[市场监管] 解析统一社会信用代码文件失败: " + file.getName() + " - " + e.getMessage());
+            String key = CompanyRegistration.cleanName(name);
+            CompanyRegistration existing = result.get(key);
+            if (existing == null) {
+                result.put(key, reg);
+            } else {
+                existing.mergeFrom(reg);
             }
         }
-
-        if (!result.isEmpty()) {
-            log.info("[市场监管] 企业登记信息（信用代码）：" + result.size() + " 家");
-        }
-        return result;
     }
 
     /** 取多个候选表头名中第一个存在的列下标，无候选时返回 -1 */

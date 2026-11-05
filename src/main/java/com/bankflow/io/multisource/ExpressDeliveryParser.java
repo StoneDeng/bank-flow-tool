@@ -57,59 +57,18 @@ public class ExpressDeliveryParser implements DataSourceParser {
 
     @Override
     public List<PersonInfo> parse(File directory) {
-        List<PersonInfo> persons = new ArrayList<>();
-        File[] files = directory.listFiles((dir, name) -> name.endsWith(".xlsx") || name.endsWith(".xls"));
-        if (files == null || files.length == 0) return persons;
-
-        for (File file : files) {
-            try {
-                // 从文件名提取主体人
-                String fileName = file.getName().replaceAll("\\.(xlsx|xls)$", "");
-                Matcher m = FILE_NAME_PATTERN.matcher(fileName);
-                String subjectName = "", subjectIdCard = "";
-                if (m.matches()) {
-                    subjectName = m.group(1).trim();
-                    subjectIdCard = m.group(2).trim();
-                } else {
-                    String[] parts = fileName.split("_", 3);
-                    if (parts.length > 0) subjectName = parts[0].trim();
-                    if (parts.length > 1) subjectIdCard = parts[1].trim();
-                }
-
-                if (!subjectName.isEmpty()) {
-                    PersonInfo subject = new PersonInfo(subjectName, subjectIdCard);
-                    subject.addDataSource(getDataSourceName());
-                    subject.incrementRecordCount();
-                    // 提取主体人的快递地址
-                    extractSubjectAddresses(file, subject, subjectName, subjectIdCard);
-                    persons.add(subject);
-                }
-
-                // 从快递记录中提取其他关联人员
-                List<PersonInfo> relatedPersons = parseRelatedPersons(file, subjectName, subjectIdCard);
-                persons.addAll(relatedPersons);
-                log.info("[国家邮政局快递] " + subjectName + " → 关联人员 " + relatedPersons.size() + " 人 (来自: " + file.getName() + ")");
-
-            } catch (Exception e) {
-                log.warning("[国家邮政局快递] 解析文件失败: " + file.getName() + " - " + e.getMessage());
-            }
-        }
-
-        return persons;
+        return new ArrayList<>(parseAll(directory).getPersons());
     }
 
     /**
      * 提取主体人的快递地址（寄件地址和收件地址），存入 PersonInfo.attributes
      * 取出现次数最多的地址作为代表
      */
-    private void extractSubjectAddresses(File file, PersonInfo subject, String subjectName, String subjectIdCard) throws Exception {
+    private void extractSubjectAddresses(Workbook workbook, PersonInfo subject, String subjectName, String subjectIdCard) throws Exception {
         Map<String, Integer> sendAddrCount = new LinkedHashMap<>();
         Map<String, Integer> recvAddrCount = new LinkedHashMap<>();
         Map<String, String> sendAddrOriginal = new LinkedHashMap<>();
         Map<String, String> recvAddrOriginal = new LinkedHashMap<>();
-
-        try (FileInputStream fis = new FileInputStream(file);
-             Workbook workbook = new XSSFWorkbook(fis)) {
 
             // 先从寄件记录中提取主体人的电话号码
             String subjectPhone = extractSubjectPhone(workbook, subjectName, subjectIdCard);
@@ -151,7 +110,6 @@ public class ExpressDeliveryParser implements DataSourceParser {
                     }
                 }
             }
-        }
 
         // 取出现次数最多的地址存入 attributes
         if (!sendAddrCount.isEmpty()) {
@@ -169,13 +127,10 @@ public class ExpressDeliveryParser implements DataSourceParser {
     /**
      * 从快递记录中提取寄件人/收件人（有身份证号或有姓名的）
      */
-    private List<PersonInfo> parseRelatedPersons(File file, String subjectName, String subjectIdCard) throws Exception {
+    private List<PersonInfo> parseRelatedPersons(Workbook workbook, String subjectName, String subjectIdCard) throws Exception {
         List<PersonInfo> persons = new ArrayList<>();
         Set<String> addedNames = new HashSet<>();
         addedNames.add(subjectName);
-
-        try (FileInputStream fis = new FileInputStream(file);
-             Workbook workbook = new XSSFWorkbook(fis)) {
 
             // 先从寄件记录中提取主体人的电话号码
             String subjectPhone = extractSubjectPhone(workbook, subjectName, subjectIdCard);
@@ -230,7 +185,6 @@ public class ExpressDeliveryParser implements DataSourceParser {
                     }
                 }
             }
-        }
         return persons;
     }
 
@@ -239,53 +193,75 @@ public class ExpressDeliveryParser implements DataSourceParser {
      * 主体人寄出→收件人为关联人；主体人收到→寄件人为关联人
      */
     public List<RelationshipInfo> parseAllRelationships(File directory) {
+        return new ArrayList<>(parseAll(directory).getRelationships());
+    }
+
+    @Override
+    public List<RelationshipInfo> parseRelationships(File directory) {
+        return parseAllRelationships(directory);
+    }
+
+    @Override
+    public DataSourceParser.ParseResult parseAll(File directory) {
+        List<PersonInfo> persons = new ArrayList<>();
         List<RelationshipInfo> relationships = new ArrayList<>();
-        File[] files = directory.listFiles((dir, name) -> name.endsWith(".xlsx") || name.endsWith(".xls"));
-        if (files == null || files.length == 0) return relationships;
+        File[] files = directory.listFiles((d, name) -> name.endsWith(".xlsx") || name.endsWith(".xls"));
+        if (files == null) return new DataSourceParser.ParseResult(persons, relationships);
 
         for (File file : files) {
             try {
-                // 从文件名提取主体人
                 String fileName = file.getName().replaceAll("\\.(xlsx|xls)$", "");
                 Matcher m = FILE_NAME_PATTERN.matcher(fileName);
-                String subjectName = "";
+                String subjectName = "", subjectIdCard = "";
                 if (m.matches()) {
                     subjectName = m.group(1).trim();
+                    subjectIdCard = m.group(2).trim();
                 } else {
                     String[] parts = fileName.split("_", 3);
                     if (parts.length > 0) subjectName = parts[0].trim();
-                }
-                if (subjectName.isEmpty()) continue;
-
-                // 从文件名提取主体人身份证号
-                String subjectIdCard = "";
-                Matcher m2 = FILE_NAME_PATTERN.matcher(fileName);
-                if (m2.matches()) {
-                    subjectIdCard = m2.group(2).trim();
-                } else {
-                    String[] parts2 = fileName.split("_", 3);
-                    if (parts2.length > 1) subjectIdCard = parts2[1].trim();
+                    if (parts.length > 1) subjectIdCard = parts[1].trim();
                 }
 
-                // 解析快递记录，建立关系
-                // 用 Map 聚合同一人的多次往来
-                Map<String, RelationshipInfo> relMap = new LinkedHashMap<>();
-                parseExpressRecords(file, subjectName, subjectIdCard, relMap);
-                relationships.addAll(relMap.values());
+                // 每个文件只打开一次，地址/关联人员/关系全部复用同一 workbook
+                try (FileInputStream fis = new FileInputStream(file);
+                     Workbook workbook = new XSSFWorkbook(fis)) {
+                    try {
+                        if (!subjectName.isEmpty()) {
+                            PersonInfo subject = new PersonInfo(subjectName, subjectIdCard);
+                            subject.addDataSource(getDataSourceName());
+                            subject.incrementRecordCount();
+                            // 提取主体人的快递地址
+                            extractSubjectAddresses(workbook, subject, subjectName, subjectIdCard);
+                            persons.add(subject);
+                        }
+                        List<PersonInfo> relatedPersons = parseRelatedPersons(workbook, subjectName, subjectIdCard);
+                        persons.addAll(relatedPersons);
+                        log.info("[国家邮政局快递] " + subjectName + " → 关联人员 " + relatedPersons.size()
+                                + " 人 (来自: " + file.getName() + ")");
+                    } catch (Exception e) {
+                        log.warning("[国家邮政局快递] 解析文件失败: " + file.getName() + " - " + e.getMessage());
+                    }
 
+                    if (!subjectName.isEmpty()) {
+                        try {
+                            Map<String, RelationshipInfo> relMap = new LinkedHashMap<>();
+                            parseExpressRecords(workbook, subjectName, subjectIdCard, relMap);
+                            relationships.addAll(relMap.values());
+                        } catch (Exception e) {
+                            log.warning("[国家邮政局快递] 解析文件失败: " + file.getName() + " - " + e.getMessage());
+                        }
+                    }
+                }
             } catch (Exception e) {
-                log.warning("[国家邮政局快递] 关系解析失败: " + file.getName() + " - " + e.getMessage());
+                log.warning("[国家邮政局快递] 解析文件失败: " + file.getName() + " - " + e.getMessage());
             }
         }
 
-        log.info("[国家邮政局快递] 关系提取完成: " + relationships.size() + " 条");
-        return relationships;
+        return new DataSourceParser.ParseResult(persons, relationships);
     }
 
-    private void parseExpressRecords(File file, String subjectName, String subjectIdCard, Map<String, RelationshipInfo> relMap) throws Exception {
-        try (FileInputStream fis = new FileInputStream(file);
-             Workbook workbook = new XSSFWorkbook(fis)) {
-
+    private void parseExpressRecords(Workbook workbook, String subjectName, String subjectIdCard, Map<String, RelationshipInfo> relMap) throws Exception {
+        {
             // 先从寄件记录中提取主体人的电话号码
             String subjectPhone = extractSubjectPhone(workbook, subjectName, subjectIdCard);
 

@@ -387,11 +387,16 @@ public class RelatedPersonAnalysisTab extends JPanel {
     }
 
     private void showCounterparties(String personName) {
+        final long cpT0 = System.nanoTime();
         if (currentDetailDialog != null) { currentDetailDialog.dispose(); currentDetailDialog = null; }
         counterpartyTableModel.setRowCount(0);
         if (counterpartySearchField != null) counterpartySearchField.setText("");
         if (allCounterpartyRelations == null || !allCounterpartyRelations.containsKey(personName)) {
-            counterpartyTitleLabel.setText(personName + " — 无关联人数据"); return;
+            counterpartyTitleLabel.setText(personName + " — 无关联人数据");
+            com.bankflow.util.TimingLogger.record("click.related",
+                    (System.nanoTime() - cpT0) / 1_000_000,
+                    "rows=0 outcome=noData person=" + personName);
+            return;
         }
         List<CounterpartyRelation> relations = allCounterpartyRelations.get(personName);
         counterpartyTitleLabel.setText(personName + " — 关联人: " + relations.size() + " 人");
@@ -422,6 +427,9 @@ public class RelatedPersonAnalysisTab extends JPanel {
         counterpartyTable.setRowSorter(cpSorter);
         // setModel 会重建列模型，初始列宽随之丢失，需按内容重新适配
         fitCounterpartyColumnWidths();
+        com.bankflow.util.TimingLogger.record("click.related",
+                (System.nanoTime() - cpT0) / 1_000_000,
+                "rows=" + fresh.getRowCount() + " outcome=ok person=" + personName);
     }
 
     /**

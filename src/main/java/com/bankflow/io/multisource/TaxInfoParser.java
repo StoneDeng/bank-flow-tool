@@ -42,94 +42,26 @@ public class TaxInfoParser implements DataSourceParser {
 
     @Override
     public List<PersonInfo> parse(File directory) {
-        List<PersonInfo> persons = new ArrayList<>();
-        File[] files = directory.listFiles((dir, name) -> name.endsWith(".xlsx") || name.endsWith(".xls"));
-        if (files == null || files.length == 0) return persons;
-
-        for (File file : files) {
-            try {
-                // 从文件名提取主体人
-                String fileName = file.getName().replaceAll("\\.(xlsx|xls)$", "");
-                Matcher m = FILE_NAME_PATTERN.matcher(fileName);
-                String subjectName = "", subjectIdCard = "";
-                if (m.matches()) {
-                    subjectName = m.group(1).trim();
-                    subjectIdCard = m.group(2).trim();
-                } else {
-                    String[] parts = fileName.split("_", 3);
-                    if (parts.length > 0) subjectName = parts[0].trim();
-                    if (parts.length > 1) subjectIdCard = parts[1].trim();
-                }
-
-                if (!subjectName.isEmpty()) {
-                    PersonInfo subject = new PersonInfo(subjectName, subjectIdCard);
-                    subject.addDataSource(getDataSourceName());
-                    persons.add(subject);
-                }
-
-                // 从"个人所得税"文件读取家庭成员和任职受雇（两者都在Sheet1）
-                if (file.getName().contains("个人所得税") && !file.getName().contains("登记信息")) {
-                    List<PersonInfo> family = parseFamilyMembers(file);
-                    persons.addAll(family);
-                    log.info("[国税] " + subjectName + " → 家庭成员 " + family.size() + " 人 (来自: " + file.getName() + ")");
-                }
-
-            } catch (Exception e) {
-                log.warning("[国税] 解析文件失败: " + file.getName() + " - " + e.getMessage());
-            }
-        }
-
-        return persons;
+        return new ArrayList<>(parseBundle(directory).persons);
     }
 
     /**
      * 提取关系：家庭成员关系 + 任职受雇关系
      */
     public List<RelationshipInfo> parseAllRelationships(File directory) {
-        List<RelationshipInfo> relationships = new ArrayList<>();
-        if (directory == null || !directory.isDirectory()) return relationships;
+        return new ArrayList<>(parseBundle(directory).relationships);
+    }
 
-        File[] files = directory.listFiles((dir, name) -> name.endsWith(".xlsx") || name.endsWith(".xls"));
-        if (files == null) return relationships;
+    @Override
+    public List<RelationshipInfo> parseRelationships(File directory) {
+        return parseAllRelationships(directory);
+    }
 
-        for (File file : files) {
-            String fileName = file.getName().replaceAll("\\.(xlsx|xls)$", "");
-            Matcher m = FILE_NAME_PATTERN.matcher(fileName);
-            String subjectName = "";
-            if (m.matches()) {
-                subjectName = m.group(1).trim();
-            } else {
-                String[] parts = fileName.split("_", 3);
-                if (parts.length > 0) subjectName = parts[0].trim();
-            }
-            if (subjectName.isEmpty()) continue;
-
-            try {
-                String fileNameLower = file.getName().toLowerCase();
-                log.info("[国税] 处理文件: " + file.getName() + "，主体: " + subjectName);
-                // 家庭关系和任职受雇都从"个人所得税"文件读取（两者都在Sheet1）
-                // 排除"登记信息"文件（结构不同，没有家庭成员和任职受雇section）
-                if (fileNameLower.contains("个人所得税") && !fileNameLower.contains("登记信息")) {
-                    List<RelationshipInfo> familyRels = parseFamilyRelationships(file, subjectName);
-                    relationships.addAll(familyRels);
-                    log.info("[国税] " + subjectName + " → 家庭关系 " + familyRels.size() + " 条 (来自: " + file.getName() + ")");
-                    
-                    List<RelationshipInfo> employerRels = parseEmployerRelationships(file, subjectName);
-                    relationships.addAll(employerRels);
-                    log.info("[国税] " + subjectName + " → 任职关系 " + employerRels.size() + " 条 (来自: " + file.getName() + ")");
-                } else if (fileNameLower.contains("登记信息")) {
-                    log.info("[国税] 跳过登记信息文件（无家庭成员/任职受雇数据）: " + file.getName());
-                } else {
-                    log.info("[国税] 跳过其他类型文件: " + file.getName());
-                }
-
-            } catch (Exception e) {
-                log.warning("[国税] 关系提取失败: " + file.getName() + " - " + e.getMessage());
-            }
-        }
-
-        log.info("[国税] 关系提取完成: " + relationships.size() + " 条");
-        return relationships;
+    @Override
+    public DataSourceParser.ParseResult parseAll(File directory) {
+        ParseBundle bundle = parseBundle(directory);
+        return new DataSourceParser.ParseResult(
+                new ArrayList<>(bundle.persons), new ArrayList<>(bundle.relationships));
     }
 
     // ==================== 个税申报收入（收支缺口审计用） ====================
@@ -139,34 +71,150 @@ public class TaxInfoParser implements DataSourceParser {
      * 表头按关键词定位（不同导出模板列序不一致），金额列优先"收入额"，退而取"收入"。
      */
     public List<TaxIncomeRecord> parseIncomeRecords(File directory) {
-        List<TaxIncomeRecord> records = new ArrayList<>();
-        if (directory == null || !directory.isDirectory()) return records;
-
-        File[] files = directory.listFiles((dir, name) -> name.endsWith(".xlsx") || name.endsWith(".xls"));
-        if (files == null) return records;
-
-        for (File file : files) {
-            String fileNameLower = file.getName().toLowerCase();
-            if (!fileNameLower.contains("个人所得税") || fileNameLower.contains("登记信息")) continue;
-
-            String subjectName = extractSubjectName(file.getName());
-            if (subjectName.isEmpty()) continue;
-
-            try {
-                List<TaxIncomeRecord> fileRecords = parseIncomeFile(file, subjectName);
-                records.addAll(fileRecords);
-                log.info("[国税] " + subjectName + " → 个税月度收入 " + fileRecords.size() + " 条 (来自: " + file.getName() + ")");
-            } catch (Exception e) {
-                log.warning("[国税] 个税收入解析失败: " + file.getName() + " - " + e.getMessage());
-            }
-        }
-        return records;
+        return new ArrayList<>(parseBundle(directory).incomeRecords);
     }
 
-    private List<TaxIncomeRecord> parseIncomeFile(File file, String subjectName) throws Exception {
+    /** 单次解析结果：同一批文件只打开一次，人物/关系/收入三个入口按需取用 */
+    public static final class ParseBundle {
+        public final List<PersonInfo> persons = new ArrayList<>();
+        public final List<RelationshipInfo> relationships = new ArrayList<>();
+        public final List<TaxIncomeRecord> incomeRecords = new ArrayList<>();
+    }
+
+    private static final class CachedBundle {
+        private final String fingerprint;
+        private final ParseBundle bundle;
+
+        private CachedBundle(String fingerprint, ParseBundle bundle) {
+            this.fingerprint = fingerprint;
+            this.bundle = bundle;
+        }
+    }
+
+    /** 目录级缓存：key = 绝对路径，value = 文件指纹 + 单次解析结果 */
+    private static final int CACHE_MAX = 8;
+    private static final Map<String, CachedBundle> CACHE =
+            Collections.synchronizedMap(new LinkedHashMap<String, CachedBundle>(16, 0.75f, true) {
+                @Override
+                protected boolean removeEldestEntry(Map.Entry<String, CachedBundle> eldest) {
+                    return size() > CACHE_MAX;
+                }
+            });
+
+    /** 清空目录缓存：每轮分析开始时调用，避免跨轮次复用已被合并修改过的对象 */
+    public static void clearCache() {
+        synchronized (CACHE) {
+            CACHE.clear();
+        }
+    }
+
+    /** 一次遍历、每个文件只打开一次，产出人物 / 关系 / 个税收入 */
+    public ParseBundle parseBundle(File directory) {
+        if (directory == null || !directory.isDirectory()) {
+            return new ParseBundle();
+        }
+        File[] files = directory.listFiles((d, name) -> name.endsWith(".xlsx") || name.endsWith(".xls"));
+        if (files == null) files = new File[0];
+
+        String fingerprint = fingerprint(files);
+        String key = directory.getAbsolutePath();
+        synchronized (CACHE) {
+            CachedBundle cached = CACHE.get(key);
+            if (cached != null && cached.fingerprint.equals(fingerprint)) {
+                return cached.bundle;
+            }
+        }
+
+        ParseBundle computed = computeBundle(files);
+        synchronized (CACHE) {
+            CACHE.put(key, new CachedBundle(fingerprint, computed));
+        }
+        return computed;
+    }
+
+    private static String fingerprint(File[] files) {
+        List<String> parts = new ArrayList<>(files.length);
+        for (File f : files) {
+            parts.add(f.getName() + ":" + f.length() + ":" + f.lastModified());
+        }
+        Collections.sort(parts);
+        return String.join("|", parts);
+    }
+
+    private ParseBundle computeBundle(File[] files) {
+        ParseBundle bundle = new ParseBundle();
+
+        for (File file : files) {
+            String fileName = file.getName().replaceAll("\\.(xlsx|xls)$", "");
+            Matcher m = FILE_NAME_PATTERN.matcher(fileName);
+            String subjectName = "", subjectIdCard = "";
+            if (m.matches()) {
+                subjectName = m.group(1).trim();
+                subjectIdCard = m.group(2).trim();
+            } else {
+                String[] parts = fileName.split("_", 3);
+                if (parts.length > 0) subjectName = parts[0].trim();
+                if (parts.length > 1) subjectIdCard = parts[1].trim();
+            }
+
+            // 家庭关系 / 任职受雇 / 个税收入都只来自"个人所得税"文件，排除"登记信息"
+            String fileNameLower = file.getName().toLowerCase();
+            boolean incomeFile = fileNameLower.contains("个人所得税") && !fileNameLower.contains("登记信息");
+
+            try (FileInputStream fis = new FileInputStream(file);
+                 Workbook wb = new XSSFWorkbook(fis)) {
+
+                // 原 parse()：主体人 + 家庭成员
+                try {
+                    if (!subjectName.isEmpty()) {
+                        PersonInfo subject = new PersonInfo(subjectName, subjectIdCard);
+                        subject.addDataSource(getDataSourceName());
+                        bundle.persons.add(subject);
+                    }
+                    if (incomeFile) {
+                        List<PersonInfo> family = parseFamilyMembers(wb);
+                        bundle.persons.addAll(family);
+                        log.info("[国税] " + subjectName + " → 家庭成员 " + family.size()
+                                + " 人 (来自: " + file.getName() + ")");
+                    }
+                } catch (Exception e) {
+                    log.warning("[国税] 解析文件失败: " + file.getName() + " - " + e.getMessage());
+                }
+
+                // 原 parseAllRelationships()：家庭关系 + 任职受雇
+                if (!subjectName.isEmpty() && incomeFile) {
+                    try {
+                        List<RelationshipInfo> familyRels = parseFamilyRelationships(wb, subjectName);
+                        bundle.relationships.addAll(familyRels);
+                        List<RelationshipInfo> employerRels = parseEmployerRelationships(wb, subjectName);
+                        bundle.relationships.addAll(employerRels);
+                        log.info("[国税] " + subjectName + " → 家庭关系 " + familyRels.size()
+                                + " 条、任职关系 " + employerRels.size() + " 条 (来自: " + file.getName() + ")");
+                    } catch (Exception e) {
+                        log.warning("[国税] 关系提取失败: " + file.getName() + " - " + e.getMessage());
+                    }
+                }
+
+                // 原 parseIncomeRecords()
+                if (!subjectName.isEmpty() && incomeFile) {
+                    try {
+                        List<TaxIncomeRecord> fileRecords = parseIncomeFile(wb, subjectName, file.getName());
+                        bundle.incomeRecords.addAll(fileRecords);
+                        log.info("[国税] " + subjectName + " → 个税月度收入 " + fileRecords.size()
+                                + " 条 (来自: " + file.getName() + ")");
+                    } catch (Exception e) {
+                        log.warning("[国税] 个税收入解析失败: " + file.getName() + " - " + e.getMessage());
+                    }
+                }
+            } catch (Exception e) {
+                log.warning("[国税] 打开文件失败: " + file.getName() + " - " + e.getMessage());
+            }
+        }
+        return bundle;
+    }
+
+    private List<TaxIncomeRecord> parseIncomeFile(Workbook wb, String subjectName, String sourceFileName) throws Exception {
         List<TaxIncomeRecord> records = new ArrayList<>();
-        try (FileInputStream fis = new FileInputStream(file);
-             Workbook wb = new XSSFWorkbook(fis)) {
 
             Sheet sheet = findSheetByName(wb, "收入纳税明细");
             if (sheet == null) return records;
@@ -210,9 +258,8 @@ public class TaxInfoParser implements DataSourceParser {
                 if (year <= 0) continue;
 
                 String employer = employerCol >= 0 ? getCellStr(row.getCell(employerCol)) : "";
-                records.add(new TaxIncomeRecord(subjectName, year, month, amount, employer, file.getName()));
+                records.add(new TaxIncomeRecord(subjectName, year, month, amount, employer, sourceFileName));
             }
-        }
         return records;
     }
 
@@ -247,23 +294,13 @@ public class TaxInfoParser implements DataSourceParser {
         }
     }
 
-    private String extractSubjectName(String fileName) {
-        String name = fileName.replaceAll("\\.(xlsx|xls)$", "");
-        Matcher m = FILE_NAME_PATTERN.matcher(name);
-        if (m.matches()) return m.group(1).trim();
-        String[] parts = name.split("_", 3);
-        return parts.length > 0 ? parts[0].trim() : "";
-    }
-
     // ==================== Sheet1 解析 ====================
 
     /**
      * 解析家庭成员 → PersonInfo
      */
-    private List<PersonInfo> parseFamilyMembers(File file) throws Exception {
+    private List<PersonInfo> parseFamilyMembers(Workbook wb) throws Exception {
         List<PersonInfo> persons = new ArrayList<>();
-        try (FileInputStream fis = new FileInputStream(file);
-             Workbook wb = new XSSFWorkbook(fis)) {
 
             Sheet sheet = wb.getSheetAt(0);
             if (sheet == null) return persons;
@@ -304,17 +341,14 @@ public class TaxInfoParser implements DataSourceParser {
                 if (!birth.isEmpty()) p.setAttribute("出生日期", birth.length() > 10 ? birth.substring(0, 10) : birth);
                 persons.add(p);
             }
-        }
         return persons;
     }
 
     /**
      * 解析家庭关系 → RelationshipInfo
      */
-    private List<RelationshipInfo> parseFamilyRelationships(File file, String targetName) throws Exception {
+    private List<RelationshipInfo> parseFamilyRelationships(Workbook wb, String targetName) throws Exception {
         List<RelationshipInfo> rels = new ArrayList<>();
-        try (FileInputStream fis = new FileInputStream(file);
-             Workbook wb = new XSSFWorkbook(fis)) {
 
             Sheet sheet = wb.getSheetAt(0);
             int familyStartRow = findSectionStart(sheet, "家庭成员");
@@ -350,7 +384,6 @@ public class TaxInfoParser implements DataSourceParser {
                 if (!birth.isEmpty()) rel.putDetail("出生日期", birth.length() > 10 ? birth.substring(0, 10) : birth);
                 rels.add(rel);
             }
-        }
         return rels;
     }
 
@@ -358,10 +391,8 @@ public class TaxInfoParser implements DataSourceParser {
      * 解析任职受雇关系 → RelationshipInfo
      * 去重：同一单位可能有多条记录（不同任职期间），合并为一条
      */
-    private List<RelationshipInfo> parseEmployerRelationships(File file, String targetName) throws Exception {
+    private List<RelationshipInfo> parseEmployerRelationships(Workbook wb, String targetName) throws Exception {
         List<RelationshipInfo> rels = new ArrayList<>();
-        try (FileInputStream fis = new FileInputStream(file);
-             Workbook wb = new XSSFWorkbook(fis)) {
 
             Sheet sheet = wb.getSheetAt(0);
             int empStartRow = findSectionStart(sheet, "任职受雇单位");
@@ -425,7 +456,7 @@ public class TaxInfoParser implements DataSourceParser {
             }
 
             // 写入期间并统计证据（从Sheet2计算该单位的纳税月数）
-            Map<String, Integer> employerMonths = countEmployerMonths(file);
+            Map<String, Integer> employerMonths = countEmployerMonths(wb);
             for (Map.Entry<String, RelationshipInfo> e : empMap.entrySet()) {
                 RelationshipInfo rel = e.getValue();
                 StringBuilder sb = periodMap.get(e.getKey());
@@ -437,17 +468,14 @@ public class TaxInfoParser implements DataSourceParser {
                 rel.setEvidenceCount(months);
                 rels.add(rel);
             }
-        }
         return rels;
     }
 
     /**
      * 从Sheet2统计每月的扣缴义务人，用于计算任职关系的evidenceCount
      */
-    private Map<String, Integer> countEmployerMonths(File file) throws Exception {
+    private Map<String, Integer> countEmployerMonths(Workbook wb) throws Exception {
         Map<String, Integer> countMap = new LinkedHashMap<>();
-        try (FileInputStream fis = new FileInputStream(file);
-             Workbook wb = new XSSFWorkbook(fis)) {
 
             Sheet sheet = wb.getSheet("个人所得税-收入纳税明细");
             if (sheet == null) {
@@ -475,7 +503,6 @@ public class TaxInfoParser implements DataSourceParser {
                 if (employer.isEmpty()) continue;
                 countMap.merge(employer, 1, Integer::sum);
             }
-        }
         return countMap;
     }
 

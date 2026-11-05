@@ -254,11 +254,16 @@ public class FamilyAssetTab extends JPanel {
         // BankFlowUI 后续的地址碰撞/关联企业数据设置。
         if (incomeGapPanel != null) {
             try {
+                long gapT0 = System.nanoTime();
                 incomeGapPanel.setData(getTransactionNameIndex(),
                         personSalaryCpFlows, personInvestCpFlows, taxIncomeRecords,
                         this.familyProperties, this.familyVehicles);
                 // 数据就绪后按左侧目标人员重渲染（该页签不随下方成员列表选择变化）
                 incomeGapPanel.showPerson(analysisSubject);
+                com.bankflow.util.TimingLogger.record("click.familyAsset.incomeGap",
+                        (System.nanoTime() - gapT0) / 1_000_000,
+                        "indexRows=" + (transactions == null ? 0 : transactions.size())
+                                + " subject=" + analysisSubject);
             } catch (Throwable t) {
                 com.bankflow.util.BankFlowLogger.error(FamilyAssetTab.class,
                         "收支缺口审计数据设置失败", t);
@@ -634,7 +639,13 @@ public class FamilyAssetTab extends JPanel {
 
     /** 本方名称（清洗后）→ 流水列表。按流水列表对象同一性懒建，一次案件只建一次 */
     private Map<String, List<TransactionRecord>> getTransactionNameIndex() {
-        if (nameIndex != null && nameIndexSource == transactions) return nameIndex;
+        int rows = transactions == null ? 0 : transactions.size();
+        if (nameIndex != null && nameIndexSource == transactions) {
+            com.bankflow.util.TimingLogger.record("click.index.name", 0,
+                    "hit=true rows=" + rows + " keys=" + nameIndex.size());
+            return nameIndex;
+        }
+        long t0 = System.nanoTime();
         Map<String, List<TransactionRecord>> index = new java.util.HashMap<>();
         if (transactions != null) {
             for (TransactionRecord r : transactions) {
@@ -645,6 +656,9 @@ public class FamilyAssetTab extends JPanel {
         }
         nameIndex = index;
         nameIndexSource = transactions;
+        com.bankflow.util.TimingLogger.record("click.index.name",
+                (System.nanoTime() - t0) / 1_000_000,
+                "hit=false rows=" + rows + " keys=" + index.size());
         return index;
     }
 

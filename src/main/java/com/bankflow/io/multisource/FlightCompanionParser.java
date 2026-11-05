@@ -41,9 +41,27 @@ public class FlightCompanionParser implements DataSourceParser {
 
     @Override
     public List<PersonInfo> parse(File directory) {
+        return new ArrayList<>(parseAll(directory).getPersons());
+    }
+
+    /**
+     * 遍历目录下所有Excel文件，提取每个人的航班同行关系
+     */
+    public List<RelationshipInfo> parseAllRelationships(File directory) {
+        return new ArrayList<>(parseAll(directory).getRelationships());
+    }
+
+    @Override
+    public List<RelationshipInfo> parseRelationships(File directory) {
+        return parseAllRelationships(directory);
+    }
+
+    @Override
+    public DataSourceParser.ParseResult parseAll(File directory) {
         List<PersonInfo> persons = new ArrayList<>();
-        File[] files = directory.listFiles((dir, name) -> name.endsWith(".xlsx") || name.endsWith(".xls"));
-        if (files == null || files.length == 0) return persons;
+        List<RelationshipInfo> relationships = new ArrayList<>();
+        File[] files = directory.listFiles((d, name) -> name.endsWith(".xlsx") || name.endsWith(".xls"));
+        if (files == null) return new DataSourceParser.ParseResult(persons, relationships);
 
         for (File file : files) {
             try {
@@ -65,62 +83,37 @@ public class FlightCompanionParser implements DataSourceParser {
                     persons.add(subject);
                 }
 
-                // 从"同订单同行人(已成行)"提取同行人基本信息
-                List<PersonInfo> companions = parseCompanionInfo(file);
-                persons.addAll(companions);
-
+                // 每个文件只打开一次，两个 Sheet 同时产出人物与关系
+                try (FileInputStream fis = new FileInputStream(file);
+                     Workbook wb = new XSSFWorkbook(fis)) {
+                    try {
+                        persons.addAll(parseCompanionInfo(wb));
+                    } catch (Exception e) {
+                        log.warning("[航班同行人] 解析文件失败: " + file.getName() + " - " + e.getMessage());
+                    }
+                    if (!subjectName.isEmpty()) {
+                        try {
+                            relationships.addAll(parseRelationshipsFromExcel(wb, subjectName));
+                        } catch (Exception e) {
+                            log.warning("[航班同行人] 关系提取失败: " + file.getName() + " - " + e.getMessage());
+                        }
+                    }
+                }
             } catch (Exception e) {
                 log.warning("[航班同行人] 解析文件失败: " + file.getName() + " - " + e.getMessage());
             }
         }
 
-        return persons;
-    }
-
-    /**
-     * 遍历目录下所有Excel文件，提取每个人的航班同行关系
-     */
-    public List<RelationshipInfo> parseAllRelationships(File directory) {
-        List<RelationshipInfo> relationships = new ArrayList<>();
-        if (directory == null || !directory.isDirectory()) return relationships;
-
-        File[] files = directory.listFiles((dir, name) -> name.endsWith(".xlsx") || name.endsWith(".xls"));
-        if (files == null) return relationships;
-
-        for (File file : files) {
-            String fileName = file.getName().replaceAll("\\.(xlsx|xls)$", "");
-            Matcher m = FILE_NAME_PATTERN.matcher(fileName);
-            String subjectName = "";
-            if (m.matches()) {
-                subjectName = m.group(1).trim();
-            } else {
-                String[] parts = fileName.split("_", 3);
-                if (parts.length > 0) subjectName = parts[0].trim();
-            }
-            if (subjectName.isEmpty()) continue;
-
-            try {
-                List<RelationshipInfo> fileRels = parseRelationshipsFromExcel(file, subjectName);
-                relationships.addAll(fileRels);
-                log.info("[航班同行人] " + subjectName + " → 提取 " + fileRels.size() + " 条同行关系");
-            } catch (Exception e) {
-                log.warning("[航班同行人] 解析文件失败: " + file.getName() + " - " + e.getMessage());
-            }
-        }
-
-        log.info("[航班同行人] 关系提取完成: " + relationships.size() + " 条");
-        return relationships;
+        return new DataSourceParser.ParseResult(persons, relationships);
     }
 
     /**
      * 从"同订单同行人(已成行)"和"同乘三次以上同行人"提取同行人基本信息
      * 两个sheet的数据合并去重（按身份证号）
      */
-    private List<PersonInfo> parseCompanionInfo(File file) throws Exception {
+    private List<PersonInfo> parseCompanionInfo(Workbook wb) throws Exception {
         List<PersonInfo> persons = new ArrayList<>();
         Map<String, PersonInfo> personByIdCard = new LinkedHashMap<>();
-        try (FileInputStream fis = new FileInputStream(file);
-             Workbook wb = new XSSFWorkbook(fis)) {
 
             // 从两个sheet提取
             String[] sheetNames = {"同订单同行人(已成行)", "同乘三次以上同行人"};
@@ -167,7 +160,6 @@ public class FlightCompanionParser implements DataSourceParser {
                     persons.add(p);
                 }
             }
-        }
         return persons;
     }
 
@@ -175,10 +167,8 @@ public class FlightCompanionParser implements DataSourceParser {
      * 从"同订单同行人(已成行)"和"同乘三次以上同行人"提取同行关系
      * 按同行人分组，收集航班记录
      */
-    private List<RelationshipInfo> parseRelationshipsFromExcel(File file, String targetName) throws Exception {
+    private List<RelationshipInfo> parseRelationshipsFromExcel(Workbook wb, String targetName) throws Exception {
         List<RelationshipInfo> relationships = new ArrayList<>();
-        try (FileInputStream fis = new FileInputStream(file);
-             Workbook wb = new XSSFWorkbook(fis)) {
 
             // 共享map，两个sheet的数据合并到同一个RelationshipInfo
             Map<String, RelationshipInfo> relMap = new LinkedHashMap<>();
@@ -205,7 +195,6 @@ public class FlightCompanionParser implements DataSourceParser {
             }
 
             relationships.addAll(relMap.values());
-        }
         return relationships;
     }
 

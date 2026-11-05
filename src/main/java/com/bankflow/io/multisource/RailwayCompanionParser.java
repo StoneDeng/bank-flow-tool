@@ -46,20 +46,34 @@ public class RailwayCompanionParser implements DataSourceParser {
 
     @Override
     public List<PersonInfo> parse(File directory) {
+        return new ArrayList<>(parseAll(directory).getPersons());
+    }
+
+    /**
+     * 遍历目录下所有Excel文件，提取每个人的铁路同行关系
+     */
+    public List<RelationshipInfo> parseAllRelationships(File directory) {
+        return new ArrayList<>(parseAll(directory).getRelationships());
+    }
+
+    @Override
+    public List<RelationshipInfo> parseRelationships(File directory) {
+        return parseAllRelationships(directory);
+    }
+
+    @Override
+    public DataSourceParser.ParseResult parseAll(File directory) {
         List<PersonInfo> persons = new ArrayList<>();
-        File[] files = directory.listFiles((dir, name) -> name.endsWith(".xlsx") || name.endsWith(".xls"));
-        if (files == null || files.length == 0) {
-            return persons;
-        }
+        List<RelationshipInfo> relationships = new ArrayList<>();
+        File[] files = directory.listFiles((d, name) -> name.endsWith(".xlsx") || name.endsWith(".xls"));
+        if (files == null) return new DataSourceParser.ParseResult(persons, relationships);
 
         for (File file : files) {
             try {
-                // 从文件名提取主体人员信息
                 String fileName = file.getName().replaceAll("\\.(xlsx|xls)$", "");
                 Matcher matcher = FILE_NAME_PATTERN.matcher(fileName);
                 String subjectName = "";
                 String subjectIdCard = "";
-
                 if (matcher.matches()) {
                     subjectName = matcher.group(1).trim();
                     subjectIdCard = matcher.group(2).trim();
@@ -69,72 +83,41 @@ public class RailwayCompanionParser implements DataSourceParser {
                     if (parts.length > 1) subjectIdCard = parts[1].trim();
                 }
 
-                // 添加主体人员
                 if (!subjectName.isEmpty()) {
                     PersonInfo subject = new PersonInfo(subjectName, subjectIdCard);
                     subject.addDataSource(getDataSourceName());
                     persons.add(subject);
                 }
 
-                // 解析Sheet1提取同行人基本信息
-                List<PersonInfo> companions = parseCompanionInfo(file);
-                persons.addAll(companions);
-
+                // 每个文件只打开一次，Sheet1 出人物、Sheet2 出关系
+                try (FileInputStream fis = new FileInputStream(file);
+                     Workbook workbook = new XSSFWorkbook(fis)) {
+                    try {
+                        persons.addAll(parseCompanionInfo(workbook));
+                    } catch (Exception e) {
+                        log.warning("[铁路同行人] 解析文件失败: " + file.getName() + " - " + e.getMessage());
+                    }
+                    if (!subjectName.isEmpty()) {
+                        try {
+                            relationships.addAll(parseRelationshipsFromExcel(workbook, subjectName));
+                        } catch (Exception e) {
+                            log.warning("[铁路同行人] 关系提取失败: " + file.getName() + " - " + e.getMessage());
+                        }
+                    }
+                }
             } catch (Exception e) {
                 log.warning("[铁路同行人] 解析文件失败: " + file.getName() + " - " + e.getMessage());
             }
         }
 
-        return persons;
-    }
-
-    /**
-     * 遍历目录下所有Excel文件，提取每个人的铁路同行关系
-     */
-    public List<RelationshipInfo> parseAllRelationships(File directory) {
-        List<RelationshipInfo> relationships = new ArrayList<>();
-        if (directory == null || !directory.isDirectory()) {
-            return relationships;
-        }
-
-        File[] files = directory.listFiles((dir, name) -> name.endsWith(".xlsx") || name.endsWith(".xls"));
-        if (files == null) return relationships;
-
-        for (File file : files) {
-            String fileName = file.getName().replaceAll("\\.(xlsx|xls)$", "");
-            Matcher matcher = FILE_NAME_PATTERN.matcher(fileName);
-            String subjectName = "";
-
-            if (matcher.matches()) {
-                subjectName = matcher.group(1).trim();
-            } else {
-                String[] parts = fileName.split("_", 3);
-                if (parts.length > 0) subjectName = parts[0].trim();
-            }
-
-            if (subjectName.isEmpty()) continue;
-
-            try {
-                List<RelationshipInfo> fileRels = parseRelationshipsFromExcel(file, subjectName);
-                relationships.addAll(fileRels);
-                log.info("[铁路同行人] " + subjectName + " → 提取 " + fileRels.size() + " 条同行关系");
-            } catch (Exception e) {
-                log.warning("[铁路同行人] 解析文件失败: " + file.getName() + " - " + e.getMessage());
-            }
-        }
-
-        log.info("[铁路同行人] 关系提取完成: " + relationships.size() + " 条");
-        return relationships;
+        return new DataSourceParser.ParseResult(persons, relationships);
     }
 
     /**
      * 解析Sheet1（同行人员信息），提取同行人基本信息
      */
-    private List<PersonInfo> parseCompanionInfo(File file) throws Exception {
+    private List<PersonInfo> parseCompanionInfo(Workbook workbook) throws Exception {
         List<PersonInfo> persons = new ArrayList<>();
-
-        try (FileInputStream fis = new FileInputStream(file);
-             Workbook workbook = new XSSFWorkbook(fis)) {
 
             Sheet sheet = workbook.getSheet("同行人员信息");
             if (sheet == null) sheet = workbook.getSheetAt(0);
@@ -187,7 +170,6 @@ public class RailwayCompanionParser implements DataSourceParser {
 
                 persons.add(person);
             }
-        }
 
         return persons;
     }
@@ -196,11 +178,8 @@ public class RailwayCompanionParser implements DataSourceParser {
      * 解析Sheet2（同行人员客票信息），提取同行关系
      * 按同行人分组，统计同行次数，收集乘车详情
      */
-    private List<RelationshipInfo> parseRelationshipsFromExcel(File file, String targetName) throws Exception {
+    private List<RelationshipInfo> parseRelationshipsFromExcel(Workbook workbook, String targetName) throws Exception {
         List<RelationshipInfo> relationships = new ArrayList<>();
-
-        try (FileInputStream fis = new FileInputStream(file);
-             Workbook workbook = new XSSFWorkbook(fis)) {
 
             Sheet sheet = workbook.getSheet("同行人员客票信息");
             if (sheet == null) sheet = workbook.getSheetAt(1);
@@ -283,7 +262,6 @@ public class RailwayCompanionParser implements DataSourceParser {
             }
 
             relationships.addAll(relMap.values());
-        }
 
         return relationships;
     }

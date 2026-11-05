@@ -80,6 +80,9 @@ public class BankFlowUI extends JFrame implements AnalysisView {
 
     private AnalysisController analysisController;
 
+    /** 打点用：本次运行内主体切换序号（仅用于日志判断"首次点击"，不影响行为） */
+    private long subjectSwitchSeq = 0;
+
     static {
         System.setProperty("org.apache.poi.openxml4j.util.ZipSecureFile.maxEntrySize", "0");
         System.setProperty("org.apache.poi.openxml4j.util.ZipSecureFile.maxTextSize", "0");
@@ -495,26 +498,51 @@ public class BankFlowUI extends JFrame implements AnalysisView {
 
     /** 切换右侧分析视图到指定分析主体（人员或企业） */
     private void switchToSubject(String name) {
-        if (analysisController == null) return;
-        if (analysisController.getResultStore().getPersonAnalysisMap().isEmpty()) return;
+        final long clickT0 = System.nanoTime();
+        final long seq = ++subjectSwitchSeq;
+        log.info("[TIMING] click.subject.begin seq=" + seq + " first=" + (seq == 1) + " name=" + name);
+        if (analysisController == null) {
+            logSubjectSwitch(name, seq, clickT0, "skip.noController");
+            return;
+        }
+        if (analysisController.getResultStore().getPersonAnalysisMap().isEmpty()) {
+            logSubjectSwitch(name, seq, clickT0, "skip.noResults");
+            return;
+        }
         // 无分析结果的主体不切换：否则会沿用上一个主体的数据，界面张冠李戴
         if (!analysisController.getResultStore().getPersonAnalysisMap().containsKey(name)) {
+            logSubjectSwitch(name, seq, clickT0, "skip.notSubject");
             JOptionPane.showMessageDialog(this,
                     "「" + name + "」不在本案银行流水的本方账户持有人中，无分析数据可查看。",
                     "无分析数据", JOptionPane.WARNING_MESSAGE);
             return;
         }
+        long loadT0 = System.nanoTime();
         boolean organization = classifyAsOrganization(name);
         // 顺序很关键：先把数据落到 store，再静默替换画像页签组件，最后一次性渲染。
         // 原顺序（先换组件并刷新、后加载数据）会让新页签先用旧主体的数据绘制一帧，
         // 表现为「企业→人员」切换时人物画像里短暂显示上一个主体的家庭成员。
         analysisController.getResultStore().loadPersonAnalysis(name);
+        long loadMs = (System.nanoTime() - loadT0) / 1_000_000;
+        long orgT0 = System.nanoTime();
         if (visualizationPanel != null) {
             visualizationPanel.setSubjectOrganizationQuiet(organization);
         }
+        long orgMs = (System.nanoTime() - orgT0) / 1_000_000;
         // UI 层的右键纠正优先于 loadPersonAnalysis 的启发式判定，分析层以此为准
         analysisController.getResultStore().setCurrentSubjectOrganization(organization);
+        log.info("[TIMING] click.subject.load=" + loadMs + "ms org=" + orgMs + "ms seq=" + seq + " name=" + name);
         analysisController.renderCurrentSubject();
+        logSubjectSwitch(name, seq, clickT0, "ok");
+    }
+
+    /** 打点：主体切换总耗时与结果（纯日志，不参与任何业务判断） */
+    private void logSubjectSwitch(String name, long seq, long clickT0, String outcome) {
+        long ms = (System.nanoTime() - clickT0) / 1_000_000;
+        int personCount = analysisController != null
+                ? analysisController.getResultStore().getPersonAnalysisMap().size() : 0;
+        log.info("[TIMING] click.subject=" + ms + "ms seq=" + seq + " first=" + (seq == 1)
+                + " outcome=" + outcome + " personResults=" + personCount + " name=" + name);
     }
 
     /**
@@ -1312,18 +1340,24 @@ public class BankFlowUI extends JFrame implements AnalysisView {
      * 避免一处故障（如空指针）导致后面的页签全部拿不到数据而空白。
      */
     private static void pushTab(String tabName, Runnable push) {
+        com.bankflow.util.TimingLogger.start("click.tab." + tabName);
         try {
             push.run();
         } catch (Throwable t) {
             log.warn("页签数据推送失败（已跳过，不影响其它页签）: " + tabName, t);
+        } finally {
+            com.bankflow.util.TimingLogger.stop("click.tab." + tabName);
         }
     }
 
     @Override
     public void setVisualizationData(AnalysisResultStore store) {
         Runnable apply = () -> {
+            final long panelT0 = System.nanoTime();
             if (store == null || store.getTotalIncome() == null) {
                 visualizationPanel.clearCharts();
+                com.bankflow.util.TimingLogger.record("click.panel",
+                        (System.nanoTime() - panelT0) / 1_000_000, "outcome=empty");
                 return;
             }
 
@@ -1601,6 +1635,8 @@ public class BankFlowUI extends JFrame implements AnalysisView {
             }
             visualizationPanel.updateFamilyAssetSummary(propCount, totalArea, vehCount, legalRepName, legalRepInCase);
             });
+            com.bankflow.util.TimingLogger.record("click.panel",
+                    (System.nanoTime() - panelT0) / 1_000_000, "outcome=ok target=" + targetPerson);
         };
         // 切换主体时本方法已在 EDT 上，直接同步执行：若再 invokeLater，
         // 中间会插入一帧"页签已换、数据还是旧主体"的绘制，造成可见的闪烁

@@ -62,8 +62,21 @@ public final class PersonnelCacheService {
         if (nameKey.isEmpty()) return null;
         String idKey = cacheKey(idCard);
         try {
+            long readT0 = System.nanoTime();
             String json = Files.readString(file, StandardCharsets.UTF_8);
+            long readMs = (System.nanoTime() - readT0) / 1_000_000;
+            long fileBytes = -1L;
+            try {
+                fileBytes = Files.size(file);
+            } catch (Exception ignoredSize) {
+                // 仅用于日志，取不到大小不影响读取流程
+            }
+            long parseT0 = System.nanoTime();
             Map<String, CachedRecord> cache = GSON.fromJson(json, CACHE_TYPE);
+            long parseMs = (System.nanoTime() - parseT0) / 1_000_000;
+            com.bankflow.util.TimingLogger.record("click.personnel.load", readMs + parseMs,
+                    "read=" + readMs + "ms bytes=" + fileBytes + " parse=" + parseMs + "ms records="
+                            + (cache == null ? 0 : cache.size()) + " target=" + targetName);
             if (cache == null || cache.isEmpty()) return null;
 
             CachedRecord cached = null;

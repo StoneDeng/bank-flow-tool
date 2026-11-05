@@ -110,6 +110,7 @@ public class CollisionAnalysisTab extends JPanel {
     }
 
     public void updateCollisionPanel(CollisionAnalyzer.CollisionResult result) {
+        long panelT0 = System.nanoTime();
         this.currentCollisionResult = result;
         // 记录该结果对应的关联人数据，之后同一份数据再进来就不必重跑分析
         this.collisionResultRelationsKey = allCounterpartyRelations;
@@ -118,10 +119,16 @@ public class CollisionAnalysisTab extends JPanel {
             collisionPointListModel.clear();
             updatePersonSummaryCards(new ArrayList<>());
             showEmptyState();
+            com.bankflow.util.TimingLogger.record("click.collision.panel",
+                    (System.nanoTime() - panelT0) / 1_000_000, "points=0 outcome=empty");
             return;
         }
         allCollisionPoints = new ArrayList<>(result.getCollisionPoints());
         applySortAndFilter();
+        com.bankflow.util.TimingLogger.record("click.collision.panel",
+                (System.nanoTime() - panelT0) / 1_000_000,
+                "points=" + allCollisionPoints.size()
+                        + " visible=" + collisionPointListModel.getSize());
     }
 
     /**
@@ -308,6 +315,8 @@ public class CollisionAnalysisTab extends JPanel {
     }
 
     private void applySortAndFilter() {
+        long filterT0 = System.nanoTime();
+        int allSize = allCollisionPoints == null ? 0 : allCollisionPoints.size();
         List<CollisionPoint> filtered = new ArrayList<>(allCollisionPoints);
 
         // 按目标人员筛选：未选人员时不显示任何碰撞点
@@ -364,6 +373,11 @@ public class CollisionAnalysisTab extends JPanel {
         } else {
             showEmptyState();
         }
+        com.bankflow.util.TimingLogger.record("click.collision.sort",
+                (System.nanoTime() - filterT0) / 1_000_000,
+                "all=" + allSize + " filtered=" + filtered.size()
+                        + " target=" + filterByTargetPerson + " highValueOnly=" + filterHighValueOnly
+                        + " statFilter=" + statFilter);
     }
 
     // ==================== 自定义列表渲染器 ====================

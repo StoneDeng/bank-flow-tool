@@ -43,50 +43,7 @@ public class SameCarViolationParser implements DataSourceParser {
 
     @Override
     public List<PersonInfo> parse(File directory) {
-        List<PersonInfo> persons = new ArrayList<>();
-        File[] files = directory.listFiles((dir, name) -> name.endsWith(".xlsx") || name.endsWith(".xls"));
-        
-        if (files == null || files.length == 0) {
-            return persons;
-        }
-
-        for (File file : files) {
-            try {
-                // 从文件名提取主体人员信息
-                String fileName = file.getName().replaceAll("\\.(xlsx|xls)$", "");
-                Matcher matcher = FILE_NAME_PATTERN.matcher(fileName);
-                        
-                String subjectName = "";
-                String subjectIdCard = "";
-                        
-                if (matcher.matches()) {
-                    subjectName = matcher.group(1).trim();
-                    subjectIdCard = matcher.group(2).trim();
-                } else {
-                    // 容错：如果文件名格式不匹配，尝试简单分割
-                    String[] parts = fileName.split("_", 3);
-                    if (parts.length > 0) subjectName = parts[0].trim();
-                    if (parts.length > 1) subjectIdCard = parts[1].trim();
-                }
-        
-                // 添加主体人员
-                if (!subjectName.isEmpty()) {
-                    PersonInfo subject = new PersonInfo(subjectName, subjectIdCard);
-                    subject.addDataSource(getDataSourceName());
-                    persons.add(subject);
-                }
-        
-                // 解析Excel内容，提取同车人员
-                List<PersonInfo> coPersons = parseExcel(file, subjectName);
-                persons.addAll(coPersons);
-        
-            } catch (Exception e) {
-                log.warning("[同车违章] 解析文件失败: " + file.getName() + " - " + e.getMessage());
-                // 继续处理其他文件，不中断
-            }
-        }
-
-        return persons;
+        return new ArrayList<>(parseAll(directory).getPersons());
     }
 
     /**
@@ -96,39 +53,64 @@ public class SameCarViolationParser implements DataSourceParser {
      * @return 所有主体的关系列表
      */
     public List<RelationshipInfo> parseAllRelationships(File directory) {
-        List<RelationshipInfo> relationships = new ArrayList<>();
-        if (directory == null || !directory.isDirectory()) {
-            return relationships;
-        }
+        return new ArrayList<>(parseAll(directory).getRelationships());
+    }
 
-        File[] files = directory.listFiles((dir, name) -> name.endsWith(".xlsx") || name.endsWith(".xls"));
-        if (files == null) return relationships;
+    @Override
+    public List<RelationshipInfo> parseRelationships(File directory) {
+        return parseAllRelationships(directory);
+    }
+
+    @Override
+    public DataSourceParser.ParseResult parseAll(File directory) {
+        List<PersonInfo> persons = new ArrayList<>();
+        List<RelationshipInfo> relationships = new ArrayList<>();
+        File[] files = directory.listFiles((d, name) -> name.endsWith(".xlsx") || name.endsWith(".xls"));
+        if (files == null) return new DataSourceParser.ParseResult(persons, relationships);
 
         for (File file : files) {
-            String fileName = file.getName().replaceAll("\\.(xlsx|xls)$", "");
-            Matcher matcher = FILE_NAME_PATTERN.matcher(fileName);
-            String subjectName = "";
-
-            if (matcher.matches()) {
-                subjectName = matcher.group(1).trim();
-            } else {
-                String[] parts = fileName.split("_", 3);
-                if (parts.length > 0) subjectName = parts[0].trim();
-            }
-
-            if (subjectName.isEmpty()) continue;
-
             try {
-                List<RelationshipInfo> fileRels = parseRelationshipsFromExcel(file, subjectName);
-                relationships.addAll(fileRels);
-                log.info("[同车违章] " + subjectName + " → 提取 " + fileRels.size() + " 条同车关系");
+                String fileName = file.getName().replaceAll("\\.(xlsx|xls)$", "");
+                Matcher matcher = FILE_NAME_PATTERN.matcher(fileName);
+                String subjectName = "";
+                String subjectIdCard = "";
+                if (matcher.matches()) {
+                    subjectName = matcher.group(1).trim();
+                    subjectIdCard = matcher.group(2).trim();
+                } else {
+                    String[] parts = fileName.split("_", 3);
+                    if (parts.length > 0) subjectName = parts[0].trim();
+                    if (parts.length > 1) subjectIdCard = parts[1].trim();
+                }
+
+                if (!subjectName.isEmpty()) {
+                    PersonInfo subject = new PersonInfo(subjectName, subjectIdCard);
+                    subject.addDataSource(getDataSourceName());
+                    persons.add(subject);
+                }
+
+                // 每个文件只打开一次，同一 Sheet 同时产出人物与关系
+                try (FileInputStream fis = new FileInputStream(file);
+                     Workbook workbook = new XSSFWorkbook(fis)) {
+                    try {
+                        persons.addAll(parseExcel(workbook, subjectName));
+                    } catch (Exception e) {
+                        log.warning("[同车违章] 解析文件失败: " + file.getName() + " - " + e.getMessage());
+                    }
+                    if (!subjectName.isEmpty()) {
+                        try {
+                            relationships.addAll(parseRelationshipsFromExcel(workbook, subjectName));
+                        } catch (Exception e) {
+                            log.warning("[同车违章] 关系提取失败: " + file.getName() + " - " + e.getMessage());
+                        }
+                    }
+                }
             } catch (Exception e) {
                 log.warning("[同车违章] 解析文件失败: " + file.getName() + " - " + e.getMessage());
             }
         }
 
-        log.info("[同车违章] 关系提取完成: " + relationships.size() + " 条");
-        return relationships;
+        return new DataSourceParser.ParseResult(persons, relationships);
     }
 
     // 不需要存入details的列（已在其他字段存储或无展示价值）
@@ -136,11 +118,8 @@ public class SameCarViolationParser implements DataSourceParser {
             "姓名", "身份证号", "同次数", "照片", "图片", "头像"
     ));
 
-    private List<RelationshipInfo> parseRelationshipsFromExcel(File file, String targetName) throws Exception {
+    private List<RelationshipInfo> parseRelationshipsFromExcel(Workbook workbook, String targetName) throws Exception {
         List<RelationshipInfo> relationships = new ArrayList<>();
-
-        try (FileInputStream fis = new FileInputStream(file);
-             Workbook workbook = new XSSFWorkbook(fis)) {
 
             Sheet sheet = workbook.getSheetAt(0);
             if (sheet == null) return relationships;
@@ -184,17 +163,13 @@ public class SameCarViolationParser implements DataSourceParser {
                     relationships.add(rel);
                 }
             }
-        }
 
         return relationships;
     }
 
-    private List<PersonInfo> parseExcel(File file, String subjectName) throws Exception {
+    private List<PersonInfo> parseExcel(Workbook workbook, String subjectName) throws Exception {
         List<PersonInfo> persons = new ArrayList<>();
-        
-        try (FileInputStream fis = new FileInputStream(file);
-             Workbook workbook = new XSSFWorkbook(fis)) {
-            
+
             Sheet sheet = workbook.getSheetAt(0);
             if (sheet == null) return persons;
 
@@ -215,7 +190,6 @@ public class SameCarViolationParser implements DataSourceParser {
                     persons.add(person);
                 }
             }
-        }
 
         return persons;
     }

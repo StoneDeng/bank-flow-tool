@@ -974,9 +974,13 @@ public class AnalysisResultStore {
      * 懒构建 nameClean → 流水 的索引，数据源变化时自动重建
      */
     private Map<String, List<TransactionRecord>> getSubjectTransactionIndex() {
+        int rows = deduplicatedTransactions == null ? 0 : deduplicatedTransactions.size();
         if (subjectTransactionIndex != null && subjectIndexSource == deduplicatedTransactions) {
+            com.bankflow.util.TimingLogger.record("click.index.subject", 0,
+                    "hit=true rows=" + rows + " keys=" + subjectTransactionIndex.size());
             return subjectTransactionIndex;
         }
+        long t0 = System.nanoTime();
         Map<String, List<TransactionRecord>> index = new HashMap<>();
         for (TransactionRecord r : deduplicatedTransactions) {
             if (r.nameClean == null) continue;
@@ -985,6 +989,9 @@ public class AnalysisResultStore {
         }
         subjectTransactionIndex = index;
         subjectIndexSource = deduplicatedTransactions;
+        com.bankflow.util.TimingLogger.record("click.index.subject",
+                (System.nanoTime() - t0) / 1_000_000,
+                "hit=false rows=" + rows + " keys=" + index.size());
         return index;
     }
     
