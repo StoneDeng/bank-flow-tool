@@ -192,14 +192,14 @@ public class CollisionAnalysisTab extends JPanel {
         leftPanel.setBackground(UIConstants.SECTION_BG);
         leftPanel.setBorder(BorderFactory.createCompoundBorder(
             new com.bankflow.ui.theme.RoundedLineBorder(UIConstants.BORDER_LIGHT, UIConstants.RADIUS_MD),
-            BorderFactory.createEmptyBorder(UIConstants.SPACING_SM + 2, UIConstants.SPACING_SM,
+            BorderFactory.createEmptyBorder(UIConstants.SPACING_SM + 2, 0,
                     UIConstants.SPACING_SM + 2, UIConstants.SPACING_SM)));
 
         // 标题：简洁 JLabel 风格（与家庭资产一致）
         JLabel leftTitle = new JLabel("交集明细");
         leftTitle.setFont(UIConstants.SUBTITLE_FONT);
         leftTitle.setForeground(UIConstants.TEXT_PRIMARY);
-        leftTitle.setBorder(new EmptyBorder(2, 4, UIConstants.SPACING_SM, 0));
+        leftTitle.setBorder(new EmptyBorder(2, 3, UIConstants.SPACING_SM, 0));
 
         // 排序/筛选工具栏
         JPanel toolbar = createSortFilterToolbar();
@@ -236,7 +236,7 @@ public class CollisionAnalysisTab extends JPanel {
         // DetailContentPanel 声明宽度跟随视口，防止内容面板宽度小于视口时被 JViewport 水平居中而产生左侧空白
         collisionDetailPanel = new DetailContentPanel();
         collisionDetailPanel.setBackground(CARD_BG);
-        collisionDetailPanel.setBorder(new EmptyBorder(10, 4, 14, 4));
+        collisionDetailPanel.setBorder(new EmptyBorder(10, 0, 14, 4));
 
         collisionDetailScroll = createStyledScrollPane(collisionDetailPanel);
 
@@ -244,7 +244,7 @@ public class CollisionAnalysisTab extends JPanel {
         rightPanel.setBackground(UIConstants.SECTION_BG);
         rightPanel.setBorder(BorderFactory.createCompoundBorder(
             new com.bankflow.ui.theme.RoundedLineBorder(UIConstants.BORDER_LIGHT, UIConstants.RADIUS_MD),
-            new EmptyBorder(UIConstants.SPACING_MD, UIConstants.SPACING_LG,
+            new EmptyBorder(UIConstants.SPACING_MD, 0,
                     UIConstants.SPACING_MD, UIConstants.SPACING_LG)));
 
         // 标题栏：左侧简洁标题（全局视角改为点击交集人姓名弹窗查看）
@@ -275,7 +275,7 @@ public class CollisionAnalysisTab extends JPanel {
     private JPanel createSortFilterToolbar() {
         JPanel toolbar = new JPanel(new BorderLayout(8, 0));
         toolbar.setOpaque(false);
-        toolbar.setBorder(new EmptyBorder(0, 0, UIConstants.SPACING_SM, 0));
+        toolbar.setBorder(new EmptyBorder(0, 3, UIConstants.SPACING_SM, 0));
 
         // 左侧：排序 + 高价值筛选（单行，不折行）
         JPanel leftRow = new JPanel();
@@ -394,7 +394,7 @@ public class CollisionAnalysisTab extends JPanel {
 
         CollisionPointCellRenderer() {
             setLayout(new BoxLayout(this, BoxLayout.Y_AXIS));
-            setBorder(new EmptyBorder(5, 8, 5, 8));
+            setBorder(new EmptyBorder(5, 3, 5, 8));
             nameLabel.setFont(UIConstants.LABEL_FONT);
             metaLabel.setFont(UIConstants.CAPTION_FONT);
             metaLabel.setForeground(UIConstants.TEXT_SECONDARY);
@@ -429,12 +429,12 @@ public class CollisionAnalysisTab extends JPanel {
                 setBackground(UIConstants.PRIMARY_LIGHT);
                 setBorder(BorderFactory.createCompoundBorder(
                         BorderFactory.createMatteBorder(0, 3, 0, 0, UIConstants.PRIMARY_COLOR),
-                        new EmptyBorder(5, 5, 5, 8)));
+                        new EmptyBorder(5, 0, 5, 8)));
                 nameLabel.setForeground(UIConstants.PRIMARY_COLOR);
                 nameLabel.setFont(UIConstants.LABEL_FONT.deriveFont(Font.BOLD));
             } else {
                 setBackground(index % 2 == 0 ? CARD_BG : UIConstants.SECTION_BG);
-                setBorder(new EmptyBorder(5, 8, 5, 8));
+                setBorder(new EmptyBorder(5, 3, 5, 8));
                 nameLabel.setForeground(UIConstants.TEXT_PRIMARY);
                 nameLabel.setFont(UIConstants.LABEL_FONT);
             }
