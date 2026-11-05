@@ -151,8 +151,8 @@ public class FundFlowTrackingPanel extends JPanel {
                 String colName = table.getColumnName(column);
                 // 特定列覆盖颜色/加粗
                 if ("风险等级".equals(colName)) { String r = (String) value; if ("高".equals(r)) { setForeground(DANGER_COLOR); setFont(BODY_BOLD_FONT); } else if ("中".equals(r)) { setForeground(WARNING_COLOR); } else { setForeground(SUCCESS_COLOR); } }
-                else if ("断链提示".equals(colName)) { String tip = (String) value; if (tip != null && !tip.trim().isEmpty()) { setForeground(DANGER_COLOR); setFont(SMALL_FONT); } }
-                setBorder(BorderFactory.createEmptyBorder(5, 10, 5, 10)); return this;
+                else if ("断链提示".equals(colName)) { String tip = (String) value; if (tip != null && !tip.trim().isEmpty()) { setForeground(DANGER_COLOR); setFont(LABEL_FONT); } }
+                setBorder(BorderFactory.createEmptyBorder(5, 12, 5, 12)); return this;
             }
         });
         JScrollPane sc = com.bankflow.ui.theme.UIComponents.cardTable(fundFlowTable);

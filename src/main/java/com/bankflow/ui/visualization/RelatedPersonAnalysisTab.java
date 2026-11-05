@@ -219,6 +219,7 @@ public class RelatedPersonAnalysisTab extends JPanel {
         counterpartyTable.setDefaultRenderer(Object.class, new DefaultTableCellRenderer() {
             @Override public Component getTableCellRendererComponent(JTable table, Object value, boolean isSelected, boolean hasFocus, int row, int column) {
                 Component c = super.getTableCellRendererComponent(table, value, isSelected, hasFocus, row, column);
+                setBorder(new javax.swing.border.EmptyBorder(0, 12, 0, 12));
                 int modelRow = table.convertRowIndexToModel(row);
                 if (!isSelected) {
                     // 判断是否为单项转账（转入=0 或 转出=0）

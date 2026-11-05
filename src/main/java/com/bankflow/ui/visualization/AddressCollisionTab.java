@@ -87,6 +87,7 @@ public class AddressCollisionTab extends JPanel {
             @Override
             public Component getTableCellRendererComponent(JTable table, Object value, boolean isSelected, boolean hasFocus, int row, int column) {
                 Component c = super.getTableCellRendererComponent(table, value, isSelected, hasFocus, row, column);
+                setBorder(new EmptyBorder(0, 12, 0, 12));
                 if (!isSelected) {
                     String type = String.valueOf(table.getValueAt(row, 0));
                     if ("房产坐落".equals(type)) {
@@ -138,6 +139,7 @@ public class AddressCollisionTab extends JPanel {
             @Override
             public Component getTableCellRendererComponent(JTable table, Object value, boolean isSelected, boolean hasFocus, int row, int column) {
                 Component c = super.getTableCellRendererComponent(table, value, isSelected, hasFocus, row, column);
+                setBorder(new EmptyBorder(0, 12, 0, 12));
                 setHorizontalAlignment(SwingConstants.CENTER);
                 if (!isSelected) {
                     try {

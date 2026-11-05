@@ -127,7 +127,7 @@ public class TellerCollisionTab extends JPanel {
                 setToolTipText(hitDates != null
                         ? "同日存取：" + String.join("、", hitDates) + "（本主体与其他主体经该柜员一存一取，疑似柜台过账）"
                         : null);
-                setBorder(BorderFactory.createEmptyBorder(5, 10, 5, 10));
+                setBorder(BorderFactory.createEmptyBorder(5, 12, 5, 12));
                 return this;
             }
         });
@@ -179,7 +179,7 @@ public class TellerCollisionTab extends JPanel {
                     setForeground(TEXT_PRIMARY);
                     setFont(table.getFont());
                 }
-                setBorder(BorderFactory.createEmptyBorder(5, 10, 5, 10));
+                setBorder(BorderFactory.createEmptyBorder(5, 12, 5, 12));
                 return this;
             }
         });

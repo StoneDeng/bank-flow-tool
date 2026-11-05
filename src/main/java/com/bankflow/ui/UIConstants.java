@@ -22,29 +22,30 @@ public final class UIConstants {
     public static final Color PRIMARY_DARK    = PRIMARY_ACTIVE;           // 向后兼容
     public static final Color PRIMARY_LIGHT   = new Color(230, 244, 255); // 浅蓝（选中/高亮背景）#E6F4FF
     public static final Color PRIMARY_BORDER  = new Color(145, 200, 255); // 蓝色控件描边 #91CAFF
-    public static final Color SUCCESS_COLOR   = new Color(103, 194, 58);  // 成功绿 #67C23A
-    public static final Color WARNING_COLOR   = new Color(230, 162, 60);  // 警告橙 #E6A23C
-    public static final Color DANGER_COLOR    = new Color(245, 108, 108); // 危险红 #F56C6C
-    public static final Color DANGER_HOVER    = new Color(255, 120, 117);
+    // 状态色统一按「深字浅底」：这三个值只用于文字/图标/描边，不再作正文浅色
+    public static final Color SUCCESS_COLOR   = new Color(46, 125, 50);   // 成功绿文字 #2E7D32（白底 5.13:1）
+    public static final Color WARNING_COLOR   = new Color(161, 98, 7);    // 警告橙文字 #A16207（白底 4.92:1）
+    public static final Color DANGER_COLOR    = new Color(198, 40, 40);   // 危险红唯一值 #C62828（白底 5.62:1）
+    public static final Color DANGER_HOVER    = new Color(180, 35, 24);   // 危险红悬停 #B42318
     public static final Color INFO_COLOR      = new Color(22, 119, 255);
 
     // ===================== 语义色：风险等级（履历时间轴 / 异常标注） =====================
     public static final Color RISK_LOW_FG    = new Color(91, 112, 131);   // 低风险文字
     public static final Color RISK_LOW_BG    = new Color(238, 242, 246);  // 低风险底色
-    public static final Color RISK_MID_FG    = new Color(183, 121, 31);   // 中风险文字
+    public static final Color RISK_MID_FG    = WARNING_COLOR;            // 中风险文字（与警告橙同色阶）
     public static final Color RISK_MID_BG    = new Color(255, 248, 225);  // 中风险底色
-    public static final Color RISK_HIGH_FG   = new Color(216, 74, 20);    // 高风险文字
+    public static final Color RISK_HIGH_FG   = new Color(194, 65, 12);    // 高风险文字 #C2410C（白底 5.18:1，独立于危险红）
     public static final Color RISK_HIGH_BG   = new Color(255, 240, 232);  // 高风险底色
-    public static final Color RISK_SEVERE_FG = new Color(198, 40, 40);    // 极高风险文字
+    public static final Color RISK_SEVERE_FG = DANGER_COLOR;             // 极高风险文字（收敛到危险红）
     public static final Color RISK_SEVERE_BG = new Color(253, 236, 236);  // 极高风险底色
     public static final Color RISK_ORANGE    = new Color(255, 120, 63);   // 4 级严重 / 高风险橙红（原散在 getSeverityColor/getRiskLevelColor 内联）
 
     // ===================== 语义色：现金 / 资金方向 =====================
     public static final Color CASH_FG      = new Color(114, 46, 209);    // 现金标记文字
     public static final Color CASH_BG      = new Color(243, 232, 255);   // 现金标记底色
-    public static final Color MONEY_IN_FG  = new Color(46, 125, 50);     // 流入文字（绿）
+    public static final Color MONEY_IN_FG  = SUCCESS_COLOR;              // 流入文字（与成功绿同色阶）
     public static final Color MONEY_IN_BG  = new Color(232, 245, 233);   // 流入底色（浅绿）
-    public static final Color MONEY_OUT_FG = new Color(198, 40, 40);     // 流出文字（红）
+    public static final Color MONEY_OUT_FG = DANGER_COLOR;               // 流出文字（收敛到危险红）
     public static final Color MONEY_OUT_BG = new Color(253, 236, 236);   // 流出底色（浅红）
     public static final Color FOCUS_BG     = new Color(245, 250, 255);   // 聚焦任期背景（淡蓝）
     public static final Color SALARY_FG    = new Color(156, 39, 176);    // 工资收入（紫）
@@ -60,14 +61,14 @@ public final class UIConstants {
     public static final Color TAG_GRAY_FG   = new Color(117, 117, 117);  // 标签灰字
 
     // 画像/角色判定卡（标题字 + 浅底）
-    public static final Color PROFILE_RED_FG    = new Color(211, 47, 47);
+    public static final Color PROFILE_RED_FG    = DANGER_COLOR;            // 收敛到危险红
     public static final Color PROFILE_RED_BG    = new Color(255, 242, 240);
     public static final Color PROFILE_ORANGE_FG = new Color(250, 140, 22);
     public static final Color PROFILE_ORANGE_BG = new Color(255, 247, 230);
     public static final Color PROFILE_PURPLE_BG = new Color(249, 240, 255);  // 字色复用 TAG_PURPLE_FG
     public static final Color PROFILE_BLUE_FG   = new Color(25, 118, 210);
     public static final Color PROFILE_BLUE_BG   = new Color(230, 244, 255);
-    public static final Color PROFILE_GREEN_FG  = new Color(56, 142, 60);
+    public static final Color PROFILE_GREEN_FG  = SUCCESS_COLOR;          // 收敛到成功绿
     public static final Color PROFILE_GREEN_BG  = new Color(246, 255, 237);
 
     // 关联强度星级（1~2 级复用 TEXT_PLACEHOLDER / WARNING_COLOR，4 级复用 DANGER_COLOR）
@@ -92,7 +93,7 @@ public final class UIConstants {
     public static final Color RELATION_MARK_BG = new Color(255, 236, 240); // 重要标记行底
     public static final Color STAT_BLUE        = new Color(33, 150, 243);  // 房产统计卡
     public static final Color WITHDRAW_COLOR   = new Color(134, 100, 180); // 取现异常统计紫
-    public static final Color WARNING_DARK     = new Color(180, 83, 9);    // 深色警告文字
+    public static final Color WARNING_DARK     = WARNING_COLOR;            // 深色警告文字（收敛到警告橙）
 
     // ===================== 背景色层级 =====================
     public static final Color APP_BACKGROUND  = new Color(245, 245, 245); // 页面背景 #F5F5F5
@@ -127,7 +128,7 @@ public final class UIConstants {
     public static final Color DETAIL_FILL_BG    = new Color(0xFA, 0xFB, 0xFC); // 详情备注/信息区浅色填充底
     public static final Color DETAIL_INFO_BG    = new Color(0xEA, 0xF2, 0xFF); // 详情信息标签浅蓝底
     public static final Color DETAIL_DANGER_BG  = new Color(0xFF, 0xF1, 0xF0); // 详情风险标签浅红底
-    public static final Color DETAIL_DANGER_FG  = new Color(0xD4, 0x38, 0x0D); // 详情风险文字
+    public static final Color DETAIL_DANGER_FG  = DANGER_COLOR;               // 详情风险文字（收敛到危险红）
     public static final Color DETAIL_ACCENT_DOT = new Color(0x91, 0xC4, 0xFF); // 详情时间轴/点缀圆点
 
     // ===================== 表格样式（Ant 风格：浅灰表头、斑马纹、蓝色选中） =====================
@@ -203,7 +204,7 @@ public final class UIConstants {
     }
 
     public static final int TABLE_ROW_HEIGHT    = computeRowHeight(SMALL_FONT);
-    public static final int TABLE_HEADER_HEIGHT = computeRowHeight(SMALL_BOLD_FONT, 18);
+    public static final int TABLE_HEADER_HEIGHT = 36;   // 全工程唯一表头高度，不再按 DPI 计算
     public static final int LIST_CELL_HEIGHT    = computeRowHeight(LABEL_FONT);
 
     // ===================== 工厂方法 =====================

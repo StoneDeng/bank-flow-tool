@@ -463,16 +463,16 @@ public class TimeCollisionPanel extends JPanel {
     }
 
     private void styleTable(JTable t) {
-        t.setFont(UIConstants.SMALL_FONT);
+        t.setFont(UIConstants.LABEL_FONT);
         t.setRowHeight(UIConstants.TABLE_ROW_HEIGHT);
         t.setShowGrid(false);
         t.setIntercellSpacing(new Dimension(0, 0));
         t.setFillsViewportHeight(true);
         t.setAutoCreateRowSorter(true);
-        t.getTableHeader().setFont(UIConstants.SMALL_FONT.deriveFont(Font.BOLD));
+        t.getTableHeader().setFont(UIConstants.BODY_BOLD_FONT);
         t.getTableHeader().setBackground(UIConstants.TABLE_HEADER_BG);
         t.getTableHeader().setForeground(UIConstants.TABLE_HEADER_FG);
-        t.getTableHeader().setPreferredSize(new Dimension(t.getTableHeader().getPreferredSize().width, 32));
+        t.getTableHeader().setPreferredSize(new Dimension(t.getTableHeader().getPreferredSize().width, UIConstants.TABLE_HEADER_HEIGHT));
         t.setDefaultRenderer(Object.class, new CollisionRenderer());
         t.getColumnModel().getColumn(0).setPreferredWidth(56);
         t.getColumnModel().getColumn(1).setPreferredWidth(340);
@@ -482,15 +482,15 @@ public class TimeCollisionPanel extends JPanel {
     }
 
     private void styleTenureTable(JTable t) {
-        t.setFont(UIConstants.SMALL_FONT);
+        t.setFont(UIConstants.LABEL_FONT);
         t.setRowHeight(UIConstants.TABLE_ROW_HEIGHT);
         t.setShowGrid(false);
         t.setIntercellSpacing(new Dimension(0, 0));
         t.setFillsViewportHeight(true);
-        t.getTableHeader().setFont(UIConstants.SMALL_FONT.deriveFont(Font.BOLD));
+        t.getTableHeader().setFont(UIConstants.BODY_BOLD_FONT);
         t.getTableHeader().setBackground(UIConstants.TABLE_HEADER_BG);
         t.getTableHeader().setForeground(UIConstants.TABLE_HEADER_FG);
-        t.getTableHeader().setPreferredSize(new Dimension(t.getTableHeader().getPreferredSize().width, 32));
+        t.getTableHeader().setPreferredSize(new Dimension(t.getTableHeader().getPreferredSize().width, UIConstants.TABLE_HEADER_HEIGHT));
         t.getTableHeader().setReorderingAllowed(false);
         t.setDefaultRenderer(Object.class, new PaddedRenderer());
         t.getColumnModel().getColumn(0).setPreferredWidth(44);
@@ -589,9 +589,9 @@ public class TimeCollisionPanel extends JPanel {
                 if (item != null && col == 0) {
                     fg = item.getSeverity() >= 3 ? UIConstants.RISK_SEVERE_FG
                             : item.getSeverity() == 2 ? UIConstants.RISK_HIGH_FG : UIConstants.RISK_MID_FG;
-                    setFont(UIConstants.SMALL_FONT.deriveFont(Font.BOLD));
+                    setFont(UIConstants.BODY_BOLD_FONT);
                 } else {
-                    setFont(UIConstants.SMALL_FONT);
+                    setFont(UIConstants.LABEL_FONT);
                 }
             }
             setForeground(fg);

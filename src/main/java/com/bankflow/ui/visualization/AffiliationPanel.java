@@ -64,25 +64,16 @@ public class AffiliationPanel extends JPanel {
             @Override public boolean isCellEditable(int row, int column) { return false; }
         };
         table = new JTable(model);
-        table.setFont(UIConstants.SMALL_FONT);
-        table.setRowHeight(UIConstants.TABLE_ROW_HEIGHT);
-        table.setShowVerticalLines(false);
-        table.setGridColor(UIConstants.BORDER_LIGHT);
-        table.setSelectionBackground(UIConstants.PRIMARY_LIGHT);
-        table.setSelectionForeground(UIConstants.TEXT_PRIMARY);
+        TabUIHelper.styleDataTable(table);
         table.setFillsViewportHeight(true);
-        table.getTableHeader().setFont(UIConstants.LABEL_FONT);
-        table.getTableHeader().setBackground(UIConstants.SECTION_BG);
-        table.getTableHeader().setForeground(UIConstants.TEXT_SECONDARY);
-        table.getTableHeader().setReorderingAllowed(false);
 
         DefaultTableCellRenderer renderer = new DefaultTableCellRenderer() {
             @Override public Component getTableCellRendererComponent(JTable t, Object value, boolean sel,
                                                                      boolean focus, int row, int col) {
                 Component c = super.getTableCellRendererComponent(t, value, sel, focus, row, col);
-                setBorder(BorderFactory.createEmptyBorder(0, 10, 0, 10));
+                setBorder(BorderFactory.createEmptyBorder(0, 12, 0, 12));
                 if (!sel) {
-                    c.setBackground(row % 2 == 0 ? UIConstants.CARD_BG : UIConstants.SECTION_BG);
+                    c.setBackground(row % 2 == 0 ? UIConstants.CARD_BG : UIConstants.TABLE_ROW_ALT_BG);
                     c.setForeground(col == 1 ? UIConstants.PRIMARY_COLOR : UIConstants.TEXT_PRIMARY);
                 }
                 return c;

@@ -301,8 +301,7 @@ public class SummaryFlowPanel extends JPanel {
                 // 禁止 JScrollPane 接管表头，保持表头留在 headerPanel 中
             }
         };
-        summaryFlowTable.setFont(LABEL_FONT);
-        summaryFlowTable.setRowHeight(UIConstants.TABLE_ROW_HEIGHT);
+        com.bankflow.ui.theme.UIComponents.styleTable(summaryFlowTable);
         summaryFlowTable.setAutoResizeMode(JTable.AUTO_RESIZE_OFF);
         summaryFlowTable.setSelectionMode(ListSelectionModel.SINGLE_SELECTION);
 
@@ -328,17 +327,6 @@ public class SummaryFlowPanel extends JPanel {
             }
         };
         summaryFlowTable.setRowSorter(summarySorter);
-
-        JTableHeader header = summaryFlowTable.getTableHeader();
-        header.setFont(SMALL_FONT.deriveFont(Font.BOLD));
-        header.setBackground(TABLE_HEADER_BG);
-        header.setForeground(TABLE_HEADER_FG);
-        header.setReorderingAllowed(false);
-        header.setPreferredSize(new Dimension(header.getPreferredSize().width, UIConstants.TABLE_HEADER_HEIGHT));
-        summaryFlowTable.setShowVerticalLines(false);
-        summaryFlowTable.setShowHorizontalLines(true);
-        summaryFlowTable.setGridColor(UIConstants.TABLE_GRID_COLOR);
-        summaryFlowTable.setIntercellSpacing(new Dimension(0, 1));
 
         // 默认渲染器：交替行色 + 穿透高亮 + 异常交易风险等级高亮 + 条件高亮
         summaryFlowTable.setDefaultRenderer(Object.class, new DefaultTableCellRenderer() {
@@ -896,6 +884,10 @@ public class SummaryFlowPanel extends JPanel {
      * 字体：选中=黑色 > 异常风险等级变色 > 默认黑色
      */
     private void applySummaryRowStyle(Component c, int modelRow, boolean isSelected) {
+        // 统一单元格左右内边距 12px（与 UIComponents.styleTable 保持一致）
+        if (c instanceof javax.swing.JComponent) {
+            ((javax.swing.JComponent) c).setBorder(new EmptyBorder(0, 12, 0, 12));
+        }
         // 渲染器组件是复用的，字体必须每次按基准字体重设，否则标注行的加粗会"传染"给后续所有行
         Font baseFont = (summaryFlowTable != null) ? summaryFlowTable.getFont() : c.getFont();
         c.setFont(baseFont);

@@ -523,20 +523,9 @@ public class FundBurstPanel extends JPanel {
     }
 
     private void styleTable(JTable table, DefaultTableCellRenderer renderer) {
-        table.setFont(UIConstants.SMALL_FONT);
-        table.setRowHeight(UIConstants.TABLE_ROW_HEIGHT);
-        table.setShowVerticalLines(false);
-        table.setGridColor(UIConstants.BORDER_LIGHT);
-        table.setSelectionBackground(UIConstants.PRIMARY_LIGHT);
-        table.setSelectionForeground(UIConstants.TEXT_PRIMARY);
+        // 唯一表格样式入口，避免与其它页签分叉
+        com.bankflow.ui.theme.UIComponents.styleTable(table);
         table.setFillsViewportHeight(true);
-        // 表头与下方资金链路表保持一致：加粗 + 统一表头底色
-        javax.swing.table.JTableHeader header = table.getTableHeader();
-        header.setFont(UIConstants.SMALL_FONT.deriveFont(java.awt.Font.BOLD));
-        header.setBackground(UIConstants.TABLE_HEADER_BG);
-        header.setForeground(UIConstants.TABLE_HEADER_FG);
-        header.setReorderingAllowed(false);
-        header.setPreferredSize(new Dimension(header.getPreferredSize().width, UIConstants.TABLE_HEADER_HEIGHT));
         table.setDefaultRenderer(Object.class, renderer);
     }
 
@@ -546,11 +535,11 @@ public class FundBurstPanel extends JPanel {
         public Component getTableCellRendererComponent(JTable table, Object value, boolean selected,
                                                        boolean focus, int row, int column) {
             super.getTableCellRendererComponent(table, value, selected, focus, row, column);
-            setBorder(BorderFactory.createEmptyBorder(0, 10, 0, 10));
+            setBorder(BorderFactory.createEmptyBorder(0, 12, 0, 12));
             setHorizontalAlignment(PeriodTableModel.isNumeric(column) ? RIGHT : LEFT);
             if (!selected) {
                 setBackground(periodModel.isHighNetOut(row) ? UIConstants.MONEY_OUT_BG
-                        : (row % 2 == 0 ? UIConstants.CARD_BG : UIConstants.SECTION_BG));
+                        : (row % 2 == 0 ? UIConstants.CARD_BG : UIConstants.TABLE_ROW_ALT_BG));
                 setForeground(periodModel.colorAt(row, column));
             } else {
                 setBackground(UIConstants.PRIMARY_LIGHT);

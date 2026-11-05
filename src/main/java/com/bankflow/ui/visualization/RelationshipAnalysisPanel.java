@@ -178,7 +178,7 @@ public class RelationshipAnalysisPanel extends JPanel {
                 // 特定列覆盖
                 if (column == 4) { String nf = (String) value; if (nf != null && nf.contains("-")) setForeground(DANGER_COLOR); else if (nf != null && !"¥0".equals(nf)) setForeground(SUCCESS_COLOR); }
                 if (column == 7) { String m = (String) value; if (m != null && !m.isEmpty()) { setForeground(UIConstants.RELATION_PINK); setFont(SMALL_BOLD_FONT); } }
-                setBorder(BorderFactory.createEmptyBorder(5, 10, 5, 10)); return this;
+                setBorder(BorderFactory.createEmptyBorder(5, 12, 5, 12)); return this;
             }
         });
 

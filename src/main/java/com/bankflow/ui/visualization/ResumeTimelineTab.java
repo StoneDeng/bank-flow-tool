@@ -2301,7 +2301,7 @@ public class ResumeTimelineTab extends JPanel {
                                                            boolean hasFocus, int row, int column) {
                 super.getTableCellRendererComponent(t, value, isSelected, hasFocus, row, column);
                 setHorizontalAlignment(SwingConstants.RIGHT);
-                setFont(UIConstants.CHINESE_FONT.deriveFont(Font.BOLD, 12f));
+                setFont(UIConstants.BODY_BOLD_FONT);
                 setBorder(new EmptyBorder(0, 12, 0, 16));
                 if (!isSelected && row >= 0 && row < filtered.size()) {
                     setForeground(directionColor(filtered.get(row).debitCredit));
@@ -2316,7 +2316,7 @@ public class ResumeTimelineTab extends JPanel {
                                                            boolean hasFocus, int row, int column) {
                 super.getTableCellRendererComponent(t, value, isSelected, hasFocus, row, column);
                 setHorizontalAlignment(SwingConstants.CENTER);
-                setFont(UIConstants.CHINESE_FONT.deriveFont(Font.BOLD, 12f));
+                setFont(UIConstants.BODY_BOLD_FONT);
                 if (!isSelected && row >= 0 && row < filtered.size()) {
                     setForeground(directionColor(filtered.get(row).debitCredit));
                 }

@@ -149,22 +149,12 @@ public final class TabUIHelper {
     }
 
     /**
-     * 统一数据表观感：浅灰表头（12px 粗体/36px 高）+ 行间细分隔线（无竖线）
-     * 列宽、渲染器等由调用方自行设置
+     * 统一数据表观感：唯一实现已收敛到 {@link com.bankflow.ui.theme.UIComponents#styleTable(JTable)}
+     * （13pt 正文 / 36px 表头 / 斑马纹 / 12px 内边距），此处仅做委托，避免两套参数再次分叉。
+     * 列宽、自定义渲染器等由调用方自行设置。
      */
     public static void styleDataTable(JTable table) {
-        table.setFont(LABEL_FONT);
-        table.setRowHeight(UIConstants.TABLE_ROW_HEIGHT);
-        JTableHeader header = table.getTableHeader();
-        header.setFont(SMALL_FONT.deriveFont(Font.BOLD));
-        header.setBackground(UIConstants.TABLE_HEADER_BG);
-        header.setForeground(UIConstants.TABLE_HEADER_FG);
-        header.setReorderingAllowed(false);
-        header.setPreferredSize(new Dimension(header.getPreferredSize().width, UIConstants.TABLE_HEADER_HEIGHT));
-        table.setShowVerticalLines(false);
-        table.setShowHorizontalLines(true);
-        table.setGridColor(UIConstants.TABLE_GRID_COLOR);
-        table.setIntercellSpacing(new Dimension(0, 1));
+        com.bankflow.ui.theme.UIComponents.styleTable(table);
     }
 
     /**
@@ -191,6 +181,7 @@ public final class TabUIHelper {
         header.setBackground(TABLE_HEADER_BG);
         header.setForeground(TABLE_HEADER_FG);
         header.setReorderingAllowed(false);
+        header.setPreferredSize(new Dimension(header.getPreferredSize().width, UIConstants.TABLE_HEADER_HEIGHT));
 
         return table;
     }

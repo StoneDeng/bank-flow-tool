@@ -100,28 +100,17 @@ public class RelatedPartyPanel extends JPanel {
             @Override public boolean isCellEditable(int row, int column) { return false; }
         };
         table = new JTable(model);
-        // 表格样式与「资金爆发」页签的爆发期一览保持一致（字号 / 表头 / 行高 / 斑马纹）
-        table.setFont(UIConstants.SMALL_FONT);
-        table.setRowHeight(UIConstants.TABLE_ROW_HEIGHT);
-        table.setShowVerticalLines(false);
-        table.setGridColor(UIConstants.BORDER_LIGHT);
-        table.setSelectionBackground(UIConstants.PRIMARY_LIGHT);
-        table.setSelectionForeground(UIConstants.TEXT_PRIMARY);
+        // 表格样式统一走 UIComponents.styleTable（字号 / 表头 / 行高 / 斑马纹）
+        TabUIHelper.styleDataTable(table);
         table.setFillsViewportHeight(true);
-        javax.swing.table.JTableHeader tableHeader = table.getTableHeader();
-        tableHeader.setFont(UIConstants.SMALL_FONT.deriveFont(java.awt.Font.BOLD));
-        tableHeader.setBackground(UIConstants.TABLE_HEADER_BG);
-        tableHeader.setForeground(UIConstants.TABLE_HEADER_FG);
-        tableHeader.setReorderingAllowed(false);
-        tableHeader.setPreferredSize(new Dimension(tableHeader.getPreferredSize().width, 36));
 
         table.setDefaultRenderer(Object.class, new DefaultTableCellRenderer() {
             @Override public Component getTableCellRendererComponent(JTable t, Object value, boolean sel,
                                                                      boolean focus, int row, int col) {
                 Component c = super.getTableCellRendererComponent(t, value, sel, focus, row, col);
-                setBorder(BorderFactory.createEmptyBorder(0, 10, 0, 10));
+                setBorder(BorderFactory.createEmptyBorder(0, 12, 0, 12));
                 if (sel) return c;
-                c.setBackground(row % 2 == 0 ? UIConstants.CARD_BG : UIConstants.SECTION_BG);
+                c.setBackground(row % 2 == 0 ? UIConstants.CARD_BG : UIConstants.TABLE_ROW_ALT_BG);
                 switch (col) {
                     case 1:
                         c.setForeground(UIConstants.PRIMARY_COLOR);
