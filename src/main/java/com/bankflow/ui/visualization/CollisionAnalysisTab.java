@@ -1042,6 +1042,14 @@ public class CollisionAnalysisTab extends JPanel {
             }
         };
         styleDataTable(table);
+        // 交集详情表：左右内边距归零。这俩渲染器实例是 styleDataTable 为本表新建的，
+        // 只改本表实例，不动 UIComponents 里的全局默认值（否则全工程表格一起变）。
+        ((javax.swing.JComponent) table.getDefaultRenderer(Object.class))
+                .setBorder(new EmptyBorder(0, 0, 0, 0));
+        ((javax.swing.JComponent) table.getTableHeader().getDefaultRenderer())
+                .setBorder(BorderFactory.createCompoundBorder(
+                        BorderFactory.createMatteBorder(0, 0, 1, 0, UIConstants.BORDER_LIGHT),
+                        new EmptyBorder(0, 0, 0, 0)));
         table.setSelectionMode(ListSelectionModel.SINGLE_SELECTION);
         table.setAutoResizeMode(JTable.AUTO_RESIZE_LAST_COLUMN);
         table.getColumnModel().getColumn(0).setPreferredWidth(130);
