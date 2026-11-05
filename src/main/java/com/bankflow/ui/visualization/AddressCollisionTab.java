@@ -146,7 +146,7 @@ public class AddressCollisionTab extends JPanel {
                         int count = Integer.parseInt(String.valueOf(value));
                         if (count >= 3) {
                             c.setForeground(DANGER_COLOR);
-                            c.setFont(SMALL_BOLD_FONT);
+                            c.setFont(UIConstants.TABLE_BOLD_FONT);
                         } else {
                             c.setForeground(TEXT_PRIMARY);
                         }
