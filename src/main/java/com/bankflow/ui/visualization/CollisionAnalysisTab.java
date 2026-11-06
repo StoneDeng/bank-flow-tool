@@ -236,7 +236,7 @@ public class CollisionAnalysisTab extends JPanel {
         // DetailContentPanel 声明宽度跟随视口，防止内容面板宽度小于视口时被 JViewport 水平居中而产生左侧空白
         collisionDetailPanel = new DetailContentPanel();
         collisionDetailPanel.setBackground(CARD_BG);
-        collisionDetailPanel.setBorder(new EmptyBorder(10, 0, 14, 4));
+        collisionDetailPanel.setBorder(new EmptyBorder(10, 0, 14, 0));
 
         collisionDetailScroll = createStyledScrollPane(collisionDetailPanel);
 
@@ -245,7 +245,7 @@ public class CollisionAnalysisTab extends JPanel {
         rightPanel.setBorder(BorderFactory.createCompoundBorder(
             new com.bankflow.ui.theme.RoundedLineBorder(UIConstants.BORDER_LIGHT, UIConstants.RADIUS_MD),
             new EmptyBorder(UIConstants.SPACING_MD, 0,
-                    UIConstants.SPACING_MD, UIConstants.SPACING_LG)));
+                    UIConstants.SPACING_MD, 0)));
 
         // 标题栏：左侧简洁标题（全局视角改为点击交集人姓名弹窗查看）
         JPanel headerPanel = new JPanel(new BorderLayout());

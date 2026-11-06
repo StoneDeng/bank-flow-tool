@@ -44,6 +44,7 @@ public class AnomalyAnalysisPanel extends JPanel {
 
     private Consumer<List<String>> penetrateCallback;
 
+
     public AnomalyAnalysisPanel() {
         setLayout(new BorderLayout());
         add(createAnomalyAnalysisPanel(), BorderLayout.CENTER);
@@ -121,20 +122,20 @@ public class AnomalyAnalysisPanel extends JPanel {
             @Override public boolean isCellEditable(int row, int column) { return false; }
         };
         anomalyTable = new JTable(anomalyTableModel);
-        // 描述列放在最后，由 LAST_COLUMN 吸收全部富余宽度；其余列固定为实测所需宽度，不随窗口拉伸
+        // 描述列放在最后，由 LAST_COLUMN 吸收全部富余宽度；其余列写死宽度，无运行时测量开销
         anomalyTable.setAutoResizeMode(JTable.AUTO_RESIZE_LAST_COLUMN);
         styleDataTable(anomalyTable);
-        // 列宽按 13pt 单元格实测内容宽设定（含单元格左右 12px 内边距，宁宽勿窄）：
-        // 异常类型最长"非常规时间交易" 91px → 115px，交易金额最长"¥-9999.99万" 78px → 102px
-        anomalyTable.getColumnModel().getColumn(0).setPreferredWidth(118);
-        anomalyTable.getColumnModel().getColumn(1).setPreferredWidth(78);
-        anomalyTable.getColumnModel().getColumn(2).setPreferredWidth(105);
-        anomalyTable.getColumnModel().getColumn(3).setPreferredWidth(78);
-        anomalyTable.getColumnModel().getColumn(4).setPreferredWidth(160);
-        anomalyTable.getColumnModel().getColumn(5).setPreferredWidth(190);
-        anomalyTable.getColumnModel().getColumn(6).setPreferredWidth(200);
+        // 13pt 实测：4 字表头 52px + 左右 4px = 60px 为下限（表头不截断）
+        // 异常类型 90：覆盖 6 字以内常见类型；关键信息 168：覆盖常见人名与大行全称
+        anomalyTable.getColumnModel().getColumn(0).setPreferredWidth(80);
+        anomalyTable.getColumnModel().getColumn(1).setPreferredWidth(60);
+        anomalyTable.getColumnModel().getColumn(2).setPreferredWidth(70);
+        anomalyTable.getColumnModel().getColumn(3).setPreferredWidth(60);
+        anomalyTable.getColumnModel().getColumn(4).setPreferredWidth(142);
+        anomalyTable.getColumnModel().getColumn(5).setPreferredWidth(168);
+        anomalyTable.getColumnModel().getColumn(6).setPreferredWidth(220);
 
-        // 渲染器只装一次（通用风险行渲染器：风险行底色 + 借贷“进绿出红”加粗）
+        // 渲染器只装一次（通用风险行渲染器：风险行底色 + 借贷“进绿出红”加粗，左右内边距沿用全局 12px）
         anomalyTable.setDefaultRenderer(Object.class, UIComponents.riskRowRenderer(1, 3));
 
         anomalyTable.addMouseListener(new java.awt.event.MouseAdapter() {

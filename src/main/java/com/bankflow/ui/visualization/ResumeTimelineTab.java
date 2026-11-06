@@ -2668,7 +2668,6 @@ public class ResumeTimelineTab extends JPanel {
             body.add(buildFamilyMemberCard(fm));
         }
         card.add(body, BorderLayout.CENTER);
-        card.setMaximumSize(new Dimension(Integer.MAX_VALUE, card.getPreferredSize().height));
         return card;
     }
 

@@ -134,7 +134,7 @@ public class AccountProfilePanel extends JPanel {
 
         accountListModel = new DefaultListModel<>();
         accountList = new JList<>(accountListModel);
-        accountList.setFont(SMALL_FONT);
+        accountList.setFont(UIConstants.TABLE_BODY_FONT);
         accountList.setSelectionMode(ListSelectionModel.SINGLE_SELECTION);
         accountList.setCellRenderer(new javax.swing.DefaultListCellRenderer() {
             @Override public Component getListCellRendererComponent(JList<?> list, Object value, int index, boolean isSelected, boolean cellHasFocus) {
@@ -142,11 +142,11 @@ public class AccountProfilePanel extends JPanel {
                 setBorder(BorderFactory.createEmptyBorder(6, 12, 6, 8));
                 if (isSelected) {
                     setBackground(UIConstants.PRIMARY_LIGHT); setForeground(UIConstants.PRIMARY_COLOR);
-                    setFont(SMALL_FONT.deriveFont(Font.BOLD));
+                    setFont(UIConstants.TABLE_BOLD_FONT);
                     setBorder(BorderFactory.createCompoundBorder(BorderFactory.createMatteBorder(0, 3, 0, 0, UIConstants.PRIMARY_COLOR), BorderFactory.createEmptyBorder(6, 9, 6, 8)));
                 } else {
                     setBackground(index % 2 == 0 ? Color.WHITE : UIConstants.SECTION_BG);
-                    setForeground(UIConstants.TEXT_PRIMARY); setFont(SMALL_FONT);
+                    setForeground(UIConstants.TEXT_PRIMARY); setFont(UIConstants.TABLE_BODY_FONT);
                 }
                 setOpaque(true); return this;
             }
@@ -245,7 +245,7 @@ public class AccountProfilePanel extends JPanel {
         basicGrid.add(focusFirstTimeLabel);
         focusLastTimeLabel = createKeyValueLabel("最后使用", "-");
         basicGrid.add(focusLastTimeLabel);
-        focusActiveDaysLabel = createKeyValueLabel("活跃天数", "-");
+        focusActiveDaysLabel = createKeyValueLabel("有交易天数", "-");
         basicGrid.add(focusActiveDaysLabel);
         basicInfoCard.add(basicGrid, BorderLayout.CENTER);
         contentPanel.add(basicInfoCard);
@@ -282,16 +282,16 @@ public class AccountProfilePanel extends JPanel {
             BorderFactory.createEmptyBorder(UIConstants.SPACING_SM + 2, UIConstants.SPACING_MD,
                     UIConstants.SPACING_SM + 2, UIConstants.SPACING_MD)));
         JLabel titleLabel = new JLabel(title);
-        titleLabel.setFont(SMALL_FONT.deriveFont(Font.BOLD));
+        titleLabel.setFont(UIConstants.BODY_BOLD_FONT);
         titleLabel.setForeground(TEXT_PRIMARY);
         card.add(titleLabel, BorderLayout.NORTH);
         return card;
     }
 
-    /** 键值对标签：字号与卡片小标题同级（SMALL_FONT），不再靠 HTML font-size 放大 */
+    /** 键值对标签：与左侧账户列表同为 13pt，不再靠 HTML font-size 放大 */
     private JLabel createKeyValueLabel(String key, String value) {
         JLabel label = new JLabel(formatKeyValue(key, value));
-        label.setFont(SMALL_FONT);
+        label.setFont(UIConstants.LABEL_FONT);
         return label;
     }
 
@@ -309,7 +309,7 @@ public class AccountProfilePanel extends JPanel {
         focusRiskLevelLabel.setText(formatKeyValueWithColor("风险等级", riskLevel, riskColor));
         focusFirstTimeLabel.setText(formatKeyValue("首次使用", String.valueOf(profile.getOrDefault("首次使用时间", "-"))));
         focusLastTimeLabel.setText(formatKeyValue("最后使用", String.valueOf(profile.getOrDefault("最后使用时间", "-"))));
-        focusActiveDaysLabel.setText(formatKeyValue("活跃天数", String.valueOf(profile.getOrDefault("活跃时长(天)", "-")) + "天"));
+        focusActiveDaysLabel.setText(formatKeyValue("有交易天数", String.valueOf(profile.getOrDefault("活跃时长(天)", "-")) + "天"));
         focusConcentrationLabel.setText(formatKeyValue("集中度", String.valueOf(profile.getOrDefault("交易集中度", "0%"))));
         focusMaxAmountLabel.setText(formatKeyValue("最大单笔", String.valueOf(profile.getOrDefault("最大单笔(元)", "-"))));
         focusCounterpartyCountLabel.setText(formatKeyValue("交易对手数", String.valueOf(profile.getOrDefault("关联账户数", "0")) + "个"));
@@ -358,7 +358,7 @@ public class AccountProfilePanel extends JPanel {
         focusRiskLevelLabel.setText(formatKeyValueWithColor("风险等级", "未评估", "#999"));
         focusFirstTimeLabel.setText(formatKeyValue("首次使用", "-"));
         focusLastTimeLabel.setText(formatKeyValue("最后使用", "-"));
-        focusActiveDaysLabel.setText(formatKeyValue("活跃天数", "-"));
+        focusActiveDaysLabel.setText(formatKeyValue("有交易天数", "-"));
         focusConcentrationLabel.setText(formatKeyValue("集中度", "-"));
         focusMaxAmountLabel.setText(formatKeyValue("最大单笔", "-"));
         focusCounterpartyCountLabel.setText(formatKeyValue("交易对手数", "-"));
@@ -385,7 +385,7 @@ public class AccountProfilePanel extends JPanel {
         focusRiskLevelLabel.setText(formatKeyValueWithColor("风险等级", "未评估", "#999"));
         focusFirstTimeLabel.setText(formatKeyValue("首次使用", "-"));
         focusLastTimeLabel.setText(formatKeyValue("最后使用", "-"));
-        focusActiveDaysLabel.setText(formatKeyValue("活跃天数", "-"));
+        focusActiveDaysLabel.setText(formatKeyValue("有交易天数", "-"));
         focusConcentrationLabel.setText(formatKeyValue("集中度", "0%"));
         focusMaxAmountLabel.setText(formatKeyValue("最大单笔", "0"));
         focusCounterpartyCountLabel.setText(formatKeyValue("交易对手数", "0个"));
