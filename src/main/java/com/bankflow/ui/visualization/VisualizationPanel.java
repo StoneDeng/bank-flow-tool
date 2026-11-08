@@ -690,10 +690,6 @@ public class VisualizationPanel extends JPanel {
         relatedPersonAnalysisTab.showPersonCounterparties(personName);
     }
 
-    public void setCollisionNavigateCallback(Consumer<String> callback) {
-        getCollisionTab().setNavigateCallback(callback);
-    }
-
     public void updateFamilyAssetPanel(List<String> subjectList, List<PropertyRecord> filteredProps,
             List<VehicleRecord> filteredVehs, List<RelationshipInfo> familyRels,
             List<com.bankflow.model.TaxIncomeRecord> taxIncomes) {

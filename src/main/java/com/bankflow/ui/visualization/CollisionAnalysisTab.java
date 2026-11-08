@@ -65,7 +65,6 @@ public class CollisionAnalysisTab extends JPanel {
     private Map<String, List<CounterpartyRelation>> allCounterpartyRelations;
 
     // ======== 导航回调 ========
-    private Consumer<String> navigateToPersonCallback;
     /** 穿透回调：双击交易明细行时，把原始行交给汇总流水定位 */
     private Consumer<List<String>> penetrateCallback;
     /** 双穿透回调：按"双方姓名"筛选汇总流水（链条箭头点击用） */
@@ -93,10 +92,6 @@ public class CollisionAnalysisTab extends JPanel {
             collisionResultRelationsKey = null;
             performCollisionAnalysis();
         }
-    }
-
-    public void setNavigateCallback(Consumer<String> callback) {
-        this.navigateToPersonCallback = callback;
     }
 
     /** 穿透回调：双击交易明细行时，把原始行交给汇总流水定位（由VisualizationPanel接线） */
@@ -1386,32 +1381,15 @@ public class CollisionAnalysisTab extends JPanel {
             }
         });
 
-        // 主体列：蓝色可点击，点击跳转目标人员
-        table.getColumnModel().getColumn(0).setCellRenderer(new DefaultTableCellRenderer() {
-            @Override
-            public Component getTableCellRendererComponent(JTable t, Object value, boolean isSelected,
-                                                           boolean hasFocus, int row, int column) {
-                Component c = super.getTableCellRendererComponent(t, value, isSelected, hasFocus, row, column);
-                if (!isSelected) c.setForeground(PRIMARY_COLOR);
-                return c;
-            }
-        });
-        table.addMouseMotionListener(new MouseAdapter() {
-            @Override public void mouseMoved(MouseEvent e) {
-                int col = table.columnAtPoint(e.getPoint());
-                table.setCursor(col == 0
-                        ? Cursor.getPredefinedCursor(Cursor.HAND_CURSOR)
-                        : Cursor.getDefaultCursor());
-            }
-        });
         table.addMouseListener(new MouseAdapter() {
             @Override public void mouseClicked(MouseEvent e) {
+                if (e.getClickCount() < 2 || penetratePairCallback == null) return;
                 int row = table.rowAtPoint(e.getPoint());
-                int col = table.columnAtPoint(e.getPoint());
-                if (row >= 0 && col == 0) {
-                    Object name = table.getValueAt(row, 0);
-                    if (name != null) navigateToPerson(name.toString());
-                }
+                if (row < 0) return;
+                Object name = table.getValueAt(row, 0);
+                if (name == null) return;
+                // 双击任意列：按「交集人 ↔ 该行主体」筛选汇总流水
+                penetratePairCallback.accept(cleanPerson, name.toString());
             }
         });
 
@@ -1456,6 +1434,8 @@ public class CollisionAnalysisTab extends JPanel {
 
         Map<String, Integer> directTxMap = new LinkedHashMap<>();
         Map<String, BigDecimal> directAmtMap = new HashMap<>();
+        // 记录每个方向键对应的原始双方姓名，供双击穿透使用（不从显示文本解析）
+        Map<String, String[]> directPairMap = new HashMap<>();
         Set<String> seenTx = new HashSet<>(); // 同一笔转账在双方流水中各有一行（付款方出/收款方进），去重
 
         int badRecords = 0; // 单条异常不中断统计，结束后统一记日志
@@ -1481,6 +1461,7 @@ public class CollisionAnalysisTab extends JPanel {
                 if (!seenTx.add(fingerprint)) continue;
 
                 String key = payer + "→" + payee;
+                directPairMap.putIfAbsent(key, new String[]{payer, payee});
                 directTxMap.merge(key, 1, Integer::sum);
                 directAmtMap.merge(key, amt, BigDecimal::add);
             } catch (Exception e) { badRecords++; }
@@ -1516,6 +1497,17 @@ public class CollisionAnalysisTab extends JPanel {
         table.getColumnModel().getColumn(0).setPreferredWidth(220);
         table.getColumnModel().getColumn(1).setPreferredWidth(60);
         table.getColumnModel().getColumn(2).setPreferredWidth(110);
+        // 双击穿透：按该行的付款方/收款方筛选汇总流水；双方姓名取自 directPairMap（构建行时的源数据）
+        table.addMouseListener(new MouseAdapter() {
+            @Override public void mouseClicked(MouseEvent e) {
+                if (e.getClickCount() != 2 || penetratePairCallback == null) return;
+                int row = table.rowAtPoint(e.getPoint());
+                if (row < 0) return;
+                Object key = table.getValueAt(row, 0);
+                String[] pair = key != null ? directPairMap.get(key.toString()) : null;
+                if (pair != null) penetratePairCallback.accept(pair[0], pair[1]);
+            }
+        });
         collisionDetailPanel.add(wrapTable(table));
         collisionDetailPanel.add(Box.createVerticalStrut(12));
     }
@@ -1831,14 +1823,6 @@ public class CollisionAnalysisTab extends JPanel {
         collisionDetailPanel.revalidate();
         collisionDetailPanel.repaint();
         SwingUtilities.invokeLater(() -> collisionDetailScroll.getVerticalScrollBar().setValue(0));
-    }
-
-    // ==================== 碰撞人导航 ====================
-
-    private void navigateToPerson(String personName) {
-        if (navigateToPersonCallback != null) {
-            navigateToPersonCallback.accept(personName);
-        }
     }
 
     // ==================== 碰撞分析 ====================

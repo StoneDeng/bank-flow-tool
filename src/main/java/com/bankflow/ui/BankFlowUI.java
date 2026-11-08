@@ -122,37 +122,6 @@ public class BankFlowUI extends JFrame implements AnalysisView {
                 }
             });
         }
-        // 碰撞人导航：点击碰撞点中的碰撞人链接，跳转到该人员分析
-        if (visualizationPanel != null) {
-            visualizationPanel.setCollisionNavigateCallback(personName -> {
-                if (personName == null || personName.isEmpty()) return;
-                SwingUtilities.invokeLater(() -> {
-                    // 在人员列表中查找并选中该人员
-                    for (int i = 0; i < personListModel.getSize(); i++) {
-                        if (personName.equals(personListModel.getElementAt(i))) {
-                            personList.setSelectedIndex(i);
-                            personList.ensureIndexIsVisible(i);
-                            if (analysisController != null && !analysisController.getResultStore().getPersonAnalysisMap().isEmpty()) {
-                                analysisController.switchToPerson(personName);
-                            }
-                            return;
-                        }
-                    }
-                    // 未在人员列表中找到，尝试在「目标企业」分组中定位（企业也可作为账户持有人）
-                    for (int i = 0; i < companyListModel.getSize(); i++) {
-                        if (personName.equals(companyListModel.getElementAt(i))) {
-                            companyList.setSelectedIndex(i);
-                            companyList.ensureIndexIsVisible(i);
-                            return;
-                        }
-                    }
-                    // 未在列表中找到，提示用户
-                    JOptionPane.showMessageDialog(BankFlowUI.this,
-                        "「" + personName + "」不在当前分析主体列表中",
-                        "导航提示", JOptionPane.INFORMATION_MESSAGE);
-                });
-            });
-        }
     }
 
     private void initKeyboardShortcuts() {
