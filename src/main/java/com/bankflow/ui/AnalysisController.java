@@ -263,6 +263,15 @@ public class AnalysisController {
         }
         List<List<String>> existingData = resultStore.getOriginalData();
         if (existingData == null || existingData.size() <= 1) {
+            // 导入后会自动触发全量分析，分析预处理阶段会释放原始流水（FullAnalysisTask 中 originalData 置空），
+            // 只留下等价的去重流水。此时以去重流水作为追加基线，避免“刚导入却判定无数据”。
+            List<List<String>> deduplicated = resultStore.getDeduplicatedData();
+            if (deduplicated != null && deduplicated.size() > 1) {
+                existingData = new ArrayList<>(deduplicated);
+                resultStore.setOriginalData(existingData);
+            }
+        }
+        if (existingData == null || existingData.size() <= 1) {
             JOptionPane.showMessageDialog(null, "无已有数据，请先使用「加载线索数据」导入初始流水", "提示", JOptionPane.INFORMATION_MESSAGE);
             return;
         }

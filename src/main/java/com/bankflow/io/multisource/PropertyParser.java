@@ -2,11 +2,8 @@ package com.bankflow.io.multisource;
 
 import com.bankflow.model.PersonInfo;
 import com.bankflow.util.BankFlowLogger;
-import org.apache.poi.ss.usermodel.*;
-import org.apache.poi.xssf.usermodel.XSSFWorkbook;
 
 import java.io.File;
-import java.io.FileInputStream;
 import java.util.*;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
@@ -18,6 +15,9 @@ import java.util.regex.Pattern;
  * 
  * Sheet1（房地产权）：名称/证件/不动产单元号/坐落/面积/用途/交易金额/登记时间等
  * Sheet2（预告登记）：预售商品房预告登记信息
+ *
+ * 房产Excel的解析结果复用 {@link FamilyAssetParser} 的按文件缓存，
+ * 同一批源文件在主链路中只被物理打开一次。
  */
 public class PropertyParser implements DataSourceParser {
 
@@ -79,96 +79,27 @@ public class PropertyParser implements DataSourceParser {
     }
 
     /**
-     * 解析房产共有人（从房地产权sheet的"共有人名称"列）
+     * 解析房产共有人（从房地产权sheet的"共有人名称"列）。
+     * 复用 FamilyAssetParser 已解析（或正在解析）的同一份文件数据，不重复打开Excel。
      */
     private List<PersonInfo> parseCoOwners(File file) {
         List<PersonInfo> coOwners = new ArrayList<>();
-        
-        try (FileInputStream fis = new FileInputStream(file);
-             Workbook workbook = new XSSFWorkbook(fis)) {
-            
-            // 查找"房地产权" sheet
-            Sheet sheet = null;
-            for (int i = 0; i < workbook.getNumberOfSheets(); i++) {
-                if ("房地产权".equals(workbook.getSheetName(i))) {
-                    sheet = workbook.getSheetAt(i);
-                    break;
-                }
-            }
-            
-            if (sheet == null) return coOwners;
-            
-            Row headerRow = sheet.getRow(0);
-            if (headerRow == null) return coOwners;
-            
-            Map<String, Integer> colIndex = buildColumnIndex(headerRow);
-            
-            int coOwnerNameIdx = colIndex.getOrDefault("共有人名称", -1);
-            int coOwnerIdTypeIdx = colIndex.getOrDefault("共有人证件类型", -1);
-            int coOwnerIdNumIdx = colIndex.getOrDefault("共有人证件号码", -1);
-            
-            if (coOwnerNameIdx < 0) return coOwners;
-            
-            // 遍历数据行
-            for (int i = 1; i <= sheet.getLastRowNum(); i++) {
-                Row row = sheet.getRow(i);
-                if (row == null) continue;
-                
-                String coOwnerName = getCellStringValue(row.getCell(coOwnerNameIdx));
-                if (coOwnerName.isEmpty()) continue;
-                
-                String idType = coOwnerIdTypeIdx >= 0 ? getCellStringValue(row.getCell(coOwnerIdTypeIdx)) : "";
-                String idNum = coOwnerIdNumIdx >= 0 ? getCellStringValue(row.getCell(coOwnerIdNumIdx)) : "";
-                
-                PersonInfo coOwner = new PersonInfo(coOwnerName, idNum);
-                coOwner.setAttribute("证件类型", idType);
+
+        try {
+            for (FamilyAssetParser.PropertyRow row : FamilyAssetParser.readPropertyRows(file)) {
+                if (!"房地产权".equals(row.sheetType)) continue;
+                if (row.coOwnerName == null || row.coOwnerName.isEmpty()) continue;
+
+                PersonInfo coOwner = new PersonInfo(row.coOwnerName, row.coOwnerIdCard == null ? "" : row.coOwnerIdCard);
+                coOwner.setAttribute("证件类型", row.coOwnerIdType == null ? "" : row.coOwnerIdType);
                 coOwner.addDataSource(getDataSourceName());
                 coOwner.incrementRecordCount();
                 coOwners.add(coOwner);
             }
-            
         } catch (Exception e) {
             log.warning("[自然资源部] 解析共有人失败: " + e.getMessage());
         }
-        
+
         return coOwners;
-    }
-
-    /**
-     * 构建列索引映射
-     */
-    private Map<String, Integer> buildColumnIndex(Row headerRow) {
-        Map<String, Integer> index = new HashMap<>();
-        for (int i = 0; i < headerRow.getLastCellNum(); i++) {
-            Cell cell = headerRow.getCell(i);
-            if (cell != null) {
-                String header = getCellStringValue(cell).trim();
-                if (!header.isEmpty()) {
-                    index.put(header, i);
-                }
-            }
-        }
-        return index;
-    }
-
-    private String getCellStringValue(Cell cell) {
-        if (cell == null) return "";
-        switch (cell.getCellType()) {
-            case STRING:
-                return cell.getStringCellValue().trim();
-            case NUMERIC:
-                if (DateUtil.isCellDateFormatted(cell)) {
-                    return cell.getDateCellValue().toString();
-                }
-                double num = cell.getNumericCellValue();
-                if (num == (long) num) {
-                    return String.valueOf((long) num);
-                }
-                return String.valueOf(num);
-            case BOOLEAN:
-                return String.valueOf(cell.getBooleanCellValue());
-            default:
-                return "";
-        }
     }
 }

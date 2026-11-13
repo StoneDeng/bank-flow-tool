@@ -1,5 +1,6 @@
 package com.bankflow.ui.visualization;
 
+import com.bankflow.model.DataSourceStatus;
 import com.bankflow.model.RelationshipInfo;
 import com.bankflow.model.BankAccountInfo;
 import com.bankflow.model.PropertyRecord;
@@ -35,6 +36,8 @@ public class FamilyAssetTab extends JPanel {
     // 家庭资产数据
     private List<PropertyRecord> familyProperties;
     private List<VehicleRecord> familyVehicles;
+    /** 各数据源采集状态；用于把“未采集/解析失败”与“确实没有”区分开 */
+    private Map<String, DataSourceStatus> dataSourceStatuses = new HashMap<>();
     private Map<String, RelationshipInfo> familyRelationMap;
     private Map<String, List<String[]>> personSalaryMap;
     private Map<String, Set<String>> personSalaryCounterparties; // 每人的已判定薪资对手方名称（用于投资检测排除）
@@ -200,6 +203,11 @@ public class FamilyAssetTab extends JPanel {
     /** 透传：人事档案上传按钮开关（加载/分析进行中置灰，完成后启用） */
     public void setResumeUploadEnabled(boolean enabled) {
         if (resumeTimelineTab != null) resumeTimelineTab.setUploadEnabled(enabled);
+    }
+
+    /** 设置各数据源采集状态，供空表格显示准确的“未采集/解析失败”提示 */
+    public void setDataSourceStatuses(Map<String, DataSourceStatus> statuses) {
+        this.dataSourceStatuses = statuses != null ? statuses : new HashMap<>();
     }
 
     /** 透传穿透回调：双击履历叠加明细/不明流入明细时在汇总流水中定位原始行 */
@@ -380,10 +388,42 @@ public class FamilyAssetTab extends JPanel {
             JComponent titleLabel = com.bankflow.ui.theme.UIComponents.sectionHeader(title);
             titleLabel.setOpaque(false);
             panel.add(titleLabel, BorderLayout.NORTH);
-            JLabel emptyLabel = new JLabel("无数据"); emptyLabel.setFont(SMALL_FONT); emptyLabel.setForeground(UIConstants.TEXT_SECONDARY);
+            JLabel emptyLabel = new JLabel(emptyStateText(title)); emptyLabel.setFont(SMALL_FONT); emptyLabel.setForeground(UIConstants.TEXT_SECONDARY);
             emptyLabel.setBorder(BorderFactory.createEmptyBorder(10, 10, 10, 10)); panel.add(emptyLabel, BorderLayout.CENTER);
         }
         return panel;
+    }
+
+    /**
+     * 空表格提示：区分“已采集但该人员无记录”与“未采集/解析失败”。
+     * 房产、车辆按其数据源状态；工资、理财依赖银行流水。
+     */
+    private String emptyStateText(String sectionTitle) {
+        String key;
+        String collectedEmptyText;
+        if ("房产信息".equals(sectionTitle)) {
+            key = "property";
+            collectedEmptyText = "已采集房产登记，该人员名下无记录";
+        } else if ("车辆信息".equals(sectionTitle)) {
+            key = "vehicle";
+            collectedEmptyText = "已采集车辆登记，该人员名下无记录";
+        } else {
+            key = "bank_flow";
+            collectedEmptyText = "已采集银行流水，未识别到" + sectionTitle;
+        }
+        DataSourceStatus status = dataSourceStatuses.get(key);
+        if (status == null) return "未采集，无法判断";
+        switch (status.getState()) {
+            case PARSE_FAILED:
+                return "解析失败，无法判断";
+            case NOT_COLLECTED:
+                return "未采集，无法判断";
+            case COLLECTED_EMPTY:
+                return "已采集，但数据为空";
+            case COLLECTED:
+            default:
+                return collectedEmptyText;
+        }
     }
 
     private JTable createSalaryTable(String personName) {
@@ -407,8 +447,17 @@ public class FamilyAssetTab extends JPanel {
     }
 
     private JTable createPropertyTable(String personName) {
-        List<PropertyRecord> personProps = new ArrayList<>();
-        for (PropertyRecord p : familyProperties) if (personName.equals(p.getOwnerName())) personProps.add(p);
+        // 同一单元被房地产权/预告登记重复记录时只展示一条（优先房地产权）
+        Map<String, PropertyRecord> byUnit = new LinkedHashMap<>();
+        for (PropertyRecord p : familyProperties) {
+            if (!personName.equals(p.getOwnerName())) continue;
+            PropertyRecord existing = byUnit.get(p.unitKey());
+            if (existing == null
+                    || ("预告登记".equals(existing.getSheetType()) && "房地产权".equals(p.getSheetType()))) {
+                byUnit.put(p.unitKey(), p);
+            }
+        }
+        List<PropertyRecord> personProps = new ArrayList<>(byUnit.values());
         if (personProps.isEmpty()) return null;
         String[] columnNames = {"坐落", "面积(m²)", "用途", "交易金额(万元)", "权属状态", "登记时间", "共有情况"};
         Object[][] data = new Object[personProps.size()][7];
@@ -470,7 +519,14 @@ public class FamilyAssetTab extends JPanel {
         int totalProps = 0; BigDecimal totalArea = BigDecimal.ZERO; int totalVehs = 0; double totalSalary = 0; boolean hasSalary = false;
         BigDecimal investNetOutflow = BigDecimal.ZERO; boolean hasInvest = false; boolean hasInvestDetail = false; boolean hasInvestRecord = false;
         for (String name : names) {
-            for (PropertyRecord p : familyProperties) if (name.equals(p.getOwnerName())) { totalProps++; if (p.getArea() != null) totalArea = totalArea.add(p.getArea()); }
+            // 房产按「权利人 + 单元」去重后计数，避免预告登记与房地产权重复计套数
+            java.util.Set<String> units = new java.util.HashSet<>();
+            for (PropertyRecord p : familyProperties) {
+                if (name.equals(p.getOwnerName()) && units.add(p.unitKey())) {
+                    totalProps++;
+                    if (p.getArea() != null) totalArea = totalArea.add(p.getArea());
+                }
+            }
             for (VehicleRecord v : familyVehicles) if (name.equals(v.getOwnerName())) totalVehs++;
             List<String[]> salaries = personSalaryMap.get(name);
             if (salaries != null) for (String[] s : salaries) { try { totalSalary += Double.parseDouble(s[1]); hasSalary = true; } catch (Exception ignored) {} }
@@ -674,7 +730,13 @@ public class FamilyAssetTab extends JPanel {
                 || counterparty.contains("申购") || counterparty.contains("赎回")
                 || counterparty.contains("保险") || counterparty.contains("人寿") || counterparty.contains("财险")
                 || counterparty.contains("寿险") || counterparty.contains("年金") || counterparty.contains("股票")
-                || counterparty.contains("债券");
+                || counterparty.contains("债券")
+                // 产品名不含"理财/基金"字样但确属理财申购赎回（建行乾元系列、财富系列、存款类）
+                || counterparty.contains("乾元") || counterparty.contains("日鑫月溢")
+                || counterparty.contains("日新月异") || counterparty.contains("建行财富")
+                || counterparty.contains("大额存单") || counterparty.contains("结构性存款")
+                || counterparty.contains("国债") || counterparty.contains("贵金属")
+                || counterparty.contains("积存金");
     }
 
     /** 家庭成员集合：本人 + 房产/车辆持有人 + 家庭关系对象（去空） */

@@ -2778,6 +2778,36 @@ public class SummaryFlowPanel extends JPanel {
     }
 
     /**
+     * 按 deduplicatedData 数据行号直接穿透（0 基、不含表头）。
+     * 与 showDialogAndHighlight 的内容匹配语义互不影响：行号有效时优先用它，O(1) 且重复行安全。
+     */
+    public void penetrateByIndex(int sourceRowIndex) {
+        if (sourceRowIndex < 0) {
+            return;
+        }
+        showDialog();
+        SwingUtilities.invokeLater(() -> {
+            this.summaryHighlightRow = -1;
+            if (sourceRowIndex >= summaryFlowTableModel.getRowCount()) {
+                return;
+            }
+            this.summaryHighlightRow = sourceRowIndex;
+            this.summaryLastClickedModelRow = sourceRowIndex;
+            int viewRow = summaryFlowTable.convertRowIndexToView(sourceRowIndex);
+            if (viewRow < 0 && summarySorter != null && summarySorter.getRowFilter() != null) {
+                clearSummaryFilters();
+                viewRow = summaryFlowTable.convertRowIndexToView(sourceRowIndex);
+            }
+            if (viewRow >= 0) {
+                summaryFlowTable.setRowSelectionInterval(viewRow, viewRow);
+                summaryFlowTable.scrollRectToVisible(summaryFlowTable.getCellRect(viewRow, 0, true));
+                summaryFlowTable.repaint();
+                summaryFlowTable.requestFocusInWindow();
+            }
+        });
+    }
+
+    /**
      * 打开汇总流水弹窗并按关联人姓名筛选（列筛选+高亮双重过滤）
      * 由关联人员分析页签的"查看汇总流水"按钮触发
      * @param targetPerson 左侧目标人员（主体人）

@@ -1,6 +1,7 @@
 package com.bankflow.ui.visualization;
 
 import com.bankflow.analysis.IncomeGapAnalyzer;
+import com.bankflow.analysis.InternalTransferAnalyzer;
 import com.bankflow.model.PropertyRecord;
 import com.bankflow.model.TaxIncomeRecord;
 import com.bankflow.model.TransactionRecord;
@@ -22,6 +23,8 @@ import javax.swing.border.EmptyBorder;
 import javax.swing.table.DefaultTableCellRenderer;
 import javax.swing.table.DefaultTableModel;
 import java.awt.*;
+import java.awt.event.ComponentAdapter;
+import java.awt.event.ComponentEvent;
 import java.awt.event.MouseAdapter;
 import java.awt.event.MouseEvent;
 import java.math.BigDecimal;
@@ -50,6 +53,10 @@ public class IncomeGapPanel extends JPanel {
             "理财投入(万)", "理财赎回(万)", "资产购置(万)", "不明流入(万)", "未解释差额(万)", "结论"
     };
     private static final int YEAR_GAP_COL = 9;
+    /** 年度/月度台账「不明流入」列（两张表同号），tooltip 只加在这一列 */
+    private static final int OTHER_INFLOW_COL = 8;
+    /** 台账行 → 元级剔除说明（不新增列，只挂 tooltip） */
+    private static final String DEDUCTION_TIPS_KEY = "incomeGap.deductionTips";
 
     private static final String[] MONTH_COLUMNS = {
             "月份", "工资流水(万)", "个税申报(万)", "消费性支出(万)", "现金支取(万)",
@@ -70,9 +77,14 @@ public class IncomeGapPanel extends JPanel {
     private final JTable yearTable;
     private final JTable monthTable;
     private final JLabel coverageLabel;
+    /** 顶部一行：剔除口径交代（单行优先，窄窗口折行），不再叙述为资金活动 */
+    private final WrapNote deductNote;
+    private final JLabel weakPairLink;
 
     private String currentPerson;
     private IncomeGapAnalyzer.Result lastResult;
+    /** 当前主体的内部划转结果（纯内存，与收支缺口共用同一份流水） */
+    private InternalTransferAnalyzer.Result lastTransfer;
     private Consumer<List<String>> penetrateCallback;
 
     private Map<String, List<TransactionRecord>> recordsByPerson = Collections.emptyMap();
@@ -103,7 +115,31 @@ public class IncomeGapPanel extends JPanel {
         coverageLabel.setForeground(UIConstants.TEXT_SECONDARY);
         filterBar.add(coverageLabel, BorderLayout.EAST);
 
-        add(filterBar, BorderLayout.NORTH);
+        // 第二行：剔除口径说明（受影响的"不明流入"在卡片/台账里以"剔前 → 剔后"并列展示）
+        deductNote = new WrapNote();
+        deductNote.addComponentListener(new ComponentAdapter() {
+            @Override public void componentResized(ComponentEvent e) {
+                deductNote.applyWidth(deductNote.getWidth());
+            }
+        });
+
+        JPanel internalBar = new JPanel(new BorderLayout(8, 0));
+        internalBar.setBackground(UIConstants.PAGE_BG);
+        internalBar.add(deductNote, BorderLayout.CENTER);
+
+        JPanel internalLinks = new JPanel(new FlowLayout(FlowLayout.RIGHT, 12, 0));
+        internalLinks.setBackground(UIConstants.PAGE_BG);
+        internalLinks.add(linkLabel("剔除构成", () -> showTransferDetail(false)));
+        weakPairLink = linkLabel("弱证据明细", () -> showTransferDetail(true));
+        internalLinks.add(weakPairLink);
+        internalBar.add(internalLinks, BorderLayout.EAST);
+
+        // filterBar 原为页面 NORTH；再套一层竖直容器放第二行，避免挤压 KPI 卡片
+        JPanel headerPanel = new JPanel(new BorderLayout(0, 2));
+        headerPanel.setBackground(UIConstants.PAGE_BG);
+        headerPanel.add(filterBar, BorderLayout.NORTH);
+        headerPanel.add(internalBar, BorderLayout.CENTER);
+        add(headerPanel, BorderLayout.NORTH);
 
         // 内容：KPI + 曲线 + 台账 + 对撞
         // 高度锁定首选值，防止 BoxLayout 把多余纵向空间分给卡片导致被拉高
@@ -141,6 +177,8 @@ public class IncomeGapPanel extends JPanel {
                 }
             }
         });
+        installDeductionTipRenderer(yearTable);
+        installDeductionTipRenderer(monthTable);
 
         JPanel stack = new JPanel();
         stack.setLayout(new BoxLayout(stack, BoxLayout.Y_AXIS));
@@ -177,9 +215,23 @@ public class IncomeGapPanel extends JPanel {
         this.salaryFlowsByPerson = salaryFlowsByPerson != null ? salaryFlowsByPerson : Collections.emptyMap();
         this.investFlowsByPerson = investFlowsByPerson != null ? investFlowsByPerson : Collections.emptyMap();
         this.taxIncomes = taxIncomes != null ? taxIncomes : Collections.emptyList();
-        this.properties = properties != null ? properties : Collections.emptyList();
+        this.properties = properties != null ? dedupeProperties(properties) : Collections.emptyList();
         this.vehicles = vehicles != null ? vehicles : Collections.emptyList();
         if (currentPerson != null) renderSelectedPerson();
+    }
+
+    /** 房产按「权利人 + 单元」去重，避免同一套被房地产权/预告登记重复计入资产 */
+    private static List<PropertyRecord> dedupeProperties(List<PropertyRecord> source) {
+        Map<String, PropertyRecord> unique = new LinkedHashMap<>();
+        for (PropertyRecord p : source) {
+            String key = p.dedupKey();
+            PropertyRecord existing = unique.get(key);
+            if (existing == null
+                    || ("预告登记".equals(existing.getSheetType()) && "房地产权".equals(p.getSheetType()))) {
+                unique.put(key, p);
+            }
+        }
+        return new ArrayList<>(unique.values());
     }
 
     /** 跟随左侧家庭成员列表切换分析主体（多选取第一人）；null 表示清空 */
@@ -202,6 +254,7 @@ public class IncomeGapPanel extends JPanel {
         vehicles = Collections.emptyList();
         currentPerson = null;
         lastResult = null;
+        resetInternalTransferBar();
         clearTables();
         statCardsPanel.removeAll();
         chartHost.removeAll();
@@ -220,6 +273,7 @@ public class IncomeGapPanel extends JPanel {
         lastResult = null;
         if (currentPerson == null) {
             coverageLabel.setText(" ");
+            resetInternalTransferBar();
             revalidate();
             repaint();
             return;
@@ -235,6 +289,10 @@ public class IncomeGapPanel extends JPanel {
                     lookupInvestFlows(currentPerson),
                     taxIncomes, properties, vehicles);
             this.lastResult = result;
+
+            // 内部划转由分析层一并产出，面板不再自行扣减
+            this.lastTransfer = result.transfers;
+            updateInternalTransferBar();
 
             fillYearTable(result);
             fillMonthTable(result);
@@ -290,6 +348,7 @@ public class IncomeGapPanel extends JPanel {
     }
 
     private void fillYearTable(IncomeGapAnalyzer.Result result) {
+        Map<Integer, String> tips = new HashMap<>();
         for (IncomeGapAnalyzer.GapRow row : result.years) {
             yearModel.addRow(new Object[]{
                     row.label(),
@@ -300,17 +359,21 @@ public class IncomeGapPanel extends JPanel {
                     IncomeGapAnalyzer.wan(row.investBuy),
                     IncomeGapAnalyzer.wan(row.investRedeem),
                     IncomeGapAnalyzer.wan(row.assetPurchase),
-                    IncomeGapAnalyzer.wan(row.otherInflow),
+                    otherInflowText(row.otherInflow, row.internalInflow),
                     IncomeGapAnalyzer.wan(row.gap()),
                     row.gap().compareTo(BigDecimal.ZERO) > 0 ? "存在缺口" : "可解释"
             });
+            String tip = deductionTooltip(row.otherInflow, row.internalInflow, row.internalCount);
+            if (tip != null) tips.put(yearModel.getRowCount() - 1, tip);
         }
+        yearTable.putClientProperty(DEDUCTION_TIPS_KEY, tips);
     }
 
     private void fillMonthTable(IncomeGapAnalyzer.Result result) {
         List<IncomeGapAnalyzer.GapRow> rows = new ArrayList<>(result.months);
         rows.sort((a, b) -> b.gap().compareTo(a.gap()));
         int limit = Math.min(rows.size(), 10);
+        Map<Integer, String> tips = new HashMap<>();
         for (int i = 0; i < limit; i++) {
             IncomeGapAnalyzer.GapRow row = rows.get(i);
             monthModel.addRow(new Object[]{
@@ -322,10 +385,13 @@ public class IncomeGapPanel extends JPanel {
                     IncomeGapAnalyzer.wan(row.investBuy),
                     IncomeGapAnalyzer.wan(row.investRedeem),
                     IncomeGapAnalyzer.wan(row.assetPurchase),
-                    IncomeGapAnalyzer.wan(row.otherInflow),
+                    otherInflowText(row.otherInflow, row.internalInflow),
                     IncomeGapAnalyzer.wan(row.gap())
             });
+            String tip = deductionTooltip(row.otherInflow, row.internalInflow, row.internalCount);
+            if (tip != null) tips.put(monthModel.getRowCount() - 1, tip);
         }
+        monthTable.putClientProperty(DEDUCTION_TIPS_KEY, tips);
     }
 
     private void fillAssetTable(DefaultTableModel model, List<IncomeGapAnalyzer.AssetHit> hits) {
@@ -362,14 +428,203 @@ public class IncomeGapPanel extends JPanel {
                 result.hasTaxData ? UIConstants.PRIMARY_COLOR : UIConstants.TEXT_PLACEHOLDER));
         // 办案视角：不明流入是"谁在给目标送钱"的入口，比消费合计更有侦查价值
         // 标题保持简短避免大字号下截断，穿透提示放 tooltip（顶部口径栏也有说明）
-        JPanel otherInflowCard = statCard("不明流入合计",
-                IncomeGapAnalyzer.wan(result.totalOtherInflow()) + " 万",
+        // 剔除 = 对划 + 理财流入（保险不扣）：旧值（剔前）与新值（剔后）并列，不静默改数
+        BigDecimal otherInflow = result.totalOtherInflow();
+        BigDecimal deductedInflow = result.totalInternalInflow();
+        BigDecimal otherInflowAfter = result.totalOtherInflowNet();
+        JPanel otherInflowCard = statCard("不明流入合计（剔前→剔后）",
+                IncomeGapAnalyzer.wan(otherInflow) + " → " + IncomeGapAnalyzer.wan(otherInflowAfter) + " 万",
                 UIConstants.WARNING_COLOR);
-        otherInflowCard.setToolTipText("双击台账单元格可穿透对应类别明细（工资/消费/现金/理财/资产/不明流入）");
+        otherInflowCard.setToolTipText("剔前含对划/理财流入；剔后已扣内部划转流入 "
+                + InternalTransferAnalyzer.formatAmount(deductedInflow) + " 元"
+                + (lastTransfer != null
+                        ? "（对划 " + lastTransfer.pairCount() + " 笔 / "
+                          + InternalTransferAnalyzer.formatAmount(lastTransfer.pairInflowTotal(0)) + " 元）。保险 "
+                          + lastTransfer.insuranceInflowCount(0) + " 笔 / "
+                          + InternalTransferAnalyzer.formatAmount(lastTransfer.insuranceInflowTotal(0))
+                          + " 元单列待复核、未扣。" : "。")
+                + "双击台账单元格可穿透对应类别明细");
         statCardsPanel.add(otherInflowCard);
         String maxMonth = result.maxGapMonth == null ? "无"
                 : result.maxGapMonth.label() + "（" + IncomeGapAnalyzer.wan(result.maxGapMonth.gap()) + " 万）";
         statCardsPanel.add(statCard("最大缺口月份", maxMonth, UIConstants.TAG_PURPLE_FG));
+    }
+
+    // ==================== 内部划转展示 ====================
+
+    /** 台账"不明流入"单元格：有剔除时显示"剔前 → 剔后"，否则保持原值（不静默改数） */
+    private static String otherInflowText(BigDecimal before, BigDecimal deducted) {
+        if (deducted == null || deducted.compareTo(BigDecimal.ZERO) == 0) {
+            return IncomeGapAnalyzer.wan(before);
+        }
+        return IncomeGapAnalyzer.wan(before) + " → " + IncomeGapAnalyzer.wan(before.subtract(deducted));
+    }
+
+    /**
+     * 元级 tooltip：万元两位小数下剔前/剔后显示相同时，用元级数字证明"确实扣了钱"。
+     * 只在剔除额非 0 时生成；台账不新增列。
+     */
+    private static String deductionTooltip(BigDecimal before, BigDecimal deducted, Integer count) {
+        if (deducted == null || deducted.signum() == 0) return null;
+        int n = count != null ? count : 0;
+        return "剔前 " + InternalTransferAnalyzer.formatAmount(before) + " 元；剔后 "
+                + InternalTransferAnalyzer.formatAmount(before.subtract(deducted)) + " 元；剔除 "
+                + InternalTransferAnalyzer.formatAmount(deducted) + " 元（" + n
+                + " 笔，本人对划/理财申赎已从不明流入扣除）";
+    }
+
+    private void resetInternalTransferBar() {
+        lastTransfer = null;
+        deductNote.setText(" ");
+        weakPairLink.setText(" ");
+    }
+
+    private void updateInternalTransferBar() {
+        if (lastTransfer == null) {
+            resetInternalTransferBar();
+            return;
+        }
+        int sinceYear = InternalTransferAnalyzer.ALIGN_START_YEAR;
+        deductNote.setText("已剔除：本人账户对划 "
+                + lastTransfer.pairCount() + " 笔 / "
+                + InternalTransferAnalyzer.formatAmount(lastTransfer.pairInflowTotal(0)) + " 元"
+                + "（含同卡对倒 " + lastTransfer.sameAccountPairCount() + " 笔 / "
+                + InternalTransferAnalyzer.formatAmount(lastTransfer.sameAccountPairInflowTotal(0)) + " 元；"
+                + sinceYear + " 年起 " + lastTransfer.pairCount(sinceYear) + " 笔 / "
+                + InternalTransferAnalyzer.formatAmount(lastTransfer.pairInflowTotal(sinceYear)) + " 元；"
+                + "弱证据 " + lastTransfer.weakPairCount() + " 对 / "
+                + InternalTransferAnalyzer.formatAmount(lastTransfer.weakInflowTotal()) + " 元）"
+                + "、理财申赎 " + lastTransfer.wealthInflowCount(0) + " 笔 / "
+                + InternalTransferAnalyzer.formatAmount(lastTransfer.wealthInflowTotal(0)) + " 元"
+                + "（" + sinceYear + " 年起 " + lastTransfer.wealthInflowCount(sinceYear) + " 笔 / "
+                + InternalTransferAnalyzer.formatAmount(lastTransfer.wealthInflowTotal(sinceYear)) + " 元）"
+                + "；保险 " + lastTransfer.insuranceInflowCount(0) + " 笔 / "
+                + InternalTransferAnalyzer.formatAmount(lastTransfer.insuranceInflowTotal(0))
+                + " 元单列待复核、未计入剔除。");
+        weakPairLink.setText("弱证据明细");
+    }
+
+    /** 内部划转/弱证据明细：同一弹窗，弱证据只是加了过滤，不新开页签 */
+    private void showTransferDetail(boolean weakOnly) {
+        if (lastTransfer == null || lastTransfer.getPairs().isEmpty()) {
+            JOptionPane.showMessageDialog(this, "当前主体没有内部划转记录。",
+                    weakOnly ? "弱证据对划" : "内部划转明细", JOptionPane.INFORMATION_MESSAGE);
+            return;
+        }
+        List<InternalTransferAnalyzer.TransferPair> pairs = new ArrayList<>();
+        for (InternalTransferAnalyzer.TransferPair pair : lastTransfer.getPairs()) {
+            if (!weakOnly || pair.weak) pairs.add(pair);
+        }
+        if (pairs.isEmpty()) {
+            JOptionPane.showMessageDialog(this, "当前主体没有弱证据对划。",
+                    "弱证据对划", JOptionPane.INFORMATION_MESSAGE);
+            return;
+        }
+        pairs.sort((a, b) -> b.amount().compareTo(a.amount()));
+
+        BigDecimal total = BigDecimal.ZERO;
+        for (InternalTransferAnalyzer.TransferPair pair : pairs) total = total.add(pair.amount());
+
+        String[] cols = {"入账时间", "金额(元)", "出账账号", "入账账号", "证据", "同额候选", "行号(出/入)"};
+        DefaultTableModel model = new DefaultTableModel(cols, 0) {
+            @Override public boolean isCellEditable(int row, int column) { return false; }
+        };
+        for (InternalTransferAnalyzer.TransferPair pair : pairs) {
+            model.addRow(new Object[]{
+                    pair.in.time != null ? pair.in.time.toString().replace('T', ' ') : "—",
+                    InternalTransferAnalyzer.formatAmount(pair.amount()),
+                    maskAccount(pair.out.account),
+                    maskAccount(pair.in.account),
+                    pair.weak ? "弱（双方对手账号均空）" : "强",
+                    pair.candidateCount > 1 ? pair.candidateCount + "（择优）" : "唯一",
+                    pair.outRow() + 1 + " / " + (pair.inRow() + 1)
+            });
+        }
+
+        JTable table = new JTable(model);
+        TabUIHelper.styleDataTable(table);
+        table.setAutoResizeMode(JTable.AUTO_RESIZE_ALL_COLUMNS);
+
+        JDialog dialog = new JDialog(SwingUtilities.getWindowAncestor(this),
+                (weakOnly ? "弱证据对划" : "内部划转明细") + "（" + pairs.size() + " 对 · "
+                        + InternalTransferAnalyzer.formatAmount(total) + " 元）",
+                Dialog.ModalityType.MODELESS);
+        dialog.setLayout(new BorderLayout(0, 6));
+
+        JLabel tip = new JLabel("  双击明细行 → 在汇总流水中定位出账原始记录；账号仅显示后四位；行号按数据行（不含表头）");
+        tip.setFont(UIConstants.CAPTION_FONT);
+        tip.setForeground(UIConstants.TEXT_SECONDARY);
+        tip.setBorder(new EmptyBorder(8, 8, 0, 8));
+        dialog.add(tip, BorderLayout.NORTH);
+
+        JScrollPane scroll = new JScrollPane(table);
+        scroll.setBorder(new EmptyBorder(0, 8, 8, 8));
+        dialog.add(scroll, BorderLayout.CENTER);
+
+        table.addMouseListener(new MouseAdapter() {
+            @Override public void mouseClicked(MouseEvent e) {
+                if (e.getClickCount() == 2 && table.getSelectedRow() >= 0 && penetrateCallback != null) {
+                    InternalTransferAnalyzer.TransferPair pair = pairs.get(table.getSelectedRow());
+                    if (pair.out.originalRow != null) {
+                        penetrateCallback.accept(pair.out.originalRow);
+                        dialog.dispose();
+                    }
+                }
+            }
+        });
+
+        dialog.setSize(900, 440);
+        dialog.setLocationRelativeTo(this);
+        dialog.setVisible(true);
+    }
+
+    /** 账号脱敏：只保留后四位（界面不出现完整账号） */
+    private static String maskAccount(String account) {
+        if (account == null || account.trim().isEmpty()) return "—";
+        String s = account.trim();
+        return s.length() <= 4 ? s : "****" + s.substring(s.length() - 4);
+    }
+
+    private JLabel linkLabel(String text, Runnable action) {
+        JLabel label = new JLabel(text);
+        label.setFont(UIConstants.CAPTION_FONT);
+        label.setForeground(UIConstants.PRIMARY_COLOR);
+        label.setCursor(Cursor.getPredefinedCursor(Cursor.HAND_CURSOR));
+        label.addMouseListener(new MouseAdapter() {
+            @Override public void mouseClicked(MouseEvent e) {
+                action.run();
+            }
+        });
+        return label;
+    }
+
+    /**
+     * 顶部口径说明：宽窗口一行、窄窗口自动折行；
+     * 高度按当前宽度实算，避免 BorderLayout 下文字被裁切。
+     */
+    private static class WrapNote extends JTextArea {
+        private int appliedWidth = -1;
+
+        WrapNote() {
+            super(" ");
+            setEditable(false);
+            setLineWrap(true);
+            setWrapStyleWord(true);
+            setOpaque(false);
+            setFocusable(false);
+            setBorder(null);
+            setFont(UIConstants.CAPTION_FONT);
+            setForeground(UIConstants.TEXT_SECONDARY);
+        }
+
+        void applyWidth(int width) {
+            int w = Math.max(120, width);
+            if (w == appliedWidth) return;
+            appliedWidth = w;
+            setSize(w, Short.MAX_VALUE);
+            revalidate();
+            repaint();
+        }
     }
 
     private void buildChart(IncomeGapAnalyzer.Result result) {
@@ -641,6 +896,30 @@ public class IncomeGapPanel extends JPanel {
     }
 
     /**
+     * 「不明流入」列的 tooltip：万元两位小数下箭头两侧显示相同时，
+     * 仍可在浮层里看到元级的剔前/剔后/剔除额与剔除笔数。不新增列、不改列宽。
+     */
+    private static void installDeductionTipRenderer(JTable table) {
+        if (table.getColumnCount() <= OTHER_INFLOW_COL) return;
+        DefaultTableCellRenderer renderer = new DefaultTableCellRenderer() {
+            @Override
+            public Component getTableCellRendererComponent(JTable t, Object value, boolean isSelected,
+                                                           boolean hasFocus, int row, int column) {
+                Component c = super.getTableCellRendererComponent(t, value, isSelected, hasFocus, row, column);
+                String tip = null;
+                Object tips = table.getClientProperty(DEDUCTION_TIPS_KEY);
+                if (tips instanceof Map) {
+                    Object text = ((Map<?, ?>) tips).get(table.convertRowIndexToModel(row));
+                    if (text != null) tip = text.toString();
+                }
+                setToolTipText(tip);
+                return c;
+            }
+        };
+        table.getColumnModel().getColumn(OTHER_INFLOW_COL).setCellRenderer(renderer);
+    }
+
+    /**
      * 表格不加内层 JScrollPane：表头 + 表格直接展开铺满，行数多时由最外层滚动条承载。
      * 内层滚动面板会截获滚轮事件（禁用滚轮也不冒泡），导致"里侧表格滚轴滚动不动"。
      */
@@ -677,6 +956,8 @@ public class IncomeGapPanel extends JPanel {
         monthModel.setRowCount(0);
         propertyModel.setRowCount(0);
         vehicleModel.setRowCount(0);
+        yearTable.putClientProperty(DEDUCTION_TIPS_KEY, Collections.emptyMap());
+        monthTable.putClientProperty(DEDUCTION_TIPS_KEY, Collections.emptyMap());
     }
 
     /** 与 TransactionRecord 的 nameClean / FamilyAssetTab 的索引口径一致：去普通空格、全角空格、零宽字符 */

@@ -36,7 +36,7 @@ public class FrequentResultEvaluator extends ResultDrivenEvaluator {
                 desc = "发现少量高频交易人员（" + count + "人）";
             }
         } else {
-            desc = "未发现高频交易";
+            desc = noHitDescription(statistics, "bank_flow", "银行流水", "未发现高频交易");
         }
 
         score = Math.min(score, 6);

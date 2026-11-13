@@ -57,6 +57,10 @@ public class StatisticsCalculator {
             return;
         }
 
+        // 供风险评估取主体与本人流水：房产按本人套数统计、结论按本人流水计算
+        resultStore.setTargetPerson(targetPerson);
+        resultStore.setSubjectTransactions(personAll);
+
         BigDecimal totalIncome = BigDecimal.ZERO;
         BigDecimal totalExpense = BigDecimal.ZERO;
         BigDecimal totalAmount = BigDecimal.ZERO;

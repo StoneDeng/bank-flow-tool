@@ -15,10 +15,22 @@ import java.util.*;
 /**
  * 家庭资产数据解析工具
  * 从自然资源部和公安部机动车Excel中提取房产和车辆记录
+ *
+ * 解析结果按文件缓存（指纹 = 修改时间 + 文件长度），供 PropertyParser 与本类共用：
+ * 同一批源文件在整条主链路中只被物理打开一次。每轮分析开始时调用 {@link #clearCache()}。
  */
 public class FamilyAssetParser {
 
     private static final BankFlowLogger log = BankFlowLogger.getLogger(FamilyAssetParser.class);
+
+    private static final Map<String, CachedPropertyFile> PROPERTY_CACHE = new HashMap<>();
+    private static final Map<String, CachedVehicleFile> VEHICLE_CACHE = new HashMap<>();
+
+    /** 新一轮分析开始：丢弃上一轮的解析缓存 */
+    public static synchronized void clearCache() {
+        PROPERTY_CACHE.clear();
+        VEHICLE_CACHE.clear();
+    }
 
     /**
      * 解析线索目录下所有房产记录
@@ -44,7 +56,7 @@ public class FamilyAssetParser {
 
             for (File file : files) {
                 try {
-                    List<PropertyRecord> fileRecords = parsePropertyFile(file);
+                    List<PropertyRecord> fileRecords = toPropertyRecords(readPropertyRows(file));
                     log.info("[家庭资产] 解析房产文件：" + file.getName() + " -> " + fileRecords.size() + " 条记录");
                     records.addAll(fileRecords);
                 } catch (Exception e) {
@@ -60,10 +72,22 @@ public class FamilyAssetParser {
     }
 
     /**
-     * 解析单个房产Excel文件
+     * 读取单个房产Excel的全部数据行（含共有人列，供 PropertyParser 复用）。
+     * 同一文件只物理打开一次，之后命中缓存。
      */
-    private static List<PropertyRecord> parsePropertyFile(File file) throws Exception {
-        List<PropertyRecord> records = new ArrayList<>();
+    static synchronized List<PropertyRow> readPropertyRows(File file) throws Exception {
+        String key = file.getAbsolutePath();
+        long stamp = file.lastModified() * 31 + file.length();
+        CachedPropertyFile cached = PROPERTY_CACHE.get(key);
+        if (cached != null && cached.stamp == stamp) return cached.rows;
+
+        List<PropertyRow> rows = parsePropertyRows(file);
+        PROPERTY_CACHE.put(key, new CachedPropertyFile(stamp, rows));
+        return rows;
+    }
+
+    private static List<PropertyRow> parsePropertyRows(File file) throws Exception {
+        List<PropertyRow> rows = new ArrayList<>();
 
         try (FileInputStream fis = new FileInputStream(file);
              Workbook workbook = new XSSFWorkbook(fis)) {
@@ -90,33 +114,61 @@ public class FamilyAssetParser {
                 if (amountIdx < 0) amountIdx = colIndex.getOrDefault("交易金额（万元）", -1);
                 int coOwnIdx = colIndex.getOrDefault("共有情况", -1);
                 int coNameIdx = colIndex.getOrDefault("共有人名称", -1);
+                int coIdTypeIdx = colIndex.getOrDefault("共有人证件类型", -1);
+                int coIdCardIdx = colIndex.getOrDefault("共有人证件号码", -1);
                 int certIdx = colIndex.getOrDefault("不动产权证号", -1);
                 if (certIdx < 0) certIdx = colIndex.getOrDefault("不动产登记证明号", -1);
+                int unitIdx = colIndex.getOrDefault("不动产单元号", -1);
 
                 for (int i = 1; i <= sheet.getLastRowNum(); i++) {
                     Row row = sheet.getRow(i);
                     if (row == null) continue;
 
-                    String name = getCellStr(row, nameIdx);
-                    if (name.isEmpty()) continue;
-
-                    PropertyRecord record = new PropertyRecord();
-                    record.setOwnerName(name);
-                    record.setOwnerIdCard(getCellStr(row, idCardIdx));
-                    record.setLocation(getCellStr(row, locationIdx));
-                    record.setArea(parseBigDecimal(getCellStr(row, areaIdx)));
-                    record.setPurpose(getCellStr(row, purposeIdx));
-                    record.setPropertyType(getCellStr(row, typeIdx));
-                    record.setStatus(getCellStr(row, statusIdx));
-                    record.setRegisterDate(getCellStr(row, dateIdx));
-                    record.setTransactionAmount(parseBigDecimal(getCellStr(row, amountIdx)));
-                    record.setCoOwnership(getCellStr(row, coOwnIdx));
-                    record.setCoOwnerName(getCellStr(row, coNameIdx));
-                    record.setCertificateNo(getCellStr(row, certIdx));
-                    record.setSheetType(sheetName);
-                    records.add(record);
+                    PropertyRow record = new PropertyRow();
+                    record.sheetType = sheetName;
+                    record.ownerName = getCellStr(row, nameIdx);
+                    record.ownerIdCard = getCellStr(row, idCardIdx);
+                    record.location = getCellStr(row, locationIdx);
+                    record.area = getCellStr(row, areaIdx);
+                    record.purpose = getCellStr(row, purposeIdx);
+                    record.propertyType = getCellStr(row, typeIdx);
+                    record.status = getCellStr(row, statusIdx);
+                    record.registerDate = getCellStr(row, dateIdx);
+                    record.transactionAmount = getCellStr(row, amountIdx);
+                    record.coOwnership = getCellStr(row, coOwnIdx);
+                    record.coOwnerName = getCellStr(row, coNameIdx);
+                    record.coOwnerIdType = getCellStr(row, coIdTypeIdx);
+                    record.coOwnerIdCard = getCellStr(row, coIdCardIdx);
+                    record.certificateNo = getCellStr(row, certIdx);
+                    record.unitNo = getCellStr(row, unitIdx);
+                    rows.add(record);
                 }
             }
+        }
+        return rows;
+    }
+
+    /** 数据行 → 房产记录：保持原有"名称非空才计入"的口径与字段映射 */
+    private static List<PropertyRecord> toPropertyRecords(List<PropertyRow> rows) {
+        List<PropertyRecord> records = new ArrayList<>(rows.size());
+        for (PropertyRow row : rows) {
+            if (row.ownerName == null || row.ownerName.isEmpty()) continue;
+            PropertyRecord record = new PropertyRecord();
+            record.setOwnerName(row.ownerName);
+            record.setOwnerIdCard(row.ownerIdCard);
+            record.setLocation(row.location);
+            record.setArea(parseBigDecimal(row.area));
+            record.setPurpose(row.purpose);
+            record.setPropertyType(row.propertyType);
+            record.setStatus(row.status);
+            record.setRegisterDate(row.registerDate);
+            record.setTransactionAmount(parseBigDecimal(row.transactionAmount));
+            record.setCoOwnership(row.coOwnership);
+            record.setCoOwnerName(row.coOwnerName);
+            record.setCertificateNo(row.certificateNo);
+            record.setUnitNo(row.unitNo);
+            record.setSheetType(row.sheetType);
+            records.add(record);
         }
         return records;
     }
@@ -143,7 +195,7 @@ public class FamilyAssetParser {
 
             for (File file : files) {
                 try {
-                    List<VehicleRecord> fileRecords = parseVehicleFile(file);
+                    List<VehicleRecord> fileRecords = toVehicleRecords(readVehicleRows(file));
                     log.info("[家庭资产] 解析车辆文件：" + file.getName() + " -> " + fileRecords.size() + " 条记录");
                     records.addAll(fileRecords);
                 } catch (Exception e) {
@@ -158,11 +210,20 @@ public class FamilyAssetParser {
         return records;
     }
 
-    /**
-     * 解析单个车辆Excel文件
-     */
-    private static List<VehicleRecord> parseVehicleFile(File file) throws Exception {
-        List<VehicleRecord> records = new ArrayList<>();
+    /** 读取单个车辆Excel的全部数据行；同一文件只物理打开一次，之后命中缓存 */
+    static synchronized List<VehicleRow> readVehicleRows(File file) throws Exception {
+        String key = file.getAbsolutePath();
+        long stamp = file.lastModified() * 31 + file.length();
+        CachedVehicleFile cached = VEHICLE_CACHE.get(key);
+        if (cached != null && cached.stamp == stamp) return cached.rows;
+
+        List<VehicleRow> rows = parseVehicleRows(file);
+        VEHICLE_CACHE.put(key, new CachedVehicleFile(stamp, rows));
+        return rows;
+    }
+
+    private static List<VehicleRow> parseVehicleRows(File file) throws Exception {
+        List<VehicleRow> rows = new ArrayList<>();
 
         try (FileInputStream fis = new FileInputStream(file);
              Workbook workbook = new XSSFWorkbook(fis)) {
@@ -195,29 +256,109 @@ public class FamilyAssetParser {
                     Row row = sheet.getRow(i);
                     if (row == null) continue;
 
-                    String owner = getCellStr(row, ownerIdx);
-                    if (owner.isEmpty()) continue;
-
-                    VehicleRecord record = new VehicleRecord();
-                    record.setOwnerName(owner);
-                    record.setOwnerIdCard(getCellStr(row, idCardIdx));
-                    record.setPlateNumber(getCellStr(row, plateIdx));
-                    record.setPlateType(getCellStr(row, plateTypeIdx));
-                    record.setBrand(getCellStr(row, brandIdx));
-                    record.setColor(getCellStr(row, colorIdx));
-                    record.setRegisterDate(getCellStr(row, regDateIdx));
-                    record.setStatus(getCellStr(row, statusIdx));
-                    record.setMortgaged(getCellStr(row, mortgageIdx));
-                    record.setEnergyType(getCellStr(row, energyIdx));
-                    record.setDisplacement(getCellStr(row, dispIdx));
-                    record.setAddress(getCellStr(row, addrIdx));
-                    record.setTemporaryAddress(getCellStr(row, tempAddrIdx));
-                    record.setVin(getCellStr(row, vinIdx));
-                    records.add(record);
+                    VehicleRow record = new VehicleRow();
+                    record.ownerName = getCellStr(row, ownerIdx);
+                    record.ownerIdCard = getCellStr(row, idCardIdx);
+                    record.plateNumber = getCellStr(row, plateIdx);
+                    record.plateType = getCellStr(row, plateTypeIdx);
+                    record.brand = getCellStr(row, brandIdx);
+                    record.color = getCellStr(row, colorIdx);
+                    record.registerDate = getCellStr(row, regDateIdx);
+                    record.status = getCellStr(row, statusIdx);
+                    record.mortgaged = getCellStr(row, mortgageIdx);
+                    record.energyType = getCellStr(row, energyIdx);
+                    record.displacement = getCellStr(row, dispIdx);
+                    record.address = getCellStr(row, addrIdx);
+                    record.temporaryAddress = getCellStr(row, tempAddrIdx);
+                    record.vin = getCellStr(row, vinIdx);
+                    rows.add(record);
                 }
             }
         }
+        return rows;
+    }
+
+    /** 数据行 → 车辆记录：保持原有"所有人非空才计入"的口径与字段映射 */
+    private static List<VehicleRecord> toVehicleRecords(List<VehicleRow> rows) {
+        List<VehicleRecord> records = new ArrayList<>(rows.size());
+        for (VehicleRow row : rows) {
+            if (row.ownerName == null || row.ownerName.isEmpty()) continue;
+            VehicleRecord record = new VehicleRecord();
+            record.setOwnerName(row.ownerName);
+            record.setOwnerIdCard(row.ownerIdCard);
+            record.setPlateNumber(row.plateNumber);
+            record.setPlateType(row.plateType);
+            record.setBrand(row.brand);
+            record.setColor(row.color);
+            record.setRegisterDate(row.registerDate);
+            record.setStatus(row.status);
+            record.setMortgaged(row.mortgaged);
+            record.setEnergyType(row.energyType);
+            record.setDisplacement(row.displacement);
+            record.setAddress(row.address);
+            record.setTemporaryAddress(row.temporaryAddress);
+            record.setVin(row.vin);
+            records.add(record);
+        }
         return records;
+    }
+
+    /** 房产单行原始值（含共有人证件列，PropertyParser 复用同一份解析结果） */
+    static final class PropertyRow {
+        String sheetType;
+        String ownerName;
+        String ownerIdCard;
+        String location;
+        String area;
+        String purpose;
+        String propertyType;
+        String status;
+        String registerDate;
+        String transactionAmount;
+        String coOwnership;
+        String coOwnerName;
+        String coOwnerIdType;
+        String coOwnerIdCard;
+        String certificateNo;
+        String unitNo;
+    }
+
+    /** 车辆单行原始值 */
+    static final class VehicleRow {
+        String ownerName;
+        String ownerIdCard;
+        String plateNumber;
+        String plateType;
+        String brand;
+        String color;
+        String registerDate;
+        String status;
+        String mortgaged;
+        String energyType;
+        String displacement;
+        String address;
+        String temporaryAddress;
+        String vin;
+    }
+
+    private static final class CachedPropertyFile {
+        final long stamp;
+        final List<PropertyRow> rows;
+
+        CachedPropertyFile(long stamp, List<PropertyRow> rows) {
+            this.stamp = stamp;
+            this.rows = rows;
+        }
+    }
+
+    private static final class CachedVehicleFile {
+        final long stamp;
+        final List<VehicleRow> rows;
+
+        CachedVehicleFile(long stamp, List<VehicleRow> rows) {
+            this.stamp = stamp;
+            this.rows = rows;
+        }
     }
 
     private static Map<String, Integer> buildColumnIndex(Row headerRow) {

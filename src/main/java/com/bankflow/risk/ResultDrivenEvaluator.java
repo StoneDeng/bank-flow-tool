@@ -1,7 +1,11 @@
 package com.bankflow.risk;
 
+import com.bankflow.model.DataSourceStatus;
+
 import java.math.BigDecimal;
+import java.util.LinkedHashMap;
 import java.util.List;
+import java.util.Map;
 
 public abstract class ResultDrivenEvaluator extends RiskFactorEvaluator {
 
@@ -31,6 +35,28 @@ public abstract class ResultDrivenEvaluator extends RiskFactorEvaluator {
         return amount.toPlainString();
     }
 
+    /**
+     * 未命中时的措辞：有数据才说“未发现”，未采集/解析失败必须说“无法判断”。
+     */
+    protected String noHitDescription(AnalysisStatistics statistics, String sourceKey,
+                                      String sourceLabel, String notFoundText) {
+        DataSourceStatus status = statistics.getDataSourceStatuses().get(sourceKey);
+        if (status == null) {
+            return sourceLabel + "未采集，无法判断";
+        }
+        switch (status.getState()) {
+            case PARSE_FAILED:
+                return sourceLabel + "解析失败，无法判断";
+            case NOT_COLLECTED:
+                return sourceLabel + "未采集，无法判断";
+            case COLLECTED_EMPTY:
+                return sourceLabel + "已采集，无记录";
+            case COLLECTED:
+            default:
+                return notFoundText;
+        }
+    }
+
     public static class AnalysisStatistics {
         private int largeAmountCount;
         private BigDecimal largeAmountTotal;
@@ -53,6 +79,13 @@ public abstract class ResultDrivenEvaluator extends RiskFactorEvaluator {
         private int vehicleCount;
         private int collisionChainCount;
         private int multiSourceEvidenceCount;
+        /** 各数据源采集状态：source_key → 状态；缺失视为未采集 */
+        private Map<String, DataSourceStatus> dataSourceStatuses = new LinkedHashMap<>();
+
+        public Map<String, DataSourceStatus> getDataSourceStatuses() { return dataSourceStatuses; }
+        public void setDataSourceStatuses(Map<String, DataSourceStatus> dataSourceStatuses) {
+            this.dataSourceStatuses = dataSourceStatuses != null ? dataSourceStatuses : new LinkedHashMap<>();
+        }
 
         public int getLargeAmountCount() { return largeAmountCount; }
         public void setLargeAmountCount(int largeAmountCount) { this.largeAmountCount = largeAmountCount; }

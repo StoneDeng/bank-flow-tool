@@ -73,7 +73,7 @@ public class CashAnomalyResultEvaluator extends ResultDrivenEvaluator {
                     }
                 }
         } else {
-            desc = "未发现现金交易异常";
+            desc = noHitDescription(statistics, "bank_flow", "银行流水", "未发现现金交易异常");
         }
 
         score = Math.min(score, 16);

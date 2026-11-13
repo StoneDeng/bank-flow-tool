@@ -68,7 +68,7 @@ public class RelationshipResultEvaluator extends ResultDrivenEvaluator {
                 }
             }
         } else {
-            desc = "未发现关联人";
+            desc = noHitDescription(statistics, "bank_flow", "银行流水", "未发现关联人");
         }
 
         score = Math.min(score, 9);

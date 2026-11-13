@@ -58,7 +58,7 @@ public class LargeAmountResultEvaluator extends ResultDrivenEvaluator {
                     }
                 }
         } else {
-            desc = "未发现大额交易";
+            desc = noHitDescription(statistics, "bank_flow", "银行流水", "未发现大额交易");
         }
 
         score = Math.min(score, 19);

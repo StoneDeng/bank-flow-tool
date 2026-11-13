@@ -149,6 +149,15 @@ public class BankFlowAnalysisTab extends JPanel {
         }
     }
 
+    /**
+     * 按 deduplicatedData 数据行号直接定位（0 基、不含表头）。
+     */
+    public void penetrateSummaryByIndex(int sourceRowIndex) {
+        if (summaryFlowPanel != null && sourceRowIndex >= 0) {
+            summaryFlowPanel.penetrateByIndex(sourceRowIndex);
+        }
+    }
+
     public void showSummaryFlowFiltered(String targetPerson, String counterparty) {
         summaryFlowPanel.showFiltered(targetPerson, counterparty);
     }

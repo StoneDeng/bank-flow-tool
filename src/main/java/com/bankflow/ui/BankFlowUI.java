@@ -1468,6 +1468,7 @@ public class BankFlowUI extends JFrame implements AnalysisView {
                     familyRels = filteredFamilyRels;
                 }
                 // 传递全部房产/车辆数据，由 FamilyAssetTab 按选中人员自行过滤
+                visualizationPanel.setDataSourceStatuses(store.getDataSourceStatusMap());
                 visualizationPanel.updateFamilyAssetPanel(subjectList, allProps, allVehs, familyRels,
                         store.getTaxIncomeRecords());
             });
@@ -1587,9 +1588,12 @@ public class BankFlowUI extends JFrame implements AnalysisView {
             int propCount = 0;
             int vehCount = 0;
             java.math.BigDecimal totalArea = java.math.BigDecimal.ZERO;
+            java.util.Set<String> seenUnits = new java.util.HashSet<>();
             if (allProps != null && assetOwner != null && !assetOwner.isEmpty()) {
                 for (com.bankflow.model.PropertyRecord p : allProps) {
                     if (assetOwner.equals(p.getOwnerName())) {
+                        // 同一单元被房地产权/预告登记重复记录时只算一套
+                        if (!seenUnits.add(p.unitKey())) continue;
                         propCount++;
                         if (p.getArea() != null) totalArea = totalArea.add(p.getArea());
                     }

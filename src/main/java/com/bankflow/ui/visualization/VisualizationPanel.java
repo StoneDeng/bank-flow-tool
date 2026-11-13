@@ -2,6 +2,7 @@ package com.bankflow.ui.visualization;
 
 import com.bankflow.analysis.AnomalyDetector;
 import com.bankflow.analysis.FundFlowAnalyzer.FundPath;
+import com.bankflow.analysis.InternalTransferAnalyzer;
 import com.bankflow.analysis.RelationshipAnalyzer.Relationship;
 import com.bankflow.model.IncomeExpenseResult;
 import com.bankflow.model.BankAccountInfo;
@@ -73,6 +74,7 @@ public class VisualizationPanel extends JPanel {
     private List<Relationship> pendingRelationships;
     private List<RelationshipInfo> pendingMultiSourceRelationships;
     private Map<String, List<BankAccountInfo>> pendingBankAccountInfoMap;  // 银行账户信息（定向查询）
+    private Map<String, com.bankflow.model.DataSourceStatus> pendingDataSourceStatuses; // 各数据源采集状态
     private List<FundPath> pendingFundPaths;
     private List<AnomalyDetector.AnomalyTransaction> pendingAnomalyTransactions;
     private List<String> pendingHeaders;
@@ -429,6 +431,16 @@ public class VisualizationPanel extends JPanel {
                     overviewTab.setMultiSourceRelationships(pendingMultiSourceRelationships);
                 }
                 overviewTab.setTargetPerson(pendingTargetPerson);
+                // 卡片口径小字与弹窗首屏同源：用当前主体流水现算本人账户间划转与理财申赎
+                if (pendingTargetPerson != null && pendingSubjectTransactions != null
+                        && !pendingSubjectTransactions.isEmpty()) {
+                    InternalTransferAnalyzer.Result transfer =
+                            InternalTransferAnalyzer.analyze(pendingTargetPerson, pendingSubjectTransactions);
+                    overviewTab.setTransferDeduction(transfer.pairInflowTotal(0), transfer.wealthInflowTotal(0),
+                            transfer.pairOutflowTotal(0), transfer.wealthOutflowTotal(0));
+                } else {
+                    overviewTab.setTransferDeduction(null, null, null, null);
+                }
                 overviewTab.updateOverview(pendingTotalIncome, pendingTotalExpense, pendingTransactionCount,
                         pendingLargeAmountCount, pendingAnomalyCount, pendingHighRiskCount,
                         pendingConcentrationRate, pendingRiskAssessment,
@@ -544,6 +556,12 @@ public class VisualizationPanel extends JPanel {
         if (familyAssetTab != null) familyAssetTab.setResumeUploadEnabled(enabled);
     }
 
+    /** 设置各数据源采集状态（未采集/已采集为空/解析失败），供人物画像空表格提示 */
+    public void setDataSourceStatuses(Map<String, com.bankflow.model.DataSourceStatus> statuses) {
+        this.pendingDataSourceStatuses = statuses;
+        if (familyAssetTab != null) familyAssetTab.setDataSourceStatuses(statuses);
+    }
+
     /**
      * 预加载汇总流水数据（全量分析完成后调用，无需等待用户点击具体人员）
      */
@@ -562,6 +580,13 @@ public class VisualizationPanel extends JPanel {
      */
     public void showSummaryFlowDialog() {
         bankFlowAnalysisTab.showSummaryFlowDialog();
+    }
+
+    /**
+     * 按 deduplicatedData 数据行号定位汇总流水（0 基、不含表头）。
+     */
+    public void penetrateSummaryByIndex(int sourceRowIndex) {
+        bankFlowAnalysisTab.penetrateSummaryByIndex(sourceRowIndex);
     }
 
     /**
@@ -697,6 +722,7 @@ public class VisualizationPanel extends JPanel {
         if (pendingTransactions != null) {
             familyAssetTab.setTransactions(pendingTransactions);
         }
+        familyAssetTab.setDataSourceStatuses(pendingDataSourceStatuses);
         long faT0 = System.nanoTime();
         familyAssetTab.updateFamilyAssetPanel(subjectList, filteredProps, filteredVehs, familyRels, taxIncomes);
         com.bankflow.util.TimingLogger.record("click.familyAsset.setSubject",

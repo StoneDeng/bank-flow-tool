@@ -10,6 +10,7 @@ import com.bankflow.model.BankAccountInfo;
 import com.bankflow.model.CompanyAffiliation;
 import com.bankflow.model.CompanyRegistration;
 import com.bankflow.model.CounterpartyRelation;
+import com.bankflow.model.DataSourceStatus;
 import com.bankflow.model.PersonInfo;
 import com.bankflow.model.PropertyRecord;
 import com.bankflow.model.RelationshipInfo;
@@ -90,6 +91,8 @@ public class MultiSourceIntegrationService {
         // 新一轮分析开始：清空单次解析缓存，避免复用上一轮已被合并修改过的对象
         BusinessRegistrationParser.clearCache();
         com.bankflow.io.multisource.TaxInfoParser.clearCache();
+        // 房产/车辆的解析结果在 PropertyParser 与 FamilyAssetParser 之间共享，保证同一批文件只物理读一次
+        FamilyAssetParser.clearCache();
 
         try {
             CaseScanner scanner = new CaseScanner();
@@ -103,6 +106,7 @@ public class MultiSourceIntegrationService {
                         + " 条关系、" + part.persons.size() + " 人\n");
                 relationships.addAll(part.relationships);
                 persons.addAll(part.persons);
+                mergeDataSourceStatuses(part.sourceStatuses);
             }
             pendingCombinedPersons = persons;
             resultStore.setMultiSourceRelationships(relationships);
@@ -114,7 +118,7 @@ public class MultiSourceIntegrationService {
                                  rel.getRelationshipType() + ", 强度:" + rel.getStrength() + ")\n");
                 }
             } else {
-                listener.onLog("多源关系扫描完成：未发现关系\n");
+                listener.onLog("多源关系扫描完成：已扫描，未发现关系（各数据源采集状态见概览）\n");
             }
         } catch (Exception e) {
             listener.onLog("多源关系扫描失败：" + e.getMessage() + "\n");
@@ -460,6 +464,13 @@ public class MultiSourceIntegrationService {
         }
         listener.onProgress(50, "解析家庭资产数据...");
         listener.onLog("开始解析家庭资产数据...\n");
+        int propertyFiles = 0;
+        int vehicleFiles = 0;
+        for (File caseRoot : dirs) {
+            if (!caseRoot.isDirectory()) continue;
+            propertyFiles += countFilesUnder(caseRoot, "自然资源部");
+            vehicleFiles += countFilesUnder(caseRoot, "公安部机动车");
+        }
         try {
             List<PropertyRecord> properties = new ArrayList<>();
             List<VehicleRecord> vehicles = new ArrayList<>();
@@ -479,7 +490,8 @@ public class MultiSourceIntegrationService {
                 }
             }
             resultStore.setPropertyRecords(properties);
-            listener.onLog("  房产记录：" + properties.size() + " 条\n");
+            int uniquePropertyUnits = resultStore.getUniquePropertyUnitCount();
+            listener.onLog("  房产记录：" + properties.size() + " 条（按权利人+单元去重后 " + uniquePropertyUnits + " 套）\n");
             for (PropertyRecord p : properties) {
                 listener.onLog("    " + p.getOwnerName() + " - " + p.getLocation() +
                     (p.getTransactionAmount() != null ? " (" + p.getTransactionAmount() + "万元)" : "") + "\n");
@@ -493,11 +505,65 @@ public class MultiSourceIntegrationService {
             }
             resultStore.setTaxIncomeRecords(taxIncomes);
             listener.onLog("  个税申报月度收入：" + taxIncomes.size() + " 条\n");
+
+            // 记录采集状态：目录缺失/文件为 0 一律标“未采集”，不得混入“未发现”
+            putDataSourceStatus(propertyFiles > 0
+                    ? DataSourceStatus.collected("property", "房产登记", propertyFiles, properties.size())
+                    : DataSourceStatus.notCollected("property", "房产登记", "未找到自然资源部目录或目录内无 Excel"));
+            putDataSourceStatus(vehicleFiles > 0
+                    ? DataSourceStatus.collected("vehicle", "车辆登记", vehicleFiles, vehicles.size())
+                    : DataSourceStatus.notCollected("vehicle", "车辆登记", "未找到公安部机动车目录或目录内无 Excel"));
+            if (!taxIncomes.isEmpty()) {
+                putDataSourceStatus(DataSourceStatus.collected("tax", "国税申报", 0, taxIncomes.size()));
+            }
             listener.onLog("家庭资产数据解析完成\n");
         } catch (Exception e) {
             listener.onLog("家庭资产解析失败：" + e.getMessage() + "\n");
             log.warning("家庭资产解析失败: " + e.getMessage());
+            putDataSourceStatus(DataSourceStatus.parseFailed("property", "房产登记", propertyFiles, e.getMessage()));
+            putDataSourceStatus(DataSourceStatus.parseFailed("vehicle", "车辆登记", vehicleFiles, e.getMessage()));
         }
+    }
+
+    /** 把单批数据源状态并入结果存储，同类型累加 */
+    private void mergeDataSourceStatuses(Map<String, DataSourceStatus> statuses) {
+        if (statuses == null || statuses.isEmpty()) return;
+        for (DataSourceStatus s : statuses.values()) {
+            putDataSourceStatus(s);
+        }
+    }
+
+    /** 写入/合并单个数据源状态 */
+    private void putDataSourceStatus(DataSourceStatus incoming) {
+        if (incoming == null) return;
+        Map<String, DataSourceStatus> target = resultStore.getDataSourceStatusMap();
+        if (target == null) {
+            target = new LinkedHashMap<>();
+            resultStore.setDataSourceStatusMap(target);
+        }
+        DataSourceStatus existing = target.get(incoming.getKey());
+        if (existing == null) {
+            target.put(incoming.getKey(), incoming);
+        } else {
+            existing.merge(incoming);
+        }
+    }
+
+    /** 统计指定关键字子目录下的 Excel 文件数（单层，不解析） */
+    private static int countFilesUnder(File caseRoot, String keyword) {
+        int count = 0;
+        File[] subDirs = caseRoot.listFiles(File::isDirectory);
+        if (subDirs == null) return 0;
+        for (File subDir : subDirs) {
+            if (!subDir.getName().contains(keyword)) continue;
+            File[] files = subDir.listFiles();
+            if (files == null) continue;
+            for (File f : files) {
+                String n = f.getName().toLowerCase();
+                if (n.endsWith(".xlsx") || n.endsWith(".xls")) count++;
+            }
+        }
+        return count;
     }
 
     /**
@@ -616,6 +682,7 @@ public class MultiSourceIntegrationService {
         try {
             BusinessRegistrationParser parser = new BusinessRegistrationParser();
             Map<String, CompanyRegistration> merged = new LinkedHashMap<>();
+            boolean matched = false;
 
             for (File caseRoot : dirs) {
                 if (!caseRoot.isDirectory()) continue;
@@ -624,6 +691,7 @@ public class MultiSourceIntegrationService {
 
                 for (File subDir : subDirs) {
                     if (parser.canParse(subDir)) {
+                        matched = true;
                         Map<String, CompanyRegistration> regs = parser.parseCompanyRegistrations(subDir);
                         for (Map.Entry<String, CompanyRegistration> entry : regs.entrySet()) {
                             CompanyRegistration existing = merged.get(entry.getKey());
@@ -646,7 +714,9 @@ public class MultiSourceIntegrationService {
                                 ? "（法定代表人：" + reg.getLegalRep() + "）" : "") + "\n");
                 }
             } else {
-                listener.onLog("  未发现统一社会信用代码（定向查询）数据\n");
+                listener.onLog(matched
+                        ? "  企业登记信息：已采集，未解析到记录（请核查表格格式）\n"
+                        : "  企业登记信息：未采集（未找到统一社会信用代码（定向查询）目录）\n");
             }
             listener.onLog("企业登记信息解析完成\n");
         } catch (Exception e) {

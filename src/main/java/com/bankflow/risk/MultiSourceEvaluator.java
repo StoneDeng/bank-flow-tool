@@ -47,7 +47,7 @@ public class MultiSourceEvaluator extends ResultDrivenEvaluator {
         score = Math.min(score, 7);
 
         if (desc.isEmpty()) {
-            desc = "未发现多源关联";
+            desc = noHitDescription(statistics, "multi_source", "多源数据", "未发现多源关联");
         }
 
         return new RiskFactorResult(name, score, desc, collisionChainCount);

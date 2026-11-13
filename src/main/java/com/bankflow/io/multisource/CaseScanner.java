@@ -1,5 +1,6 @@
 package com.bankflow.io.multisource;
 
+import com.bankflow.model.DataSourceStatus;
 import com.bankflow.model.PersonInfo;
 import com.bankflow.model.RelationshipInfo;
 import com.bankflow.util.BankFlowLogger;
@@ -173,6 +174,7 @@ public class CaseScanner {
                 long startNanos = System.nanoTime();
                 int personRows = 0;
                 int relationshipRows = 0;
+                String parseError = null;
                 try {
                     DataSourceParser.ParseResult one = parser.parseAll(subDir);
                     List<PersonInfo> persons = one.getPersons();
@@ -191,10 +193,12 @@ public class CaseScanner {
                         }
                     }
                 } catch (Exception e) {
+                    parseError = e.getMessage();
                     log.warning("[CaseScanner] 单次扫描失败: " + subDir.getName() + " - " + e.getMessage());
                 }
 
                 int files = countDataFiles(subDir);
+                mergeStatus(result.sourceStatuses, parser, files, personRows + relationshipRows, parseError);
                 // 合并模式下一次解析的总耗时记在 relations 行；persons 行 ms=0 表示复用同一次解析
                 logTiming("relations", parser, startNanos, files, relationshipRows);
                 logTiming("persons", parser, 0, files, personRows);
@@ -204,6 +208,13 @@ public class CaseScanner {
 
         logMissingTimings("relations", timed);
         logMissingTimings("persons", timed);
+        for (DataSourceParser parser : parsers) {
+            String type = sourceType(parser);
+            if (!result.sourceStatuses.containsKey(type)) {
+                result.sourceStatuses.put(type,
+                        DataSourceStatus.notCollected(type, sourceLabel(parser), "未匹配到目录"));
+            }
+        }
         result.persons.addAll(personMap.values());
         log.info("[CaseScanner] 单次扫描完成: " + result.persons.size() + " 人, "
                 + result.relationships.size() + " 条关系");
@@ -214,6 +225,42 @@ public class CaseScanner {
     public static final class ScanResult {
         public final List<PersonInfo> persons = new ArrayList<>();
         public final List<RelationshipInfo> relationships = new ArrayList<>();
+        /** 各数据源采集状态：source_type → 状态（已采集有数据/已采集为空/未采集/解析失败） */
+        public final Map<String, DataSourceStatus> sourceStatuses = new LinkedHashMap<>();
+    }
+
+    /** 按数据源合并采集状态，同类型多批次累加文件数/记录数 */
+    private static void mergeStatus(Map<String, DataSourceStatus> target, DataSourceParser parser,
+                                    int files, int rows, String parseError) {
+        String type = sourceType(parser);
+        DataSourceStatus incoming = parseError != null
+                ? DataSourceStatus.parseFailed(type, sourceLabel(parser), files, parseError)
+                : DataSourceStatus.collected(type, sourceLabel(parser), files, rows);
+        DataSourceStatus existing = target.get(type);
+        if (existing == null) {
+            target.put(type, incoming);
+        } else {
+            existing.merge(incoming);
+        }
+    }
+
+    /** 数据源中文名（用于界面/报告展示） */
+    private static String sourceLabel(DataSourceParser parser) {
+        switch (sourceType(parser)) {
+            case "same_car": return "同车违章";
+            case "railway": return "铁路同行";
+            case "flight": return "航空同行";
+            case "tax": return "国税申报";
+            case "property": return "房产登记";
+            case "vehicle": return "车辆登记";
+            case "credit": return "征信报告";
+            case "entry_exit": return "出入境";
+            case "business": return "企业登记";
+            case "express": return "快递";
+            case "household": return "户籍";
+            case "bank_account": return "银行账户信息";
+            default: return parser.getDataSourceName();
+        }
     }
 
     /**

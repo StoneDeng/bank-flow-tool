@@ -45,7 +45,7 @@ public class UnusualTimeResultEvaluator extends ResultDrivenEvaluator {
                 desc = "发现少量非常规时间交易（" + count + "笔）";
             }
         } else {
-            desc = "未发现非常规时间交易";
+            desc = noHitDescription(statistics, "bank_flow", "银行流水", "未发现非常规时间交易");
         }
 
         score = Math.min(score, 9);

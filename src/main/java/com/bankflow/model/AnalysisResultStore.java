@@ -96,6 +96,7 @@ public class AnalysisResultStore {
     private List<AddressCollisionResult> addressCollisions = new ArrayList<>();  // 地址碰撞结果
     private List<AddressInconsistency> addressInconsistencies = new ArrayList<>();  // 地址不一致提示
     private Map<String, List<BankAccountInfo>> bankAccountInfoMap = new LinkedHashMap<>();  // 银行账户信息（按姓名分组）
+    private Map<String, DataSourceStatus> dataSourceStatusMap = new LinkedHashMap<>();  // 各多源数据源采集状态（已采集/未采集/解析失败）
     
     private Map<String, Integer> anomalyTypeCountMap = new LinkedHashMap<>();
     
@@ -356,6 +357,11 @@ public class AnalysisResultStore {
     
     public synchronized void setTargetPerson(String targetPerson) {
         this.targetPerson = targetPerson;
+    }
+
+    /** 当前主体的本方流水：供风险评估生成结论、按主体统计房产套数 */
+    public synchronized void setSubjectTransactions(List<TransactionRecord> subjectTransactions) {
+        this.subjectTransactions = subjectTransactions != null ? subjectTransactions : new ArrayList<>();
     }
     
     public synchronized String getAnalysisTime() {
@@ -657,6 +663,47 @@ public class AnalysisResultStore {
     public synchronized void setPropertyRecords(List<PropertyRecord> propertyRecords) {
         this.propertyRecords = propertyRecords;
     }
+
+    /**
+     * 按「权利人 + 单元」去重后的房产记录（同一单元被房地产权/预告登记重复记录时只保留一条，
+     * 优先保留房地产权记录）。返回的是新列表，不影响原始记录数。
+     */
+    public synchronized List<PropertyRecord> getUniquePropertyRecords() {
+        Map<String, PropertyRecord> unique = new LinkedHashMap<>();
+        for (PropertyRecord p : propertyRecords) {
+            String key = p.dedupKey();
+            PropertyRecord existing = unique.get(key);
+            if (existing == null
+                    || ("预告登记".equals(existing.getSheetType()) && "房地产权".equals(p.getSheetType()))) {
+                unique.put(key, p);
+            }
+        }
+        return new ArrayList<>(unique.values());
+    }
+
+    /**
+     * 某权利人名下的房产套数（按单元去重，不是记录条数）。
+     */
+    public synchronized int getPropertyUnitCount(String ownerName) {
+        if (ownerName == null || ownerName.trim().isEmpty()) return 0;
+        String owner = ownerName.replaceAll("\\s+", "").trim();
+        Set<String> units = new HashSet<>();
+        for (PropertyRecord p : propertyRecords) {
+            if (owner.equals(p.ownerKey())) {
+                units.add(p.unitKey());
+            }
+        }
+        return units.size();
+    }
+
+    /** 全案去重后的房产单元数（跨所有权利人） */
+    public synchronized int getUniquePropertyUnitCount() {
+        Set<String> units = new HashSet<>();
+        for (PropertyRecord p : propertyRecords) {
+            units.add(p.dedupKey());
+        }
+        return units.size();
+    }
     
     public synchronized List<VehicleRecord> getVehicleRecords() {
         return vehicleRecords;
@@ -757,6 +804,19 @@ public class AnalysisResultStore {
 
     public synchronized void setBankAccountInfoMap(Map<String, List<BankAccountInfo>> bankAccountInfoMap) {
         this.bankAccountInfoMap = bankAccountInfoMap;
+    }
+
+    public synchronized Map<String, DataSourceStatus> getDataSourceStatusMap() {
+        return dataSourceStatusMap;
+    }
+
+    public synchronized void setDataSourceStatusMap(Map<String, DataSourceStatus> dataSourceStatusMap) {
+        this.dataSourceStatusMap = dataSourceStatusMap != null ? dataSourceStatusMap : new LinkedHashMap<>();
+    }
+
+    /** 取指定数据源的采集状态；从未记录时返回 null（调用方应视为未采集） */
+    public synchronized DataSourceStatus getDataSourceStatus(String key) {
+        return dataSourceStatusMap.get(key);
     }
     
     public synchronized List<AnomalyTransaction> getAnomalyTransactions() {

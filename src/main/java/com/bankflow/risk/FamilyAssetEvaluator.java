@@ -2,6 +2,7 @@ package com.bankflow.risk;
 
 import com.bankflow.config.AppConfig;
 import com.bankflow.config.ConfigUtils;
+import com.bankflow.model.DataSourceStatus;
 
 
 /**
@@ -43,7 +44,25 @@ public class FamilyAssetEvaluator extends ResultDrivenEvaluator {
         score = Math.min(score, 6);
 
         if (desc.isEmpty()) {
-            desc = "未发现房产或车辆资产";
+            DataSourceStatus property = statistics.getDataSourceStatuses().get("property");
+            DataSourceStatus vehicle = statistics.getDataSourceStatuses().get("vehicle");
+            boolean propertyJudgable = property != null && property.isJudgable();
+            boolean vehicleJudgable = vehicle != null && vehicle.isJudgable();
+            if (property == null || vehicle == null) {
+                desc = "房产/车辆数据未采集，无法判断";
+            } else if (property.getState() == DataSourceStatus.State.PARSE_FAILED
+                    || vehicle.getState() == DataSourceStatus.State.PARSE_FAILED) {
+                desc = "房产/车辆数据解析失败，无法判断";
+            } else if (!propertyJudgable && !vehicleJudgable) {
+                desc = "房产/车辆数据未采集，无法判断";
+            } else {
+                desc = "已采集房产/车辆数据，无登记记录";
+            }
+        } else if (propertyCount == 0) {
+            DataSourceStatus property = statistics.getDataSourceStatuses().get("property");
+            if (property == null || !property.isJudgable()) {
+                desc += "（房产数据未采集，套数无法判断）";
+            }
         }
 
         return new RiskFactorResult(name, score, desc, propertyCount + vehicleCount);

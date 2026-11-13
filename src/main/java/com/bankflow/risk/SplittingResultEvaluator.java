@@ -40,7 +40,7 @@ public class SplittingResultEvaluator extends ResultDrivenEvaluator {
                 desc = "发现少量拆分交易（" + count + "组）";
             }
         } else {
-            desc = "未发现拆分交易";
+            desc = noHitDescription(statistics, "bank_flow", "银行流水", "未发现拆分交易");
         }
 
         return new RiskFactorResult(name, score, desc, count);

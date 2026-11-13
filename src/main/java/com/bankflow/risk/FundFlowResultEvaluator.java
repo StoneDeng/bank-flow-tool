@@ -62,7 +62,7 @@ public class FundFlowResultEvaluator extends ResultDrivenEvaluator {
         score = Math.min(score, 12);
 
         if (desc.isEmpty()) {
-            desc = "未发现高风险资金流向";
+            desc = noHitDescription(statistics, "bank_flow", "银行流水", "未发现高风险资金流向");
         }
 
         return new RiskFactorResult(name, score, desc, highRiskCount + criticalRiskCount);
