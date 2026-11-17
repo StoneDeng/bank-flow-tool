@@ -1,6 +1,8 @@
 package com.bankflow.ui.visualization;
 
+import com.bankflow.analysis.AnnualAlignmentAnalyzer;
 import com.bankflow.analysis.CollisionAnalyzer.CollisionResult;
+import com.bankflow.analysis.IncomeGapAnalyzer;
 import com.bankflow.model.IncomeExpenseResult.CounterpartyStats;
 import com.bankflow.model.CompanyRegistration;
 import com.bankflow.model.CounterpartyRelation;
@@ -58,6 +60,9 @@ public class OverviewTab extends JPanel {
     private static final String RISK_ENTRY_TEXT = "查看依据 ›";
     private static final Color RISK_ENTRY_COLOR = new Color(0x5C, 0x6B, 0x7D);
     private static final Color RISK_ENTRY_HOVER_COLOR = new Color(0x33, 0x3D, 0x4A);
+    /** 浮层正文展开/收起入口 */
+    private static final String FLOW_DETAIL_EXPAND = "看对手方明细 ›";
+    private static final String FLOW_DETAIL_COLLAPSE = "收起明细 ›";
 
     // 风险评估
     private JLabel riskLevelLabel;
@@ -66,20 +71,15 @@ public class OverviewTab extends JPanel {
     private JProgressBar riskProgressBar;
     /** 当前风险评分结果（用于"看依据"弹窗） */
     private RiskEvaluator.RiskAssessment storedRiskAssessment;
+    /** 收支缺口审计结果（与「收支缺口」页签同源），弹窗与卡片小字只读此结果 */
 
     // 收支
     private JLabel totalIncomeLabel;
     private JLabel totalIncomeFlowLabel;
     private JLabel totalExpenseLabel;
     private JLabel totalExpenseFlowLabel;
-    /** 卡片口径提示：标题行右侧显示「剔除后」金额，完整拆分放悬停提示（与弹窗同一分析接口现值） */
-    private JLabel totalIncomeNote;
-    private JLabel totalExpenseNote;
-    /** 本人账户间划转与理财申赎金额（流入/流出侧），由 VisualizationPanel 用 InternalTransferAnalyzer 现算后传入 */
-    private BigDecimal deductionPairIn;
-    private BigDecimal deductionWealthIn;
-    private BigDecimal deductionPairOut;
-    private BigDecimal deductionWealthOut;
+    /** 分析层唯一结果：对划、理财、保险、五桶拆分都从这里取，界面不再现算 */
+    private IncomeGapAnalyzer.Result storedGap;
 
     // 面板
     private JPanel findingsPanel;
@@ -313,7 +313,7 @@ public class OverviewTab extends JPanel {
         riskExplainLink.setFont(CAPTION_FONT);
         riskExplainLink.setForeground(RISK_ENTRY_COLOR);
         riskExplainLink.setCursor(new Cursor(Cursor.HAND_CURSOR));
-        riskExplainLink.setToolTipText("查看分析结论、资金叙事与评分依据");
+        riskExplainLink.setToolTipText("查看评分依据");
         riskExplainLink.addMouseListener(new MouseAdapter() {
             @Override
             public void mouseClicked(MouseEvent e) {
@@ -393,14 +393,9 @@ public class OverviewTab extends JPanel {
         JPanel card = createModernCard();
         card.setLayout(new BorderLayout(0, 4));
 
-        // 标题栏：口径提示与标题同一行右侧，不新增行高
-        JPanel header = createCardHeader(title);
-        JLabel note = new JLabel(" ");
-        note.setFont(CAPTION_FONT);
-        note.setForeground(UIConstants.TEXT_SECONDARY);
-        note.setBorder(new EmptyBorder(0, 10, 0, 0));
-        header.add(note);
-        card.add(header, BorderLayout.NORTH);
+        // 标题栏：右端入口与风险评估卡「查看依据 ›」同一样式、同一水平位置
+        card.add(createCardHeaderWithEntry(title, isIncome ? "钱从哪来 ›" : "钱去了哪 ›",
+                () -> showFlowDetailDialog(isIncome)), BorderLayout.NORTH);
 
         // 金额（与加入口径说明之前完全相同的单行结构，卡片高度不变）
         JLabel valueLabel = new JLabel("¥0");
@@ -417,13 +412,57 @@ public class OverviewTab extends JPanel {
         if (isIncome) {
             totalIncomeLabel = valueLabel;
             totalIncomeFlowLabel = flowLabel;
-            totalIncomeNote = note;
         } else {
             totalExpenseLabel = valueLabel;
             totalExpenseFlowLabel = flowLabel;
-            totalExpenseNote = note;
         }
         return card;
+    }
+
+    /** 卡片标题栏 + 右端灰色入口：与风险评估卡「查看依据 ›」同一套字体、颜色与边距 */
+    private JPanel createCardHeaderWithEntry(String title, String entryText, Runnable onClick) {
+        JPanel header = new JPanel(new BorderLayout());
+        header.setBackground(UIConstants.CARD_BG);
+        header.setBorder(new EmptyBorder(0, 0, 12, 0));
+
+        JPanel titleGroup = new JPanel(new FlowLayout(FlowLayout.LEFT, 0, 0));
+        titleGroup.setBackground(UIConstants.CARD_BG);
+
+        JLabel decorator = new JLabel("  ");
+        decorator.setOpaque(true);
+        decorator.setBackground(UIConstants.PRIMARY_COLOR);
+        decorator.setPreferredSize(new Dimension(4, 16));
+        titleGroup.add(decorator);
+
+        JLabel titleLabel = new JLabel(title);
+        titleLabel.setFont(SUBTITLE_FONT);
+        titleLabel.setForeground(UIConstants.TEXT_PRIMARY);
+        titleLabel.setBorder(new EmptyBorder(0, 8, 0, 0));
+        titleGroup.add(titleLabel);
+        header.add(titleGroup, BorderLayout.WEST);
+
+        JLabel entry = new JLabel(entryText);
+        entry.setFont(CAPTION_FONT);
+        entry.setForeground(RISK_ENTRY_COLOR);
+        entry.setCursor(new Cursor(Cursor.HAND_CURSOR));
+        entry.addMouseListener(new MouseAdapter() {
+            @Override
+            public void mouseClicked(MouseEvent e) {
+                if (SwingUtilities.isLeftMouseButton(e)) onClick.run();
+            }
+
+            @Override
+            public void mouseEntered(MouseEvent e) {
+                entry.setForeground(RISK_ENTRY_HOVER_COLOR);
+            }
+
+            @Override
+            public void mouseExited(MouseEvent e) {
+                entry.setForeground(RISK_ENTRY_COLOR);
+            }
+        });
+        header.add(entry, BorderLayout.EAST);
+        return header;
     }
 
     private JPanel createFindingsCard() {
@@ -578,6 +617,7 @@ public class OverviewTab extends JPanel {
         this.targetPerson = person;
     }
 
+
     /** 企业登记信息（市场监管统一社会信用代码），企业主体的信息卡优先使用 */
     public void setCompanyRegistrations(Map<String, CompanyRegistration> map) {
         this.companyRegistrationMap = map != null ? map : new LinkedHashMap<>();
@@ -595,7 +635,7 @@ public class OverviewTab extends JPanel {
         multiSourceRelationships = null;
         storedTotalIncome = BigDecimal.ZERO;
         storedTotalExpense = BigDecimal.ZERO;
-        deductionPairIn = deductionWealthIn = deductionPairOut = deductionWealthOut = null;
+        storedGap = null;
 
         findingsPanel.removeAll();
         JLabel hint = new JLabel("暂无分析数据");
@@ -765,146 +805,85 @@ public class OverviewTab extends JPanel {
         } else {
             dialog = new JDialog((Frame) null, "分析结论与依据", false);
         }
-        dialog.setSize(780, 700);
-        dialog.setMinimumSize(new Dimension(700, 520));
+        dialog.setSize(820, 720);
+        dialog.setMinimumSize(new Dimension(720, 540));
         dialog.setLocationRelativeTo(owner);
 
-        // ===== 第一层：分数与档位（固定不滚动） =====
+        // ===== 顶部分数区（固定不滚动）：大号分数 + 等级 + 一句说明 =====
         JPanel head = new JPanel();
         head.setLayout(new BoxLayout(head, BoxLayout.Y_AXIS));
         head.setBackground(UIConstants.CARD_BG);
-        head.setBorder(new EmptyBorder(18, 24, 12, 24));
+        head.setBorder(new EmptyBorder(20, 28, 0, 28));
         head.setAlignmentX(Component.LEFT_ALIGNMENT);
         final List<WrapTextArea> wrapLabels = new ArrayList<>();
 
-        JPanel scoreRow = new JPanel(new FlowLayout(FlowLayout.LEFT, 8, 0));
+        Color levelColor = levelColor(assessment.getLevel());
+
+        JPanel scoreRow = new JPanel(new FlowLayout(FlowLayout.LEFT, 0, 0));
         scoreRow.setBackground(UIConstants.CARD_BG);
         scoreRow.setAlignmentX(Component.LEFT_ALIGNMENT);
 
-        Color levelColor = levelColor(assessment.getLevel());
         JLabel scoreLabel = new JLabel(String.valueOf(assessment.getScore()));
-        scoreLabel.setFont(DISPLAY_FONT.deriveFont(Font.BOLD, 30f));
+        scoreLabel.setFont(DISPLAY_FONT.deriveFont(Font.BOLD, 36f));
         scoreLabel.setForeground(levelColor);
         scoreRow.add(scoreLabel);
 
         JLabel scoreUnit = new JLabel("分");
-        scoreUnit.setFont(SMALL_FONT);
+        scoreUnit.setFont(SMALL_BOLD_FONT);
         scoreUnit.setForeground(UIConstants.TEXT_SECONDARY);
-        scoreUnit.setBorder(new EmptyBorder(10, 0, 0, 0));
+        scoreUnit.setBorder(new EmptyBorder(15, 4, 0, 0));
         scoreRow.add(scoreUnit);
 
         JLabel levelLabel = new JLabel(assessment.getLevel().getDescription());
-        levelLabel.setFont(SMALL_BOLD_FONT);
+        levelLabel.setFont(SUBTITLE_FONT);
         levelLabel.setForeground(levelColor);
-        levelLabel.setBorder(new EmptyBorder(9, 4, 0, 0));
+        levelLabel.setBorder(new EmptyBorder(12, 14, 0, 0));
         scoreRow.add(levelLabel);
+
+        head.add(scoreRow);
+        head.add(Box.createVerticalStrut(4));
 
         JLabel scoreHint = new JLabel("分数由因子加权得出，结论不计分");
         scoreHint.setFont(CAPTION_FONT);
         scoreHint.setForeground(UIConstants.TEXT_PLACEHOLDER);
-        scoreHint.setBorder(new EmptyBorder(10, 12, 0, 0));
-        scoreRow.add(scoreHint);
-        head.add(scoreRow);
-        head.add(Box.createVerticalStrut(8));
-
-        // ===== 评分依据开关：紧跟首屏分数判断，展开后的明细仍在其下方 =====
-        final JPanel scoreContent = new JPanel();
-        scoreContent.setLayout(new BoxLayout(scoreContent, BoxLayout.Y_AXIS));
-        scoreContent.setBackground(UIConstants.CARD_BG);
-        scoreContent.setAlignmentX(Component.LEFT_ALIGNMENT);
-        scoreContent.setVisible(false);
-
-        final String collapsedText = "展开评分依据（命中 " + hitPoints.size() + " · 未命中 "
-                + missedPoints.size() + "）  ›";
-        final String expandedText = "收起评分依据  ⌃";
-        final JButton toggleButton = new JButton(collapsedText);
-        toggleButton.setFont(SMALL_BOLD_FONT);
-        toggleButton.setForeground(UIConstants.PRIMARY_COLOR);
-        toggleButton.setBackground(UIConstants.CARD_BG);
-        toggleButton.setBorder(new EmptyBorder(4, 0, 4, 0));
-        toggleButton.setContentAreaFilled(false);
-        toggleButton.setFocusPainted(false);
-        toggleButton.setCursor(new Cursor(Cursor.HAND_CURSOR));
-        toggleButton.setHorizontalAlignment(SwingConstants.LEFT);
-
-        JPanel scoreToggle = new JPanel(new BorderLayout());
-        scoreToggle.setBackground(UIConstants.CARD_BG);
-        scoreToggle.setBorder(new EmptyBorder(4, 24, 8, 24));
-        scoreToggle.setAlignmentX(Component.LEFT_ALIGNMENT);
-        scoreToggle.setMaximumSize(new Dimension(Integer.MAX_VALUE, 40));
-        scoreToggle.add(toggleButton, BorderLayout.WEST);
-        head.add(scoreToggle);
+        scoreHint.setAlignmentX(Component.LEFT_ALIGNMENT);
+        head.add(scoreHint);
+        head.add(Box.createVerticalStrut(16));
+        head.add(divider());
 
         dialog.add(head, BorderLayout.NORTH);
 
-        // ===== 可滚动区：评分依据明细 → 资金叙事时间线 → 支撑事实 =====
+        // 评分依据明细直接铺开，不再提供折叠开关
         JPanel body = new ReflowBodyPanel();
         body.setLayout(new BoxLayout(body, BoxLayout.Y_AXIS));
         body.setBackground(UIConstants.CARD_BG);
 
-        body.add(scoreContent);
-
         if (hitPoints.isEmpty()) {
-            scoreContent.add(hintRow("本主体未命中任何风险因子"));
+            body.add(hintRow("本主体未命中任何风险因子"));
         } else {
             for (RiskEvaluator.RiskPoint point : hitPoints) {
-                scoreContent.add(hitRow(point));
+                body.add(hitRow(point, wrapLabels));
             }
         }
         if (!missedPoints.isEmpty()) {
-            scoreContent.add(sectionTitle("未命中因子（" + missedPoints.size() + "，0 分，未计入总分）"));
+            body.add(sectionTitle("未命中因子（" + missedPoints.size() + "，0 分，未计入总分）"));
             for (RiskEvaluator.RiskPoint point : missedPoints) {
-                scoreContent.add(missedRow(point));
+                body.add(missedRow(point));
             }
         }
 
-        toggleButton.addActionListener(e -> {
-            boolean show = !scoreContent.isVisible();
-            scoreContent.setVisible(show);
-            toggleButton.setText(show ? expandedText : collapsedText);
-            body.revalidate();
-            body.repaint();
-        });
-
-        // ===== 资金叙事时间线：按阶段分段展示陈述、关键数字与口径 =====
-        List<RiskEvaluator.Narrative> narratives = assessment.getNarratives();
-        body.add(sectionTitle("资金叙事时间线"));
-
-        WrapTextArea phaseRuleLabel = new WrapTextArea(RiskEvaluator.phaseRuleDescription(),
-                UIConstants.TEXT_PLACEHOLDER);
-        phaseRuleLabel.setFont(CAPTION_FONT);
-        phaseRuleLabel.setAlignmentX(Component.LEFT_ALIGNMENT);
-        phaseRuleLabel.setBorder(new EmptyBorder(0, 24, 6, 24));
-        body.add(phaseRuleLabel);
-        wrapLabels.add(phaseRuleLabel);
-
-        if (narratives == null || narratives.isEmpty()) {
-            body.add(hintRow("暂无可陈述的资金叙事"));
-        } else {
-            for (int i = 0; i < narratives.size(); i++) {
-                body.add(narrativeCard(i + 1, narratives.get(i), wrapLabels));
-            }
-        }
-
-        // ===== 支撑事实：按时间回溯到原始流水/资产登记 =====
-        List<RiskEvaluator.FactRow> facts = supportFacts(assessment);
-        body.add(sectionTitle("支撑事实"));
-        if (facts.isEmpty()) {
-            body.add(hintRow("暂无可回溯的支撑事实"));
-        } else {
-            body.add(factTable(facts));
-        }
+        // ===== 资金叙事时间线：已按需求整块移除，不再提供入口 =====
 
         final JScrollPane scroll = new JScrollPane(body);
         scroll.setBorder(null);
         scroll.getViewport().setBackground(UIConstants.CARD_BG);
-        scroll.getVerticalScrollBar().setUnitIncrement(16);
+        scroll.getVerticalScrollBar().setUnitIncrement(24);
         // 文本在组件内换行，不靠横向滚动条兜底
         scroll.setHorizontalScrollBarPolicy(JScrollPane.HORIZONTAL_SCROLLBAR_NEVER);
 
         final JViewport viewport = scroll.getViewport();
         final Runnable reflow = () -> {
-            int width = viewport.getWidth() - 48;
+            int width = viewport.getWidth() - 56;
             if (width <= 0) return;
             for (WrapTextArea label : wrapLabels) {
                 label.applyWidth(width);
@@ -1021,147 +1000,331 @@ public class OverviewTab extends JPanel {
         @Override public boolean getScrollableTracksViewportHeight() { return false; }
     }
 
-    /** 资金叙事卡片：序号 + 标题 / 主陈述 / 关键数字 / 口径，靠留白与细分隔线分层 */
-    private JComponent narrativeCard(int index, RiskEvaluator.Narrative narrative,
-                                     List<WrapTextArea> wrapLabels) {
-        JPanel card = new JPanel();
-        card.setLayout(new BoxLayout(card, BoxLayout.Y_AXIS));
-        card.setBackground(UIConstants.CARD_BG);
-        card.setBorder(BorderFactory.createCompoundBorder(
-                BorderFactory.createMatteBorder(0, 0, 1, 0, UIConstants.BORDER_LIGHT),
-                new EmptyBorder(12, 24, 14, 24)));
-        card.setAlignmentX(Component.LEFT_ALIGNMENT);
+    // ==================== 资金叙事（总述原文，供卡片浮层引用） ====================
 
-        JLabel title = new JLabel(String.format("%02d", index) + "　" + narrative.getTitle());
-        title.setFont(SMALL_BOLD_FONT);
-        title.setForeground(UIConstants.PRIMARY_COLOR);
-        title.setAlignmentX(Component.LEFT_ALIGNMENT);
-        card.add(title);
-        card.add(Box.createVerticalStrut(6));
+    /**
+     * 「钱从哪来」统一措辞：总述段与来源结论共用同一段文字，与「钱去了哪」结构对称。
+     * 总流入 = 本人账户之间对划 + 理财赎回 + 保险 + 真正从外面进来的钱，四块互斥且加总闭合。
+     */
+    private String sourceNarrative(IncomeGapAnalyzer.Result gap) {
+        SourceBlocks b = sourceBlocks(gap);
+        if (b.raw.signum() <= 0) return "";
 
-        String statement = sanitizeRiskText(narrative.getStatement());
-        if (!statement.isEmpty()) {
-            WrapTextArea statementLabel = new WrapTextArea(statement, UIConstants.TEXT_PRIMARY);
-            statementLabel.setFont(SMALL_FONT);
-            statementLabel.setAlignmentX(Component.LEFT_ALIGNMENT);
-            card.add(statementLabel);
-            wrapLabels.add(statementLabel);
+        // 对划只算两侧账号互指、同日同额的已配对部分；同名未配对往来单列，不混入对划
+        BigDecimal selfForms = b.pairIn.add(b.selfCredit).add(b.redeem).add(b.insurance);
+        BigDecimal external = b.raw.subtract(selfForms);
+
+        StringBuilder sb = new StringBuilder();
+        sb.append("全期流入 ").append(wan(b.raw)).append(" 万元。其中本人账户之间对划 ")
+                .append(wan(b.pairIn)).append(" 万元");
+        if (b.selfCredit.signum() > 0) {
+            sb.append("、本人同名往来未配对转入 ").append(wan(b.selfCredit)).append(" 万元");
         }
+        if (b.redeem.signum() > 0) {
+            sb.append("、理财赎回 ").append(wan(b.redeem)).append(" 万元");
+        }
+        if (b.insurance.signum() > 0) {
+            sb.append("、保险 ").append(wan(b.insurance)).append(" 万元");
+        }
+        sb.append("，这些是自有资金在换形态，合计 ").append(wan(selfForms))
+                .append(" 万元；真正从外面进来的 ").append(wan(external)).append(" 万元。");
 
-        List<String> metrics = narrative.getMetrics();
-        if (metrics != null && !metrics.isEmpty()) {
-            StringBuilder sb = new StringBuilder();
-            for (String metric : metrics) {
-                if (sb.length() > 0) sb.append("　·　");
-                sb.append(sanitizeRiskText(metric));
+        if (external.signum() > 0) {
+            sb.append("\n这 ").append(wan(external)).append(" 万元里，");
+            if (b.salaryGross.signum() > 0) {
+                sb.append("工资代发 ").append(wan(b.salaryGross)).append(" 万元，其余来自其他对手方");
+            } else {
+                sb.append("其余来自其他对手方");
             }
-            WrapTextArea metricLabel = new WrapTextArea("关键数字　" + sb,
-                    UIConstants.TEXT_SECONDARY);
-            metricLabel.setFont(CAPTION_FONT);
-            metricLabel.setAlignmentX(Component.LEFT_ALIGNMENT);
-            metricLabel.setBorder(new EmptyBorder(6, 0, 0, 0));
-            card.add(metricLabel);
-            wrapLabels.add(metricLabel);
+            List<IncomeGapAnalyzer.CounterpartyFlow> named = externalNamedSources(gap);
+            if (!named.isEmpty()) {
+                List<String> items = new ArrayList<>();
+                for (int i = 0; i < Math.min(3, named.size()); i++) {
+                    items.add(named.get(i).name + " " + wan(named.get(i).inflow) + " 万元");
+                }
+                sb.append("，主要是 ").append(String.join("、", items));
+            }
+            IncomeGapAnalyzer.CounterpartyFlow blank = gap.counterparty("");
+            BigDecimal blankIn = blank != null ? blank.inflow : BigDecimal.ZERO;
+            if (blankIn.signum() > 0) {
+                sb.append("；另有 ").append(wan(blankIn)).append(" 万元没有交易对方，谁给的说不清");
+            }
+            sb.append("。");
+            appendTaxSentence(sb, gap);
         }
-
-        String caliber = sanitizeRiskText(narrative.getCaliber());
-        if (!caliber.isEmpty()) {
-            WrapTextArea caliberLabel = new WrapTextArea("口径　" + caliber,
-                    UIConstants.TEXT_PLACEHOLDER);
-            caliberLabel.setFont(CAPTION_FONT);
-            caliberLabel.setAlignmentX(Component.LEFT_ALIGNMENT);
-            caliberLabel.setBorder(new EmptyBorder(4, 0, 0, 0));
-            card.add(caliberLabel);
-            wrapLabels.add(caliberLabel);
-        }
-        return card;
+        return sb.toString();
     }
 
-    /** 支撑事实：合并各维度引用的流水与资产登记，按时间回溯，去重后只保留一张表 */
-    private static List<RiskEvaluator.FactRow> supportFacts(RiskEvaluator.RiskAssessment assessment) {
-        List<RiskEvaluator.FactRow> rows = new ArrayList<>();
-        Set<String> seen = new HashSet<>();
-        for (RiskEvaluator.MainIssue issue : assessment.getMainIssues()) {
-            for (RiskEvaluator.FactRow fact : issue.getFacts()) {
-                String key = fact.getTime() + "|" + fact.getDirection() + "|" + fact.getAmount()
-                        + "|" + fact.getCounterparty() + "|" + fact.getRowIndex();
-                if (seen.add(key)) rows.add(fact);
-            }
+    /** 真实外部对手方：剔除空名、本人、工资/代发与理财/基金/保险/资管产品（沿用统一判定） */
+    private List<IncomeGapAnalyzer.CounterpartyFlow> externalNamedSources(IncomeGapAnalyzer.Result gap) {
+        String person = gap.person == null ? "" : gap.person.replaceAll("[\\s\\u3000\\u200B]", "");
+        List<IncomeGapAnalyzer.CounterpartyFlow> named = new ArrayList<>();
+        for (IncomeGapAnalyzer.CounterpartyFlow flow : gap.topByInflow(0)) {
+            if (flow.blank() || flow.inflow.signum() <= 0) continue;
+            if (flow.salarySource || flow.investment) continue;
+            if (flow.name.equals(person)) continue;
+            named.add(flow);
         }
-        Collections.sort(rows, new Comparator<RiskEvaluator.FactRow>() {
-            @Override
-            public int compare(RiskEvaluator.FactRow a, RiskEvaluator.FactRow b) {
-                String ta = "—".equals(a.getTime()) || a.getTime() == null ? "9999" : a.getTime();
-                String tb = "—".equals(b.getTime()) || b.getTime() == null ? "9999" : b.getTime();
-                return ta.compareTo(tb);
-            }
-        });
-        return rows;
+        return named;
     }
 
-    /** 证据表：只保留发现需要的列，行高随证据笔数自适应，不出现横向滚动 */
-    private JComponent factTable(List<RiskEvaluator.FactRow> facts) {
-        String[] columns = {"时间", "方向", "标记", "金额（元）", "对象"};
-        DefaultTableModel model = new DefaultTableModel(columns, 0) {
-            @Override
-            public boolean isCellEditable(int row, int column) {
-                return false;
+    /** 同期申报收入与倍数；无申报数据时整句替换为固定说明，不留占位符 */
+    private void appendTaxSentence(StringBuilder sb, IncomeGapAnalyzer.Result gap) {
+        if (gap.hasTaxData) {
+            int start = Integer.MAX_VALUE;
+            int end = Integer.MIN_VALUE;
+            for (IncomeGapAnalyzer.GapRow row : gap.years) {
+                if (row != null && row.taxIncome != null && row.taxIncome.signum() > 0) {
+                    start = Math.min(start, row.year);
+                    end = Math.max(end, row.year);
+                }
             }
-        };
-        JTable table = new JTable(model);
-        styleDataTable(table);
-        table.setFillsViewportHeight(true);
-        table.getColumnModel().getColumn(0).setPreferredWidth(110);
-        table.getColumnModel().getColumn(1).setPreferredWidth(40);
-        table.getColumnModel().getColumn(2).setPreferredWidth(80);
-        table.getColumnModel().getColumn(3).setPreferredWidth(110);
-        table.getColumnModel().getColumn(4).setPreferredWidth(170);
-
-        javax.swing.table.DefaultTableCellRenderer amountRenderer =
-                new javax.swing.table.DefaultTableCellRenderer();
-        amountRenderer.setHorizontalAlignment(SwingConstants.RIGHT);
-        table.getColumnModel().getColumn(3).setCellRenderer(amountRenderer);
-
-        javax.swing.table.DefaultTableCellRenderer tagRenderer =
-                new javax.swing.table.DefaultTableCellRenderer();
-        tagRenderer.setHorizontalAlignment(SwingConstants.CENTER);
-        table.getColumnModel().getColumn(2).setCellRenderer(tagRenderer);
-
-        DecimalFormat amountFormat = new DecimalFormat("#,##0.00");
-        int rows = 0;
-        if (facts != null) {
-            for (RiskEvaluator.FactRow fact : facts) {
-                model.addRow(new Object[]{
-                        fact.getTime(),
-                        fact.getDirection(),
-                        fact.getTag() != null ? fact.getTag() : "—",
-                        fact.getAmount() != null ? amountFormat.format(fact.getAmount()) : "—",
-                        fact.getCounterparty()
-                });
-                rows++;
+            if (start <= end) {
+                BigDecimal other = BigDecimal.ZERO;
+                BigDecimal tax = BigDecimal.ZERO;
+                for (IncomeGapAnalyzer.GapRow row : gap.years) {
+                    if (row == null || row.year < start || row.year > end) continue;
+                    other = other.add(row.otherInflowNet());
+                    tax = tax.add(row.taxIncome != null ? row.taxIncome : BigDecimal.ZERO);
+                }
+                if (tax.signum() > 0) {
+                    sb.append("同期申报收入 ").append(wan(tax)).append(" 万元");
+                    if (other.signum() > 0) {
+                        sb.append("，申报之外的其他流入是它的 ")
+                                .append(String.format("%.2f",
+                                        other.divide(tax, 2, RoundingMode.HALF_UP)))
+                                .append(" 倍。");
+                    } else {
+                        sb.append("。");
+                    }
+                    return;
+                }
             }
         }
-
-        JScrollPane scroll = new JScrollPane(table);
-        scroll.setBorder(BorderFactory.createMatteBorder(1, 0, 0, 0, UIConstants.BORDER_LIGHT));
-        int height = Math.min(300, 34 + rows * 26);
-        scroll.setPreferredSize(new Dimension(560, height));
-        scroll.setMaximumSize(new Dimension(Integer.MAX_VALUE, height));
-        scroll.setAlignmentX(Component.LEFT_ALIGNMENT);
-        scroll.setHorizontalScrollBarPolicy(JScrollPane.HORIZONTAL_SCROLLBAR_NEVER);
-        scroll.getVerticalScrollBar().setUnitIncrement(16);
-        return scroll;
+        sb.append("未导入个税申报数据，无法与同期申报收入对比");
     }
 
-    private static String money(BigDecimal amount) {
-        return new DecimalFormat("#,##0.00").format(amount != null ? amount : BigDecimal.ZERO);
+    /**
+     * 「钱去了哪」统一措辞：总述段与去向结论共用同一段文字，金额全部取自 OutflowSplit。
+     * 账户总支出 = 真正付给外人的钱 + 理财申购 + 保险；付给外人的钱 = 收款方 + 无交易对方（含取现）。
+     */
+    private String destinationNarrative(DestinationBreakdown b) {
+        if (b.rawOut.signum() <= 0) return "";
+
+        // 用展示值（万元两位小数）做加减，保证正文分项与合计对得上
+        BigDecimal paid = wan2(b.netOut).subtract(wan2(b.wealthOut)).subtract(wan2(b.insuranceOut));
+        BigDecimal selfForms = wan2(b.wealthOut).add(wan2(b.insuranceOut));
+
+        StringBuilder sb = new StringBuilder();
+        sb.append("全期总流出 ").append(wan(b.rawOut))
+                .append(" 万元，剔除本人账户对划 ").append(wan(b.pairOut)).append(" 万元");
+        if (b.selfUnpaired.signum() > 0) {
+            sb.append("、本人同名往来未配对转出 ").append(wan(b.selfUnpaired)).append(" 万元");
+        }
+        sb.append("（合计 ").append(wan(b.selfTransferTotal())).append(" 万元）后，账户总支出 ")
+                .append(wan(b.netOut)).append(" 万元。");
+
+        if (paid.signum() > 0) {
+            sb.append("这笔钱里真正付给外人的是 ").append(wan2Text(paid)).append(" 万元");
+            if (selfForms.signum() > 0) {
+                List<String> items = new ArrayList<>();
+                if (b.wealthOut.signum() > 0) items.add("买理财 " + wan(b.wealthOut) + " 万元");
+                if (b.insuranceOut.signum() > 0) items.add("缴保费 " + wan(b.insuranceOut) + " 万元");
+                sb.append("，另有 ").append(wan2Text(selfForms)).append(" 万元是自家资产的形态转换——")
+                        .append(String.join("、", items)).append("，钱没出自家门，只是从存款变成了");
+                if (b.wealthOut.signum() > 0 && b.insuranceOut.signum() > 0) {
+                    sb.append("理财和保单。");
+                } else if (b.wealthOut.signum() > 0) {
+                    sb.append("理财。");
+                } else {
+                    sb.append("保单。");
+                }
+            } else {
+                sb.append("。");
+            }
+
+            List<String> blocks = new ArrayList<>();
+            if (b.receiverTotal.signum() > 0) {
+                StringBuilder block = new StringBuilder();
+                block.append(wan(b.receiverTotal)).append(" 万元查得到收款方");
+                List<String> items = new ArrayList<>();
+                for (int i = 0; i < Math.min(3, b.receivers.size()); i++) {
+                    Receiver receiver = b.receivers.get(i);
+                    items.add(receiver.name + " " + wan(receiver.outflow) + " 万元");
+                }
+                if (!items.isEmpty()) block.append("，主要是 ").append(String.join("、", items));
+                blocks.add(block.toString());
+            }
+            if (b.blankOut.signum() > 0) {
+                StringBuilder block = new StringBuilder();
+                if (!blocks.isEmpty()) block.append("另外 ");
+                block.append(wan(b.blankOut)).append(" 万元没有交易对方");
+                if (b.cashBlankOut.signum() > 0) {
+                    block.append("，其中取现 ").append(wan(b.cashBlankOut)).append(" 万元");
+                }
+                blocks.add(block.toString());
+            }
+            if (b.unassigned.compareTo(new BigDecimal("100")) >= 0) {
+                blocks.add("另有 " + wan(b.unassigned) + " 万元未能归入任何一类");
+            }
+            if (!blocks.isEmpty()) {
+                sb.append("\n付给外人的 ").append(wan2Text(paid)).append(" 万元里，")
+                        .append(String.join("；", blocks)).append("。");
+            }
+        }
+        return sb.toString();
+    }
+
+    /** 去向金额拆分：总述与结论共用同一份计算，避免上下两处口径打架 */
+    private DestinationBreakdown destinationBreakdown(IncomeGapAnalyzer.Result gap) {
+        DestinationBreakdown b = new DestinationBreakdown();
+        if (gap == null) return b;
+
+        IncomeGapAnalyzer.OutflowSplit split = gap.outflowSplit;
+        if (split == null || split.total.signum() <= 0) {
+            b.rawOut = storedTotalExpense != null ? storedTotalExpense : BigDecimal.ZERO;
+            return b;
+        }
+
+        // 五桶同源：总流出、对划、收款方、无交易对方、保险、理财申购都来自同一批记录
+        b.rawOut = split.total;
+        b.pairOut = split.pair;
+        b.selfUnpaired = split.selfUnpaired;
+        b.blankOut = split.blank;
+        b.blankCount = split.blankCount;
+        b.insuranceOut = split.insurance;
+        b.wealthOut = split.wealth;
+        b.receiverTotal = split.receiver;
+        b.netOut = split.externalOut();
+
+        for (Map.Entry<String, BigDecimal> entry : split.receiverOut.entrySet()) {
+            String name = entry.getKey();
+            IncomeGapAnalyzer.CounterpartyFlow flow = gap.counterparty(name);
+            b.receivers.add(new Receiver(name, entry.getValue(),
+                    split.receiverCounts.getOrDefault(name, 0),
+                    flow != null ? flow.inflow : BigDecimal.ZERO));
+        }
+        b.receivers.sort((x, y) -> y.outflow.compareTo(x.outflow));
+
+        // 无交易对方里的现金取现子集，由分析层拆分时一并给出，保证是 blankOut 的子集
+        b.cashBlankOut = split.blankCash;
+        b.unassigned = split.residual();
+        return b;
+    }
+
+    /** 去向拆分结果：字段均为现成结果对象取数，不做新计算 */
+    private static class DestinationBreakdown {
+        BigDecimal rawOut = BigDecimal.ZERO;
+        BigDecimal pairOut = BigDecimal.ZERO;
+        /** 对手方为本人姓名但未配上对的转出，已并入对划口径 */
+        BigDecimal selfUnpaired = BigDecimal.ZERO;
+        BigDecimal wealthOut = BigDecimal.ZERO;
+        BigDecimal netOut = BigDecimal.ZERO;
+        /** 查得到收款方的对外转出（OutflowSplit.receiver），与 blankOut 互斥 */
+        BigDecimal receiverTotal = BigDecimal.ZERO;
+        BigDecimal blankOut = BigDecimal.ZERO;
+        int blankCount;
+        BigDecimal cashBlankOut = BigDecimal.ZERO;
+        BigDecimal insuranceOut = BigDecimal.ZERO;
+        BigDecimal unassigned = BigDecimal.ZERO;
+        final List<Receiver> receivers = new ArrayList<>();
+
+        BigDecimal selfTransferTotal() {
+            return pairOut.add(selfUnpaired);
+        }
+    }
+
+    /** 收款方（已剔除对划、同名、空名、保险、理财），inflow 用于展示双向回流 */
+    private static class Receiver {
+        final String name;
+        final BigDecimal outflow;
+        final int count;
+        final BigDecimal inflow;
+
+        Receiver(String name, BigDecimal outflow, int count, BigDecimal inflow) {
+            this.name = name;
+            this.outflow = outflow != null ? outflow : BigDecimal.ZERO;
+            this.count = count;
+            this.inflow = inflow != null ? inflow : BigDecimal.ZERO;
+        }
+    }
+
+    /** 来源条与浮层共用的拆块口径 */
+    private static final class SourceBlocks {
+        BigDecimal raw = BigDecimal.ZERO;
+        BigDecimal salaryGross = BigDecimal.ZERO;
+        BigDecimal otherNet = BigDecimal.ZERO;
+        BigDecimal pairIn = BigDecimal.ZERO;
+        BigDecimal insurance = BigDecimal.ZERO;
+        BigDecimal redeem = BigDecimal.ZERO;
+        BigDecimal selfCredit = BigDecimal.ZERO;
+        int selfCount;
+    }
+
+    /**
+     * 按总流入口径拆来源：外部 = 工资/代发毛额 + 其他流入净额；
+     * 非外部 = 本人账户对划 + 理财赎回 + 保险，另加未配上对的本人账户转入。
+     * 理财赎回直接取 Σ GapRow.investRedeem（分析层已把保险拆出单列），再加修正项 = W_O − P_R：
+     * <ul>
+     *   <li>W_O：落在「其他流入」桶、已被 totalInternalInflow() 扣掉的理财申赎流入。
+     *       这类流水未被理财对手方名单覆盖，但确属理财赎回，需加回；</li>
+     *   <li>P_R：本人对划流入中同时被归入 investRedeem 的部分（如同一本方账号内
+     *       同日同额的赎回后再申购）。它已由「本人账户对划」块承接，需从理财赎回中扣掉，
+     *       否则两块重复。</li>
+     * </ul>
+     * 实现上：totalInternalInflow() = P_O + W_O，pairIn = P_C + P_O + P_R，
+     * pairedSelfCreditInflow = P_C，三者按 +D − pairIn + P_C 合并后 P_O、P_C 抵消，
+     * 只剩 W_O − P_R。本份数据下修正项为 2.26（55.61 − 626.96 + 573.61），
+     * 即 2.26 万元理财赎回落在「其他流入」桶、已随内部划转被扣掉，这里加回。
+     */
+    private SourceBlocks sourceBlocks(IncomeGapAnalyzer.Result gap) {
+        SourceBlocks b = new SourceBlocks();
+        b.raw = storedTotalIncome != null ? storedTotalIncome : BigDecimal.ZERO;
+        if (gap == null) return b;
+        b.pairIn = gap.transfers != null ? gap.transfers.pairInflowTotal(0) : BigDecimal.ZERO;
+        b.salaryGross = gap.totalSalaryGrossInflow();
+        b.otherNet = gap.totalOtherInflowNet();
+        BigDecimal internalDeduct = gap.totalInternalInflow();
+        // 保险、理财各自单列，均取自分析层 GapRow，界面不再做扣减
+        b.insurance = gap.totalInsuranceRedeem();
+        b.redeem = gap.totalInvestRedeem()
+                .add(internalDeduct).subtract(b.pairIn).add(gap.pairedSelfCreditInflow);
+        b.selfCredit = gap.selfCreditInflow;
+        b.selfCount = gap.selfCreditCount;
+        return b;
+    }
+
+    /** 元 → 万元，保留两位小数并加千分位 */
+    private static String wan(BigDecimal amount) {
+        return new DecimalFormat("#,##0.00").format(amount == null ? BigDecimal.ZERO : amount.movePointLeft(4));
+    }
+
+    /** 元 → 万元（两位小数），用于按展示值做分项加减 */
+    private static BigDecimal wan2(BigDecimal amount) {
+        return (amount == null ? BigDecimal.ZERO : amount)
+                .movePointLeft(4).setScale(2, RoundingMode.HALF_UP);
+    }
+
+    private static String wan2Text(BigDecimal wanAmount) {
+        return new DecimalFormat("#,##0.00").format(wanAmount);
+    }
+
+    /** 统一细分割线：1px，铺满可用宽度，用于分数区与正文、总述与因子区的分区 */
+    private static JComponent divider() {
+        JPanel line = new JPanel();
+        line.setBackground(UIConstants.BORDER_LIGHT);
+        line.setAlignmentX(Component.LEFT_ALIGNMENT);
+        line.setPreferredSize(new Dimension(0, 1));
+        line.setMinimumSize(new Dimension(0, 1));
+        line.setMaximumSize(new Dimension(Integer.MAX_VALUE, 1));
+        return line;
     }
 
     private static JComponent sectionTitle(String text) {
         JLabel label = new JLabel(text);
         label.setFont(SMALL_BOLD_FONT);
         label.setForeground(UIConstants.TEXT_SECONDARY);
-        label.setBorder(new EmptyBorder(14, 24, 6, 24));
+        label.setBorder(new EmptyBorder(16, 28, 6, 28));
         label.setAlignmentX(Component.LEFT_ALIGNMENT);
         return label;
     }
@@ -1170,98 +1333,88 @@ public class OverviewTab extends JPanel {
         JLabel label = new JLabel(text);
         label.setFont(CAPTION_FONT);
         label.setForeground(UIConstants.TEXT_PLACEHOLDER);
-        label.setBorder(new EmptyBorder(4, 24, 10, 24));
+        label.setBorder(new EmptyBorder(8, 28, 16, 28));
         label.setAlignmentX(Component.LEFT_ALIGNMENT);
         return label;
     }
 
-    /** 命中因子：因子名 + 得分 + 档位 + 规则描述 + 中性化处理提示 */
-    private JComponent hitRow(RiskEvaluator.RiskPoint point) {
-        JPanel row = new JPanel(new BorderLayout(12, 0));
+    /** 命中因子：统一栅格——左列名称+得分、右列满分，描述缩进在左列下方 */
+    private JComponent hitRow(RiskEvaluator.RiskPoint point, List<WrapTextArea> wrapLabels) {
+        JPanel row = new JPanel();
+        row.setLayout(new BoxLayout(row, BoxLayout.Y_AXIS));
         row.setBackground(UIConstants.CARD_BG);
         row.setBorder(BorderFactory.createCompoundBorder(
                 BorderFactory.createMatteBorder(0, 0, 1, 0, UIConstants.BORDER_LIGHT),
-                new EmptyBorder(10, 20, 10, 20)));
+                new EmptyBorder(12, 28, 12, 28)));
         row.setAlignmentX(Component.LEFT_ALIGNMENT);
         row.setMaximumSize(new Dimension(Integer.MAX_VALUE, Integer.MAX_VALUE));
 
-        JPanel textCol = new JPanel();
-        textCol.setLayout(new BoxLayout(textCol, BoxLayout.Y_AXIS));
-        textCol.setBackground(UIConstants.CARD_BG);
-
-        JLabel name = new JLabel(point.getType() + "　" + point.getScore() + " 分");
-        name.setFont(BODY_BOLD_FONT);
-        name.setForeground(UIConstants.TEXT_PRIMARY);
-        name.setAlignmentX(Component.LEFT_ALIGNMENT);
-        textCol.add(name);
+        row.add(factorHeadline(point.getType(), point.getScore() + " 分", false, point.getMaxScore()));
 
         String desc = sanitizeRiskText(point.getDescription());
         if (!desc.isEmpty()) {
-            JLabel descLabel = new JLabel("<html><div style='width:340px'>" + escapeHtml(desc) + "</div></html>");
-            descLabel.setFont(SMALL_FONT);
-            descLabel.setForeground(UIConstants.TEXT_SECONDARY);
-            descLabel.setAlignmentX(Component.LEFT_ALIGNMENT);
-            textCol.add(Box.createVerticalStrut(3));
-            textCol.add(descLabel);
+            row.add(Box.createVerticalStrut(5));
+            WrapTextArea descArea = new WrapTextArea(desc, UIConstants.TEXT_SECONDARY);
+            descArea.setFont(SMALL_FONT);
+            descArea.setAlignmentX(Component.LEFT_ALIGNMENT);
+            wrapLabels.add(descArea);
+            row.add(descArea);
         }
-
-        JLabel hint = new JLabel(neutralHint(point.getSeverity()));
-        hint.setFont(CAPTION_FONT);
-        hint.setForeground(UIConstants.TEXT_PLACEHOLDER);
-        hint.setAlignmentX(Component.LEFT_ALIGNMENT);
-        textCol.add(Box.createVerticalStrut(3));
-        textCol.add(hint);
-
-        JLabel tag = new JLabel(severityTag(point.getSeverity()));
-        tag.setFont(CAPTION_FONT);
-        tag.setForeground(severityColor(point.getSeverity()));
-        tag.setVerticalAlignment(SwingConstants.TOP);
-
-        row.add(textCol, BorderLayout.CENTER);
-        row.add(tag, BorderLayout.EAST);
         return row;
     }
 
-    /** 未命中因子：置灰单行 */
+    /** 未命中因子：与命中行同一栅格，整行置灰 */
     private JComponent missedRow(RiskEvaluator.RiskPoint point) {
-        String name = point.getType() + " · 未命中（0 分）";
-        JLabel label = new JLabel(name);
-        label.setFont(CAPTION_FONT);
-        label.setForeground(UIConstants.TEXT_PLACEHOLDER);
-        label.setBorder(BorderFactory.createCompoundBorder(
+        JPanel row = new JPanel();
+        row.setLayout(new BoxLayout(row, BoxLayout.Y_AXIS));
+        row.setBackground(UIConstants.CARD_BG);
+        row.setBorder(BorderFactory.createCompoundBorder(
                 BorderFactory.createMatteBorder(0, 0, 1, 0, UIConstants.BORDER_LIGHT),
-                new EmptyBorder(8, 20, 8, 20)));
-        label.setAlignmentX(Component.LEFT_ALIGNMENT);
+                new EmptyBorder(12, 28, 12, 28)));
+        row.setAlignmentX(Component.LEFT_ALIGNMENT);
+        row.setMaximumSize(new Dimension(Integer.MAX_VALUE, Integer.MAX_VALUE));
+
+        row.add(factorHeadline(point.getType(), "未命中（0 分）", true, point.getMaxScore()));
+        return row;
+    }
+
+    /** 因子行首行：左列因子名+得分，右列满分，八行共用同一栅格与间距 */
+    private static JPanel factorHeadline(String nameText, String scoreText, boolean muted, int maxScore) {
+        JPanel line = new JPanel(new BorderLayout(16, 0));
+        line.setBackground(UIConstants.CARD_BG);
+        line.setAlignmentX(Component.LEFT_ALIGNMENT);
+        line.setMaximumSize(new Dimension(Integer.MAX_VALUE, Integer.MAX_VALUE));
+
+        JPanel left = new JPanel(new FlowLayout(FlowLayout.LEFT, 0, 0));
+        left.setBackground(UIConstants.CARD_BG);
+
+        JLabel name = new JLabel(nameText);
+        name.setFont(muted ? LABEL_FONT : BODY_BOLD_FONT);
+        name.setForeground(muted ? UIConstants.TEXT_PLACEHOLDER : UIConstants.TEXT_PRIMARY);
+        left.add(name);
+
+        JLabel score = new JLabel(scoreText);
+        score.setFont(muted ? SMALL_FONT : SMALL_BOLD_FONT);
+        score.setForeground(muted ? UIConstants.TEXT_PLACEHOLDER : UIConstants.PRIMARY_COLOR);
+        score.setBorder(new EmptyBorder(0, 10, 0, 0));
+        left.add(score);
+
+        line.add(left, BorderLayout.CENTER);
+        line.add(maxScoreLabel(maxScore), BorderLayout.EAST);
+        return line;
+    }
+
+    /** 右侧满分列：固定宽度、右对齐，保证各行竖直对齐 */
+    private static JLabel maxScoreLabel(int maxScore) {
+        JLabel label = new JLabel("满分 " + maxScore + " 分");
+        label.setFont(CAPTION_FONT);
+        label.setForeground(UIConstants.TEXT_SECONDARY);
+        label.setHorizontalAlignment(SwingConstants.RIGHT);
+        label.setVerticalAlignment(SwingConstants.TOP);
+        int height = label.getPreferredSize().height;
+        label.setPreferredSize(new Dimension(90, height));
+        label.setMinimumSize(new Dimension(90, height));
         return label;
-    }
-
-    private static String severityTag(int severity) {
-        switch (severity) {
-            case 4: return "高（≥15 分）";
-            case 3: return "中高（8–14 分）";
-            case 2: return "中（4–7 分）";
-            case 1: return "低（1–3 分）";
-            default: return "未命中";
-        }
-    }
-
-    private static Color severityColor(int severity) {
-        switch (severity) {
-            case 4: return UIConstants.DANGER_COLOR;
-            case 3: return UIConstants.STAR_ORANGE;
-            case 2: return UIConstants.PRIMARY_COLOR;
-            default: return UIConstants.SUCCESS_COLOR;
-        }
-    }
-
-    /** 中性化处理提示：只讲复核动作，不做定性、不给处置结论 */
-    private static String neutralHint(int severity) {
-        switch (severity) {
-            case 4: return "处理提示：优先复核该因子对应的流水区间";
-            case 3: return "处理提示：复核该因子对应的流水区间";
-            case 2: return "处理提示：可结合原始流水抽查核对";
-            default: return "处理提示：记录备查，结合其他因子综合判断";
-        }
     }
 
     private static final String[] BANNED_WORDS = {"涉嫌", "疑似", "行贿", "受贿", "洗钱", "违法", "犯罪", "移送"};
@@ -1293,39 +1446,194 @@ public class OverviewTab extends JPanel {
      * 卡片口径小字所需的剔除金额（流入/流出侧的本人账户间划转、理财申赎）。
      * 取自 InternalTransferAnalyzer 现值，与弹窗首屏、收支缺口页同一口径。
      */
-    public void setTransferDeduction(BigDecimal pairIn, BigDecimal wealthIn,
-                                     BigDecimal pairOut, BigDecimal wealthOut) {
-        this.deductionPairIn = pairIn;
-        this.deductionWealthIn = wealthIn;
-        this.deductionPairOut = pairOut;
-        this.deductionWealthOut = wealthOut;
-        updateDeductionNotes();
-    }
-
-    private void updateDeductionNotes() {
-        applyDeductionNote(totalIncomeNote, storedTotalIncome, deductionPairIn, deductionWealthIn, "理财申赎");
-        applyDeductionNote(totalExpenseNote, storedTotalExpense, deductionPairOut, deductionWealthOut, "理财申购");
-    }
-
-    /**
-     * 标题行右侧只显示「剔除后」金额（11px，与主数字同单位，不新增行高）；
-     * 「含本人账户间划转…、理财申赎…」拆分放悬停提示，保证窄窗口不裁字、卡片高度不变。
-     */
-    private void applyDeductionNote(JLabel label, BigDecimal total, BigDecimal pair, BigDecimal wealth, String wealthLabel) {
-        if (label == null) return;
-        if (total == null || total.signum() == 0 || pair == null || wealth == null) {
-            label.setText(" ");
-            label.setToolTipText(null);
-            return;
+    /** 注入分析层唯一结果（与收支缺口、评分同源），界面只读；主体不一致时丢弃，避免串数据 */
+    public void setIncomeGapResult(IncomeGapAnalyzer.Result gap) {
+        if (gap != null && targetPerson != null && gap.person != null
+                && !com.bankflow.util.DataFilterUtil.normalizePersonName(gap.person)
+                        .equals(com.bankflow.util.DataFilterUtil.normalizePersonName(targetPerson))) {
+            gap = null;
         }
-        BigDecimal divisor = cardUnitDivisor(total);
-        String unit = cardUnitLabel(total);
-        BigDecimal net = total.subtract(pair).subtract(wealth);
-        String netText = inUnit(net, divisor) + " " + unit;
-        label.setText("剔除后 " + netText);
-        label.setToolTipText("<html>含本人账户间划转（含同卡对倒） " + inUnit(pair, divisor) + " " + unit
-                + "<br>" + wealthLabel + " " + inUnit(wealth, divisor) + " " + unit
-                + "<br>剔除后 " + netText + "</html>");
+        this.storedGap = gap;
+    }
+
+    private IncomeGapAnalyzer.Result currentGap() {
+        // 只认分析层落 store 的主体结果，不再回落到其他页签的临时结果
+        return storedGap;
+    }
+
+    /** 梯子行：左侧动作、右侧金额（万元） */
+    private static final class LadderRow {
+        final String action;
+        final String amount;
+        final boolean emphasis;
+
+        LadderRow(String action, String amount, boolean emphasis) {
+            this.action = action;
+            this.amount = amount;
+            this.emphasis = emphasis;
+        }
+    }
+
+    private JComponent ladderRow(LadderRow row) {
+        JPanel line = new JPanel(new BorderLayout(12, 0));
+        line.setBackground(UIConstants.CARD_BG);
+        line.setAlignmentX(Component.LEFT_ALIGNMENT);
+        line.setBorder(new EmptyBorder(6, 0, 6, 0));
+        line.setMaximumSize(new Dimension(Integer.MAX_VALUE, Integer.MAX_VALUE));
+        Color color = row.emphasis ? UIConstants.PRIMARY_COLOR : UIConstants.TEXT_SECONDARY;
+        JLabel action = new JLabel(row.action);
+        action.setFont(row.emphasis ? SMALL_BOLD_FONT : SMALL_FONT);
+        action.setForeground(color);
+        JLabel amount = new JLabel(row.amount);
+        amount.setFont(row.emphasis ? SMALL_BOLD_FONT : SMALL_FONT);
+        amount.setForeground(color);
+        line.add(action, BorderLayout.WEST);
+        line.add(amount, BorderLayout.EAST);
+        return line;
+    }
+
+    /** 卡片入口浮层：默认只展示四级梯子，正文收在「看对手方明细 ›」后面 */
+    private void showFlowDetailDialog(boolean income) {
+        IncomeGapAnalyzer.Result gap = currentGap();
+        String title = income ? "钱从哪来" : "钱去了哪";
+        String narrative = gap == null ? ""
+                : income ? sourceNarrative(gap) : destinationNarrative(destinationBreakdown(gap));
+
+        Window owner = SwingUtilities.getWindowAncestor(this);
+        JDialog dialog = new JDialog(owner, title, Dialog.ModalityType.APPLICATION_MODAL);
+        dialog.setDefaultCloseOperation(WindowConstants.DISPOSE_ON_CLOSE);
+        dialog.setLayout(new BorderLayout(0, 10));
+        dialog.getContentPane().setBackground(UIConstants.CARD_BG);
+
+        JLabel titleLabel = new JLabel(title);
+        titleLabel.setFont(SUBTITLE_FONT);
+        titleLabel.setForeground(UIConstants.TEXT_PRIMARY);
+        titleLabel.setBorder(new EmptyBorder(16, 20, 0, 20));
+        dialog.add(titleLabel, BorderLayout.NORTH);
+
+        int dialogWidth = 580;
+        int textWidth = dialogWidth - 60;
+        JPanel body = new JPanel();
+        body.setLayout(new BoxLayout(body, BoxLayout.Y_AXIS));
+        body.setBackground(UIConstants.CARD_BG);
+        body.setBorder(new EmptyBorder(0, 20, 16, 20));
+
+        List<LadderRow> rows = gap == null ? new ArrayList<>()
+                : income ? sourceLadderRows(gap) : destinationLadderRows(gap);
+        if (rows.isEmpty()) {
+            JLabel empty = new JLabel("暂无该主体的分析结果");
+            empty.setFont(SMALL_FONT);
+            empty.setForeground(UIConstants.TEXT_PLACEHOLDER);
+            empty.setAlignmentX(Component.LEFT_ALIGNMENT);
+            body.add(empty);
+        } else {
+            for (LadderRow row : rows) body.add(ladderRow(row));
+        }
+
+        WrapTextArea narrativeArea = new WrapTextArea(narrative, UIConstants.TEXT_PRIMARY);
+        narrativeArea.setFont(LABEL_FONT);
+        narrativeArea.setAlignmentX(Component.LEFT_ALIGNMENT);
+        narrativeArea.applyWidth(textWidth);
+
+        JPanel detail = new JPanel();
+        detail.setLayout(new BoxLayout(detail, BoxLayout.Y_AXIS));
+        detail.setOpaque(false);
+        detail.setAlignmentX(Component.LEFT_ALIGNMENT);
+        detail.add(Box.createVerticalStrut(10));
+        detail.add(narrativeArea);
+        detail.setVisible(false);
+
+        JLabel toggle = new JLabel(FLOW_DETAIL_EXPAND);
+        toggle.setFont(CAPTION_FONT);
+        toggle.setForeground(RISK_ENTRY_COLOR);
+        toggle.setCursor(new Cursor(Cursor.HAND_CURSOR));
+        toggle.setAlignmentX(Component.LEFT_ALIGNMENT);
+        toggle.setBorder(new EmptyBorder(12, 0, 0, 0));
+        toggle.addMouseListener(new MouseAdapter() {
+            @Override
+            public void mouseClicked(MouseEvent e) {
+                if (!SwingUtilities.isLeftMouseButton(e)) return;
+                boolean show = !detail.isVisible();
+                detail.setVisible(show);
+                toggle.setText(show ? FLOW_DETAIL_COLLAPSE : FLOW_DETAIL_EXPAND);
+                body.revalidate();
+                body.repaint();
+            }
+
+            @Override
+            public void mouseEntered(MouseEvent e) {
+                toggle.setForeground(RISK_ENTRY_HOVER_COLOR);
+            }
+
+            @Override
+            public void mouseExited(MouseEvent e) {
+                toggle.setForeground(RISK_ENTRY_COLOR);
+            }
+        });
+        body.add(toggle);
+        body.add(detail);
+
+        JScrollPane scroll = new JScrollPane(body);
+        scroll.setBorder(null);
+        scroll.getViewport().setBackground(UIConstants.CARD_BG);
+        scroll.setHorizontalScrollBarPolicy(JScrollPane.HORIZONTAL_SCROLLBAR_NEVER);
+        scroll.getVerticalScrollBar().setUnitIncrement(16);
+        dialog.add(scroll, BorderLayout.CENTER);
+
+        JButton close = new JButton("关闭");
+        close.addActionListener(e -> dialog.dispose());
+        JPanel footer = new JPanel(new FlowLayout(FlowLayout.RIGHT, 0, 0));
+        footer.setBackground(UIConstants.CARD_BG);
+        footer.setBorder(new EmptyBorder(0, 20, 14, 20));
+        footer.add(close);
+        dialog.add(footer, BorderLayout.SOUTH);
+
+        dialog.setSize(dialogWidth, 360);
+        dialog.setResizable(false);
+        dialog.setLocationRelativeTo(owner);
+        dialog.setVisible(true);
+    }
+
+    /** 来源梯子：总流入 → 减对划与同名未配对转入 → 减理财赎回与保险 → 外部来源 */
+    private List<LadderRow> sourceLadderRows(IncomeGapAnalyzer.Result gap) {
+        SourceBlocks b = sourceBlocks(gap);
+        BigDecimal selfForms = b.pairIn.add(b.selfCredit).add(b.redeem).add(b.insurance);
+        BigDecimal external = b.raw.subtract(selfForms);
+
+        List<LadderRow> rows = new ArrayList<>();
+        rows.add(new LadderRow("总流入", wan(b.raw) + " 万元", false));
+        if (b.pairIn.signum() > 0) {
+            rows.add(new LadderRow("减 本人账户对划", wan(b.pairIn) + " 万元", false));
+        }
+        if (b.selfCredit.signum() > 0) {
+            rows.add(new LadderRow("减 同名未配对转入", wan(b.selfCredit) + " 万元", false));
+        }
+        if (b.redeem.signum() > 0) {
+            rows.add(new LadderRow("减 理财赎回", wan(b.redeem) + " 万元", false));
+        }
+        if (b.insurance.signum() > 0) {
+            rows.add(new LadderRow("减 保险", wan(b.insurance) + " 万元", false));
+        }
+        rows.add(new LadderRow("＝ 外部来源", wan(external) + " 万元", true));
+        return rows;
+    }
+
+    /** 去向梯子：总流出 → 账户总支出 → 付给外人，逐级取 OutflowSplit */
+    private List<LadderRow> destinationLadderRows(IncomeGapAnalyzer.Result gap) {
+        DestinationBreakdown b = destinationBreakdown(gap);
+        List<LadderRow> rows = new ArrayList<>();
+        if (b.rawOut.signum() <= 0) return rows;
+
+        BigDecimal net = wan2(b.netOut);
+        BigDecimal paid = net.subtract(wan2(b.wealthOut)).subtract(wan2(b.insuranceOut));
+        rows.add(new LadderRow("总流出", wan2Text(wan2(b.rawOut)) + " 万元", false));
+        rows.add(new LadderRow("减 本人账户对划及同名未配对",
+                wan2Text(wan2(b.selfTransferTotal())) + " 万元", false));
+        rows.add(new LadderRow("＝ 账户总支出", wan2Text(net) + " 万元", false));
+        rows.add(new LadderRow("减 理财申购", wan2Text(wan2(b.wealthOut)) + " 万元", false));
+        rows.add(new LadderRow("减 保险", wan2Text(wan2(b.insuranceOut)) + " 万元", false));
+        rows.add(new LadderRow("＝ 付给外人", wan2Text(paid) + " 万元", true));
+        return rows;
     }
 
     /** 按量级切单位：≥1 亿用亿元，≥1 万用万元，否则元 */
@@ -1357,7 +1665,6 @@ public class OverviewTab extends JPanel {
         // 主数字与下方口径小字同一单位（亿元/万元/元），两位小数
         totalIncomeLabel.setText(cardAmountText(totalIncome));
         totalExpenseLabel.setText(cardAmountText(totalExpense));
-        updateDeductionNotes();
 
         BigDecimal netFlow = totalIncome.subtract(totalExpense);
         if (netFlow.compareTo(BigDecimal.ZERO) >= 0) {

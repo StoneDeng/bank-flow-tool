@@ -3,6 +3,7 @@ package com.bankflow.analysis;
 import com.bankflow.util.BankFlowLogger;
 import com.bankflow.config.ConfigUtils;
 import com.bankflow.model.TransactionRecord;
+import com.bankflow.util.TransactionClassifier;
 import com.bankflow.util.DataFilterUtil;
 
 import java.math.BigDecimal;
@@ -96,8 +97,8 @@ public class AnomalyDetectionService {
             boolean isSelfTransfer = !counterparty.isEmpty() && counterparty.contains(target);
 
             if (isSelfTransfer) {
-                String debitCredit = record.debitCredit != null ? record.debitCredit.trim() : "";
-                if (debitCredit.contains("出")) {
+                // 方向判定唯一出口：TransactionClassifier
+                if (TransactionClassifier.isOutflow(record)) {
                     filtered.add(record);
                 }
             } else {

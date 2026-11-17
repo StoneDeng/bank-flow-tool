@@ -1,13 +1,19 @@
 package com.bankflow.risk;
 
+import com.bankflow.analysis.AnomalyDetector;
 import com.bankflow.analysis.AnnualAlignmentAnalyzer;
+import com.bankflow.analysis.FundBurstAnalyzer;
+import com.bankflow.analysis.FundFlowAnalyzer;
+import com.bankflow.analysis.IncomeGapAnalyzer;
 import com.bankflow.analysis.InternalTransferAnalyzer;
 import com.bankflow.config.ConfigUtils;
 import com.bankflow.model.AnalysisResultStore;
+import com.bankflow.model.BurstPeriod;
 import com.bankflow.model.DataSourceStatus;
 import com.bankflow.model.PropertyRecord;
 import com.bankflow.model.TransactionRecord;
 import com.bankflow.model.VehicleRecord;
+import com.bankflow.util.BankFlowLogger;
 import com.bankflow.util.DataFilterUtil;
 import com.bankflow.util.KeywordMatcher;
 import com.bankflow.util.TransactionClassifier;
@@ -34,6 +40,8 @@ import java.util.TreeMap;
  * 内部委托给 RiskAssessmentEngine 进行实际评估
  */
 public class RiskEvaluator {
+
+    private static final BankFlowLogger log = BankFlowLogger.getLogger(RiskEvaluator.class);
     
     /** 「收入与申报」结论的起算年，与内部划转/标定口径一致 */
     private static final int ALIGN_START_YEAR = 2019;
@@ -56,15 +64,14 @@ public class RiskEvaluator {
     
     public RiskEvaluator() {
         this.engine = new RiskAssessmentEngine();
-        engine.registerEvaluator(new LargeAmountResultEvaluator());
-        engine.registerEvaluator(new SplittingResultEvaluator());
-        engine.registerEvaluator(new UnusualTimeResultEvaluator());
+        engine.registerEvaluator(new IncomeDeclarationEvaluator());
+        engine.registerEvaluator(new CounterpartyConcentrationEvaluator());
+        engine.registerEvaluator(new FundPatternEvaluator());
         engine.registerEvaluator(new CashAnomalyResultEvaluator());
-        engine.registerEvaluator(new FrequentResultEvaluator());
-        engine.registerEvaluator(new RelationshipResultEvaluator());
+        engine.registerEvaluator(new SplittingResultEvaluator());
         engine.registerEvaluator(new FundFlowResultEvaluator());
+        engine.registerEvaluator(new UnusualTimeResultEvaluator());
         engine.registerEvaluator(new FamilyAssetEvaluator());
-        engine.registerEvaluator(new MultiSourceEvaluator());
     }
 
     /**
@@ -92,19 +99,27 @@ public class RiskEvaluator {
         private int score;
         /** 是否命中（原始得分 > 0） */
         private boolean hit;
+        /** 该项满分（配置权重），仅用于界面展示 */
+        private int maxScore;
 
         public RiskPoint(String type, String description, int severity, String suggestion) {
-            this(type, description, severity, suggestion, 0, false);
+            this(type, description, severity, suggestion, 0, false, 0);
         }
 
         public RiskPoint(String type, String description, int severity, String suggestion,
                          int score, boolean hit) {
+            this(type, description, severity, suggestion, score, hit, 0);
+        }
+
+        public RiskPoint(String type, String description, int severity, String suggestion,
+                         int score, boolean hit, int maxScore) {
             this.type = type;
             this.description = description;
             this.severity = severity;
             this.suggestion = suggestion;
             this.score = score;
             this.hit = hit;
+            this.maxScore = maxScore;
         }
         
         public String getType() {
@@ -129,6 +144,10 @@ public class RiskEvaluator {
 
         public boolean isHit() {
             return hit;
+        }
+
+        public int getMaxScore() {
+            return maxScore;
         }
     }
     
@@ -232,6 +251,10 @@ public class RiskEvaluator {
         private BigDecimal periodTax = BigDecimal.ZERO;
         /** 顶部主问题：是否采集到个税申报 */
         private boolean hasTaxData;
+        /** 按年流入 vs 申报结果，供概览「查看依据」时间结论直接取用 */
+        private AnnualAlignmentAnalyzer.Result alignment;
+        /** 爆发期原始结果，供概览总述引用，不参与打分 */
+        private List<BurstPeriod> burstPeriods = new ArrayList<>();
         
         public RiskAssessment() {
             this.riskPoints = new ArrayList<>();
@@ -288,6 +311,22 @@ public class RiskEvaluator {
         public void setHasTaxData(boolean hasTaxData) {
             this.hasTaxData = hasTaxData;
         }
+
+        public AnnualAlignmentAnalyzer.Result getAlignment() {
+            return alignment;
+        }
+
+        public void setAlignment(AnnualAlignmentAnalyzer.Result alignment) {
+            this.alignment = alignment;
+        }
+
+        public List<BurstPeriod> getBurstPeriods() {
+            return burstPeriods;
+        }
+
+        public void setBurstPeriods(List<BurstPeriod> burstPeriods) {
+            this.burstPeriods = burstPeriods != null ? burstPeriods : new ArrayList<>();
+        }
         
         public RiskLevel getLevel() {
             return level;
@@ -323,74 +362,347 @@ public class RiskEvaluator {
     }
     
     /**
-     * 执行风险评估（从分析结果存储中直接取数）
+     * 从分析结果存储构建评分统计对象：只做取数与比例折算，不做判定。
+     * 评分器只依赖该对象，避免 evaluate 方法签名随因子增加继续膨胀。
      */
-    public RiskAssessment evaluate(AnalysisResultStore store) {
-        if (store == null) {
-            RiskAssessment assessment = new RiskAssessment();
-            assessment.setScore(0);
-            assessment.setLevel(RiskLevel.LOW);
-            assessment.setSummary("暂无分析数据");
-            return assessment;
-        }
-        
-        // 计算高可疑度关联人数和亲密交易关联人数
-        int highSuspicionCount = 0;
-        int intimateRelationCount = 0;
-        if (store.getRelationships() != null) {
-            for (com.bankflow.analysis.RelationshipAnalyzer.Relationship rel : store.getRelationships()) {
-                String suspicion = rel.getSuspicionLevel();
-                if ("高".equals(suspicion) || "极高".equals(suspicion)) {
-                    highSuspicionCount++;
-                }
-                if (rel.getIntimateTransactionCount() > 0) {
-                    intimateRelationCount++;
-                }
-            }
-        }
+    public ResultDrivenEvaluator.AnalysisStatistics buildStatistics(AnalysisResultStore store) {
+        ResultDrivenEvaluator.AnalysisStatistics statistics = new ResultDrivenEvaluator.AnalysisStatistics();
+        if (store == null) return statistics;
+
+        statistics.setSplittingCount(store.getSplittingCount());
+        fillUnusualTimeStatistics(store, statistics);
+        statistics.setCashAnomalyCount(store.getCashAnomalyCount());
+        statistics.setCashAnomalyTotal(nz(store.getCashAnomalyTotal()));
+        statistics.setWithdrawAnomalyTotal(nz(store.getWithdrawAnomalyTotal()));
+        fillCashDetail(store, statistics);
+        statistics.setTotalInflow(nz(store.getTotalIncome()));
+        statistics.setTotalOutflow(nz(store.getTotalExpense()));
+        statistics.setTotalTransactionCount(store.getTotalTransactionCount());
+        statistics.setTotalAmount(nz(store.getTotalTransactionAmount()));
+        statistics.setOriginalTotalTransactionCount(store.getOriginalTotalTransactionCount());
+        statistics.setOriginalTotalAmount(nz(store.getOriginalTotalTransactionAmount()));
 
         // 房产套数：按「权利人 + 单元」去重后的本人套数，而不是全案记录条数
         String propertyOwner = store.getTargetPerson();
         int propertyUnits = (propertyOwner != null && !propertyOwner.trim().isEmpty())
                 ? store.getPropertyUnitCount(propertyOwner)
                 : store.getUniquePropertyUnitCount();
+        statistics.setPropertyCount(propertyUnits);
+        statistics.setPropertyLocations(propertyLocations(store, propertyOwner));
+        statistics.setVehicleCount(store.getVehicleRecords() != null ? store.getVehicleRecords().size() : 0);
+        statistics.setCollisionChainCount(store.getCollisionResult() != null
+                && store.getCollisionResult().getChains() != null
+                ? store.getCollisionResult().getChains().size() : 0);
 
-        RiskAssessment assessment = evaluate(
-                store.getLargeAmountCount(),
-                store.getLargeAmountTotal() != null ? store.getLargeAmountTotal() : BigDecimal.ZERO,
-                store.getSplittingCount(),
-                store.getUnusualTimeCount(),
-                store.getCashAnomalyCount(),
-                store.getCashAnomalyTotal() != null ? store.getCashAnomalyTotal() : BigDecimal.ZERO,
-                store.getFrequentCount(),
-                store.getRelationships() != null ? store.getRelationships().size() : 0,
-                highSuspicionCount,
-                intimateRelationCount,
-                store.getTotalTransactionCount(),
-                store.getTotalTransactionAmount() != null ? store.getTotalTransactionAmount() : BigDecimal.ZERO,
-                store.getOriginalTotalTransactionCount(),
-                store.getOriginalTotalTransactionAmount() != null ? store.getOriginalTotalTransactionAmount() : BigDecimal.ZERO,
-                store.getHighRiskPathCount(),
-                store.getCriticalRiskPathCount(),
-                store.getTotalPathCount(),
-                propertyUnits,
-                store.getVehicleRecords() != null ? store.getVehicleRecords().size() : 0,
-                store.getCollisionResult() != null && store.getCollisionResult().getChains() != null
-                        ? store.getCollisionResult().getChains().size() : 0,
-                store.getMultiSourceRelationships() != null ? store.getMultiSourceRelationships().size() : 0,
-                buildDataSourceStatuses(store)
-        );
-        buildNarrative(store, propertyUnits, assessment);
-        return assessment;
+        fillSplittingStatistics(store, statistics);
+        fillConcentrationStatistics(store, statistics);
+        fillFundFlowStructure(store, statistics);
+        fillIncomeDeclaration(store, statistics);
+        fillFundPattern(store, statistics);
+
+        statistics.setDataSourceStatuses(buildDataSourceStatuses(store));
+        return statistics;
+    }
+
+    /** 本人房产坐落（去重、保持登记顺序），只用于家庭资产描述点名 */
+    private static List<String> propertyLocations(AnalysisResultStore store, String owner) {
+        List<String> locations = new ArrayList<>();
+        List<PropertyRecord> records = store.getPropertyRecords();
+        if (records == null || owner == null || owner.trim().isEmpty()) return locations;
+        String key = owner.replaceAll("[\\s　​]", "");
+        Set<String> seen = new LinkedHashSet<>();
+        for (PropertyRecord record : records) {
+            if (record == null || record.getOwnerName() == null) continue;
+            if (!record.getOwnerName().replaceAll("[\\s　​]", "").equals(key)) continue;
+            String location = record.getLocation() != null ? record.getLocation().trim() : "";
+            if (!location.isEmpty()) seen.add(location);
+        }
+        locations.addAll(seen);
+        return locations;
+    }
+
+    /** 拆分密度：拆分交易笔数与组均笔数，两者都来自拆分异常明细。 */
+    private void fillSplittingStatistics(AnalysisResultStore store,
+                                         ResultDrivenEvaluator.AnalysisStatistics statistics) {
+        int groups = 0;
+        long transactions = 0;
+        boolean estimated = false;
+        List<AnomalyDetector.AnomalyTransaction> anomalies = store.getAnomalyTransactions();
+        if (anomalies != null) {
+            for (AnomalyDetector.AnomalyTransaction anomaly : anomalies) {
+                if (anomaly == null || !"拆分交易".equals(anomaly.getAnomalyType())) continue;
+                groups++;
+                List<List<String>> related = anomaly.getRelatedTransactions();
+                if (related != null && !related.isEmpty()) {
+                    transactions += related.size();
+                } else {
+                    // 单组明细缺失：按拆分成立的最小笔数 2 笔保守估算
+                    transactions += 2;
+                    estimated = true;
+                }
+            }
+        }
+        if (groups == 0 && store.getSplittingCount() > 0) {
+            // 取不到分组明细时不伪造「组数=笔数」：按每组最少 2 笔估算，并在依据中标注
+            groups = store.getSplittingCount();
+            transactions = (long) groups * 2;
+            estimated = true;
+        }
+        statistics.setSplittingCount(groups);
+        statistics.setSplittingTransactionCount(transactions);
+        statistics.setAvgSplittingGroupSize(groups > 0 ? (double) transactions / groups : 0);
+        statistics.setSplittingEstimated(estimated);
+    }
+
+    /** 对手方集中度：只读 AccountProfileService 在评分前算好并写入 store 的结果。 */
+    private void fillConcentrationStatistics(AnalysisResultStore store,
+                                              ResultDrivenEvaluator.AnalysisStatistics statistics) {
+        statistics.setTop3ConcentrationRate(store.getConcentrationRate());
+        statistics.setTop1CounterpartyRate(store.getTop1CounterpartyRate());
+
+        // 点名前三对手方：复用主体集中度的同一口径（只看出、剔除对划/理财申购/无对手方/本人），
+        // 分母与 top3 比例完全一致，保证描述里的名字和占比能对上评分数字。
+        String subject = store.getTargetPerson();
+        List<TransactionRecord> records = store.getSubjectTransactions();
+        IncomeGapAnalyzer.Result gap = store.getIncomeGapResult();
+        if (subject == null || subject.trim().isEmpty() || records == null || records.isEmpty()
+                || gap == null || gap.transfers == null) {
+            return;
+        }
+        // 直接复用分析层五桶拆分的「有名有姓收款方」，不再自行遍历流水
+        IncomeGapAnalyzer.OutflowSplit split = gap.outflowSplit;
+        Map<String, BigDecimal> outflowByCounterparty = new LinkedHashMap<>(split.receiverOut);
+        BigDecimal placeholder = outflowByCounterparty.remove("-");
+        // 分母与集中度评分一致：有名有姓的对外支出（收款方 + 理财申购 + 保费），不含对划与无对方
+        BigDecimal totalOutflow = split.receiver.add(split.insurance).add(split.wealth);
+        if (placeholder != null) totalOutflow = totalOutflow.subtract(placeholder);
+        if (totalOutflow.signum() <= 0) return;
+
+        List<Map.Entry<String, BigDecimal>> sorted = new ArrayList<>(outflowByCounterparty.entrySet());
+        sorted.sort((a, b) -> b.getValue().compareTo(a.getValue()));
+        List<ResultDrivenEvaluator.AnalysisStatistics.CounterpartyBrief> top = new ArrayList<>();
+        for (int i = 0; i < Math.min(3, sorted.size()); i++) {
+            Map.Entry<String, BigDecimal> entry = sorted.get(i);
+            double share = entry.getValue()
+                    .multiply(BigDecimal.valueOf(100))
+                    .divide(totalOutflow, 2, RoundingMode.HALF_UP)
+                    .doubleValue();
+            IncomeGapAnalyzer.CounterpartyFlow flow = gap.counterparty(entry.getKey());
+            BigDecimal inflow = flow != null ? flow.inflow : BigDecimal.ZERO;
+            boolean investment = flow != null && flow.investment;
+            top.add(new ResultDrivenEvaluator.AnalysisStatistics.CounterpartyBrief(
+                    entry.getKey(), entry.getValue(), inflow, share, investment));
+        }
+        statistics.setTopCounterparties(top);
+    }
+
+    /** 现金明细：取异常结果中金额最大的一笔现金交易，仅用于描述点名。 */
+    private void fillCashDetail(AnalysisResultStore store,
+                                ResultDrivenEvaluator.AnalysisStatistics statistics) {
+        List<AnomalyDetector.AnomalyTransaction> anomalies = store.getAnomalyTransactions();
+        if (anomalies == null) return;
+        AnomalyDetector.AnomalyTransaction largest = null;
+        BigDecimal max = BigDecimal.ZERO;
+        for (AnomalyDetector.AnomalyTransaction anomaly : anomalies) {
+            if (anomaly == null || !"现金交易".equals(anomaly.getAnomalyType())) continue;
+            if (anomaly.getTime() == null || anomaly.getAmount() == null) continue;
+            BigDecimal amount = anomaly.getAmount().abs();
+            if (amount.signum() <= 0) continue;
+            if (largest == null || amount.compareTo(max) > 0) {
+                largest = anomaly;
+                max = amount;
+            }
+        }
+        if (largest == null) return;
+        statistics.setLargestCashTime(largest.getTime()
+                .format(DateTimeFormatter.ofPattern("yyyy-MM-dd")));
+        statistics.setLargestCashAmount(max);
+        String dc = largest.getDebitCredit() != null ? largest.getDebitCredit() : "";
+        statistics.setLargestCashDirection(dc.contains("进") || dc.contains("收入") ? "存现" : "取现");
+    }
+
+    /** 夜间交易：直接取异常检测结果中的「非常规时间交易」，保证笔数与金额同源 */
+    private void fillUnusualTimeStatistics(AnalysisResultStore store,
+                                           ResultDrivenEvaluator.AnalysisStatistics statistics) {
+        List<AnomalyDetector.AnomalyTransaction> anomalies = store.getAnomalyTransactions();
+        if (anomalies == null || anomalies.isEmpty()) {
+            statistics.setUnusualTimeCount(store.getUnusualTimeCount());
+            statistics.setUnusualTimeAmount(BigDecimal.ZERO);
+            return;
+        }
+        int count = 0;
+        BigDecimal amount = BigDecimal.ZERO;
+        for (AnomalyDetector.AnomalyTransaction anomaly : anomalies) {
+            if (anomaly == null || !"非常规时间交易".equals(anomaly.getAnomalyType())) continue;
+            count++;
+            if (anomaly.getAmount() != null) amount = amount.add(anomaly.getAmount().abs());
+        }
+        statistics.setUnusualTimeCount(count);
+        statistics.setUnusualTimeAmount(amount);
     }
 
     /**
-     * 生成「看依据」里的四层内容：
-     * 首屏一句话判断 + 资金叙事（按时间分期的阶段陈述、收尾大额腾挪、资金落点）
-     * + 支撑事实（可回溯原始行号，本人对划/理财申赎只在标记列与口径行出现，不单独成段）。
-     * 数字全部来自 AnalysisResultStore 已有结果与现有分析接口，只陈述事实与口径，不做定性、不参与评分。
+     * 资金归集：只统计「锚账户收到 ≥2 个不同非工资来源账户来账后转出」的汇聚路径；
+     * 同一对手多笔只算 1 个来源，工资代发方不计入来源数。
      */
-    private void buildNarrative(AnalysisResultStore store, int propertyUnits, RiskAssessment assessment) {
+    private void fillFundFlowStructure(AnalysisResultStore store,
+                                       ResultDrivenEvaluator.AnalysisStatistics statistics) {
+        List<FundFlowAnalyzer.FundPath> paths = store.getFundPaths();
+        if (paths == null) return;
+        Set<String> salaryCounterparties = loadSalaryCounterparties(store);
+
+        int pooled = 0;
+        int depthSum = 0;
+        int maxDepth = 0;
+        BigDecimal pooledIn = BigDecimal.ZERO;
+        BigDecimal pooledOut = BigDecimal.ZERO;
+        Set<String> allSources = new LinkedHashSet<>();
+        FundFlowAnalyzer.FundPath anchorPath = null;
+        BigDecimal anchorMax = BigDecimal.ZERO;
+        for (FundFlowAnalyzer.FundPath path : paths) {
+            if (path == null) continue;
+            if (path.isPooled()) {
+                Set<String> sources = pooledSources(path, salaryCounterparties);
+                if (sources.size() < 2) {
+                    continue;
+                }
+                pooled++;
+                allSources.addAll(sources);
+                if (path.getAnchorAmount() != null) {
+                    pooledIn = pooledIn.add(path.getAnchorAmount());
+                    if (path.getAnchorAmount().compareTo(anchorMax) > 0) {
+                        anchorMax = path.getAnchorAmount();
+                        anchorPath = path;
+                    }
+                }
+                if (path.getOutflowAmount() != null) pooledOut = pooledOut.add(path.getOutflowAmount());
+                int depth = path.getSteps() != null ? path.getSteps().size() : 0;
+                depthSum += depth;
+                maxDepth = Math.max(maxDepth, depth);
+            }
+        }
+        statistics.setTotalPathCount(paths.size());
+        statistics.setPooledPathCount(pooled);
+        statistics.setPooledSourceCount(allSources.size());
+        statistics.setPooledTotalAmount(pooledIn);
+        statistics.setPooledOutflowAmount(pooledOut);
+        statistics.setPooledAnchorLabel(anchorLabel(anchorPath, store.getTargetPerson()));
+        statistics.setLongPathCount(maxDepth >= 4 ? 1 : 0);
+        statistics.setMaxPathDepth(maxDepth);
+        statistics.setAvgPathDepth(pooled == 0 ? 0 : (double) depthSum / pooled);
+    }
+
+    /** 工资代发对手方：复用收支缺口同一套工资识别（FamilyFlowClassifier） */
+    private Set<String> loadSalaryCounterparties(AnalysisResultStore store) {
+        Set<String> salary = new LinkedHashSet<>();
+        // 工资对手方由分析层判定一次并落 store，评分链路只读
+        IncomeGapAnalyzer.Result gapResult = store.getIncomeGapResult();
+        if (gapResult == null || gapResult.salaryCounterparties == null) return salary;
+        for (String cp : gapResult.salaryCounterparties) {
+            String key = normalizeName(cp);
+            if (!key.isEmpty()) salary.add(key);
+        }
+        return salary;
+    }
+
+    /** 一条汇聚路径的来源账户：取进账步骤的不同对手方，剔除工资代发与未知对手方 */
+    private static Set<String> pooledSources(FundFlowAnalyzer.FundPath path,
+                                             Set<String> salaryCounterparties) {
+        Set<String> sources = new LinkedHashSet<>();
+        if (path.getSteps() == null) return sources;
+        for (FundFlowAnalyzer.Transaction step : path.getSteps()) {
+            if (step == null || !"进".equals(step.debitCredit)) continue;
+            String cp = normalizeName(step.counterparty);
+            if (cp.isEmpty() || "未知".equals(cp) || "-".equals(cp)) continue;
+            if (salaryCounterparties.contains(cp)) continue;
+            sources.add(cp);
+        }
+        return sources;
+    }
+
+    private static String normalizeName(String name) {
+        if (name == null) return "";
+        return NAME_WS.matcher(name).replaceAll("").trim();
+    }
+
+    /** 汇入金额最大的锚账户：户名 + 本方账号尾号；取不到账号时只写户名 */
+    private static String anchorLabel(FundFlowAnalyzer.FundPath path, String person) {
+        String name = person != null ? person.trim() : "";
+        if (path == null || path.getSteps() == null) return name;
+        String account = "";
+        for (FundFlowAnalyzer.Transaction step : path.getSteps()) {
+            if (step != null && step.account != null && !step.account.trim().isEmpty()) {
+                account = step.account.trim();
+                break;
+            }
+        }
+        if (account.isEmpty()) return name;
+        String tail = account.length() > 4 ? account.substring(account.length() - 4) : account;
+        return name.isEmpty() ? "尾号" + tail : name + " 尾号" + tail;
+    }
+
+    private static final java.util.regex.Pattern NAME_WS =
+            java.util.regex.Pattern.compile("[\\s　​]");
+
+    /**
+     * 收入申报倍数：分子取收支缺口「其他流入」净额（已扣工资代发、理财申赎、本人互转、保险），
+     * 分母为同期申报收入；年份跟随申报数据实际覆盖区间，不再写死起始年。
+     * 结果全部来自 store 中已算好的收支缺口，评分侧只读。
+     */
+    private void fillIncomeDeclaration(AnalysisResultStore store,
+                                       ResultDrivenEvaluator.AnalysisStatistics statistics) {
+        IncomeGapAnalyzer.Result gap = store.getIncomeGapResult();
+        if (gap == null || !gap.hasTaxData) {
+            statistics.setHasTaxData(false);
+            statistics.setPeriodOtherInflow(BigDecimal.ZERO);
+            statistics.setPeriodTaxIncome(BigDecimal.ZERO);
+            statistics.setIncomeYears(new ArrayList<>());
+            statistics.setIncomeMultiple(-1);
+            return;
+        }
+
+        // 申报覆盖年份：个税申报收入大于 0 的年份区间
+        int startYear = Integer.MAX_VALUE;
+        int endYear = Integer.MIN_VALUE;
+        for (IncomeGapAnalyzer.GapRow row : gap.years) {
+            if (row != null && row.taxIncome != null && row.taxIncome.signum() > 0) {
+                startYear = Math.min(startYear, row.year);
+                endYear = Math.max(endYear, row.year);
+            }
+        }
+        if (startYear > endYear) {
+            statistics.setHasTaxData(false);
+            statistics.setPeriodOtherInflow(BigDecimal.ZERO);
+            statistics.setPeriodTaxIncome(BigDecimal.ZERO);
+            statistics.setIncomeYears(new ArrayList<>());
+            statistics.setIncomeMultiple(-1);
+            return;
+        }
+
+        BigDecimal otherInflow = BigDecimal.ZERO;
+        BigDecimal tax = BigDecimal.ZERO;
+        List<ResultDrivenEvaluator.AnalysisStatistics.IncomeYear> years = new ArrayList<>();
+        for (IncomeGapAnalyzer.GapRow row : gap.years) {
+            if (row == null || row.year < startYear || row.year > endYear) continue;
+            BigDecimal other = row.otherInflowNet();
+            BigDecimal taxIncome = row.taxIncome != null ? row.taxIncome : BigDecimal.ZERO;
+            otherInflow = otherInflow.add(other);
+            tax = tax.add(taxIncome);
+            years.add(new ResultDrivenEvaluator.AnalysisStatistics.IncomeYear(
+                    row.year, other, taxIncome));
+        }
+
+        statistics.setHasTaxData(true);
+        statistics.setPeriodOtherInflow(otherInflow);
+        statistics.setPeriodTaxIncome(tax);
+        statistics.setIncomeYears(years);
+        statistics.setIncomeMultiple(tax.signum() > 0
+                ? otherInflow.divide(tax, 2, RoundingMode.HALF_UP).doubleValue() : -1);
+    }
+
+    /** 资金形态：取各资金爆发期的比例最大值，避开绝对金额。 */
+    private void fillFundPattern(AnalysisResultStore store,
+                                 ResultDrivenEvaluator.AnalysisStatistics statistics) {
         String subject = store.getTargetPerson();
         if (subject == null || subject.trim().isEmpty()) return;
 
@@ -400,9 +712,66 @@ public class RiskEvaluator {
         }
         if (records == null || records.isEmpty()) return;
 
-        InternalTransferAnalyzer.Result transfer = InternalTransferAnalyzer.analyze(subject, records);
+        List<BurstPeriod> periods = FundBurstAnalyzer.analyze(records);
+        statistics.setBurstPeriodCount(periods != null ? periods.size() : 0);
+        statistics.setBurstPeriods(periods);
+        if (periods == null) return;
+
+        double fastOutSameDay = 0;
+        double fastOut3Day = 0;
+        double matchedFastOut = 0;
+        double roundAmount = 0;
+        double backflow = 0;
+        double hhi = 0;
+        double riskScore = 0;
+        for (BurstPeriod period : periods) {
+            fastOutSameDay = Math.max(fastOutSameDay, period.getFastOutSameDayRatio());
+            fastOut3Day = Math.max(fastOut3Day, period.getFastOut3DayRatio());
+            matchedFastOut = Math.max(matchedFastOut, period.getMatchedFastOutRatio());
+            roundAmount = Math.max(roundAmount, period.getRoundAmountRatio());
+            backflow = Math.max(backflow, period.getBackflowRatio());
+            hhi = Math.max(hhi, period.getTopInflowHhi());
+            riskScore = Math.max(riskScore, period.getRiskScore());
+        }
+        statistics.setBurstFastOutSameDayRatio(fastOutSameDay);
+        statistics.setBurstFastOut3DayRatio(fastOut3Day);
+        statistics.setBurstMatchedFastOutRatio(matchedFastOut);
+        statistics.setBurstRoundAmountRatio(roundAmount);
+        statistics.setBurstBackflowRatio(backflow);
+        statistics.setBurstTopInflowHhi(hhi);
+        statistics.setBurstRiskScore(riskScore);
+    }
+
+    private static BigDecimal nz(BigDecimal value) {
+        return value != null ? value : BigDecimal.ZERO;
+    }
+
+    /**
+     * 生成「看依据」里的四层内容：
+     * 首屏一句话判断 + 资金叙事（按时间分期的阶段陈述、收尾大额腾挪、资金落点）
+     * + 支撑事实（可回溯原始行号，本人对划/理财申赎只在标记列与口径行出现，不单独成段）。
+     * 数字全部来自 AnalysisResultStore 已有结果与现有分析接口，只陈述事实与口径，不做定性、不参与评分。
+     */
+    public void buildNarrative(AnalysisResultStore store, int propertyUnits, RiskAssessment assessment) {
+        String subject = store.getTargetPerson();
+        if (subject == null || subject.trim().isEmpty()) return;
+
+        List<TransactionRecord> records = store.getSubjectTransactions();
+        if (records == null || records.isEmpty()) {
+            records = DataFilterUtil.filterRecordsByName(store.getDeduplicatedTransactions(), subject);
+        }
+        if (records == null || records.isEmpty()) return;
+
+        // 对划/理财申赎取分析层唯一结果，不在评分链路重算
+        IncomeGapAnalyzer.Result gapResult = store.getIncomeGapResult();
+        InternalTransferAnalyzer.Result transfer = gapResult != null && gapResult.transfers != null
+                ? gapResult.transfers
+                : null;
         AnnualAlignmentAnalyzer.Result alignment =
                 AnnualAlignmentAnalyzer.analyze(subject, records, store.getTaxIncomeRecords());
+        assessment.setAlignment(alignment);
+        // 分析层无对划结果时不产出叙事，评分链路不再自行配对
+        if (transfer == null) return;
 
         // 剔除本人账户对划与理财申赎后的按年流入：判断性表述统一使用此口径
         Map<Integer, BigDecimal> netInByYear = new HashMap<>();
@@ -1431,89 +1800,24 @@ public class RiskEvaluator {
                 ? DataSourceStatus.collected("bank_flow", "银行流水", 0, flowCount)
                 : DataSourceStatus.notCollected("bank_flow", "银行流水", "未加载流水或全部被过滤"));
 
-        // 多源数据的总体状态：把各多源解析器的状态合并成一个，供“多源关联”因子措辞使用
-        DataSourceStatus multi = new DataSourceStatus("multi_source", "多源数据");
-        boolean multiMerged = false;
-        for (Map.Entry<String, DataSourceStatus> e : statuses.entrySet()) {
-            String key = e.getKey();
-            if ("bank_flow".equals(key) || "property".equals(key) || "vehicle".equals(key)) continue;
-            multi.merge(e.getValue());
-            multiMerged = true;
-        }
-        statuses.put("multi_source", multiMerged
-                ? multi
-                : DataSourceStatus.notCollected("multi_source", "多源数据", "未配置线索目录"));
         return statuses;
     }
     
     /**
-     * 执行风险评估（委托给 RiskAssessmentEngine）
+     * 执行风险评估（只依赖统计对象；因子增减不再改变方法签名）
      */
-    public RiskAssessment evaluate(int largeAmountCount, BigDecimal largeAmountTotal,
-                                   int splittingCount, int unusualTimeCount,
-                                   int cashAnomalyCount, BigDecimal cashAnomalyTotal,
-                                   int frequentCount,
-                                   int relationshipCount,
-                                   int highSuspicionCount, int intimateRelationCount,
-                                   long totalTransactionCount, BigDecimal totalAmount,
-                                   long originalTotalTransactionCount, BigDecimal originalTotalAmount,
-                                   int highRiskPathCount, int criticalRiskPathCount, int totalPathCount,
-                                   int propertyCount, int vehicleCount,
-                                   int collisionChainCount, int multiSourceEvidenceCount) {
-        return evaluate(largeAmountCount, largeAmountTotal, splittingCount, unusualTimeCount,
-                cashAnomalyCount, cashAnomalyTotal, frequentCount, relationshipCount,
-                highSuspicionCount, intimateRelationCount, totalTransactionCount, totalAmount,
-                originalTotalTransactionCount, originalTotalAmount, highRiskPathCount,
-                criticalRiskPathCount, totalPathCount, propertyCount, vehicleCount,
-                collisionChainCount, multiSourceEvidenceCount, null);
-    }
+    public RiskAssessment evaluate(ResultDrivenEvaluator.AnalysisStatistics statistics) {
+        if (statistics == null) {
+            statistics = new ResultDrivenEvaluator.AnalysisStatistics();
+        }
 
-    /**
-     * 执行风险评估（带数据源采集状态）
-     */
-    public RiskAssessment evaluate(int largeAmountCount, BigDecimal largeAmountTotal,
-                                   int splittingCount, int unusualTimeCount,
-                                   int cashAnomalyCount, BigDecimal cashAnomalyTotal,
-                                   int frequentCount,
-                                   int relationshipCount,
-                                   int highSuspicionCount, int intimateRelationCount,
-                                   long totalTransactionCount, BigDecimal totalAmount,
-                                   long originalTotalTransactionCount, BigDecimal originalTotalAmount,
-                                   int highRiskPathCount, int criticalRiskPathCount, int totalPathCount,
-                                   int propertyCount, int vehicleCount,
-                                   int collisionChainCount, int multiSourceEvidenceCount,
-                                   Map<String, DataSourceStatus> dataSourceStatuses) {
-        
-        ResultDrivenEvaluator.AnalysisStatistics statistics = new ResultDrivenEvaluator.AnalysisStatistics();
-        statistics.setLargeAmountCount(largeAmountCount);
-        statistics.setLargeAmountTotal(largeAmountTotal);
-        statistics.setSplittingCount(splittingCount);
-        statistics.setUnusualTimeCount(unusualTimeCount);
-        statistics.setCashAnomalyCount(cashAnomalyCount);
-        statistics.setCashAnomalyTotal(cashAnomalyTotal);
-        statistics.setFrequentCount(frequentCount);
-        statistics.setRelationshipCount(relationshipCount);
-        statistics.setHighSuspicionCount(highSuspicionCount);
-        statistics.setIntimateRelationCount(intimateRelationCount);
-        statistics.setTotalTransactionCount(totalTransactionCount);
-        statistics.setTotalAmount(totalAmount);
-        statistics.setOriginalTotalTransactionCount(originalTotalTransactionCount);
-        statistics.setOriginalTotalAmount(originalTotalAmount);
-        statistics.setHighRiskPathCount(highRiskPathCount);
-        statistics.setCriticalRiskPathCount(criticalRiskPathCount);
-        statistics.setTotalPathCount(totalPathCount);
-        statistics.setPropertyCount(propertyCount);
-        statistics.setVehicleCount(vehicleCount);
-        statistics.setCollisionChainCount(collisionChainCount);
-        statistics.setMultiSourceEvidenceCount(multiSourceEvidenceCount);
-        statistics.setDataSourceStatuses(dataSourceStatuses);
-        
         RiskEvaluationResult engineResult = engine.evaluate(statistics);
-        
+
         RiskAssessment assessment = new RiskAssessment();
         assessment.setScore(engineResult.getTotalScore());
         assessment.setLevel(engineResult.getRiskLevel());
-        
+        assessment.setBurstPeriods(statistics.getBurstPeriods());
+
         for (RiskFactorResult factorResult : engineResult.getFactorResults()) {
             int factorScore = factorResult.getScore();
             boolean hit = factorScore > 0;
@@ -1528,35 +1832,34 @@ public class RiskEvaluator {
                     severity,
                     generateSuggestion(factorResult.getFactorName(), factorResult.getDescription()),
                     factorScore,
-                    hit
+                    hit,
+                    factorResult.getMaxScore()
             ));
         }
-        
+
         assessment.setSummary(generateSummary(assessment));
-        
+
         return assessment;
     }
     
     private String generateSuggestion(String name, String description) {
         switch (name) {
-            case "大额交易":
-                return "重点关注大额交易的资金来源和去向";
-            case "拆分交易":
+            case "收入申报倍数":
+                return "核实工资、理财、互转之外的其他流入与申报收入的差额来源，判断是否存在未申报收入";
+            case "对手方集中度":
+                return "核查主要对手方的身份与业务背景，判断资金来源是否单一、是否存在通道特征";
+            case "资金形态异常":
+                return "重点核查资金爆发期内的快进快出、回流与整万金额，判断是否存在过账或对倒";
+            case "现金脱管":
+                return "重点调查大额存现、取现的资金来源和用途，核实是否存在资金体外循环";
+            case "拆分密度":
                 return "重点调查拆分交易的时间和金额规律，可能存在规避监管行为";
+            case "资金归集":
+                return "重点核查多笔来账汇入账户的实际控制人与转出去向，核实资金真实用途";
             case "非常规时间交易":
                 return "调查非常规时间交易的原因，可能存在异常行为";
-            case "现金交易异常":
-                return "重点调查现金交易的资金来源和用途，可能存在规避监管风险";
-            case "高频交易":
-                return "调查高频交易的原因和资金流向";
-            case "关系网络":
-                return "绘制关联人关系网络图，分析资金流向";
-            case "资金流向追踪":
-                return "重点调查高风险资金路径，核实资金真实用途";
             case "家庭资产":
                 return "核查房产和车辆资产来源，分析是否与收入匹配";
-            case "多源关联":
-                return "结合多源数据交叉验证，关注跨领域关联风险";
             default:
                 return "建议关注相关交易情况";
         }

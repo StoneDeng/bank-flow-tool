@@ -1354,7 +1354,8 @@ public class BankFlowUI extends JFrame implements AnalysisView {
                     store.getDeduplicatedData(),
                     store.getDeduplicatedTransactions(),
                     store.getMultiSourceRelationships(),
-                    store.getSubjectTransactions()
+                    store.getSubjectTransactions(),
+                    store.getIncomeGapResult()
             ));
 
             // 多个页签共享的取值（纯 getter，不含计算），先于各推送取好

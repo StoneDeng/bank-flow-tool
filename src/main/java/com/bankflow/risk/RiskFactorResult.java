@@ -6,6 +6,8 @@ public class RiskFactorResult {
     private String description;
     private RiskLevel level;
     private int count;
+    /** 该项满分（来自评估器 getMaxScore()），仅用于展示 */
+    private int maxScore;
 
     public RiskFactorResult(String factorName, int score, String description) {
         this.factorName = factorName;
@@ -36,4 +38,7 @@ public class RiskFactorResult {
 
     public int getCount() { return count; }
     public void setCount(int count) { this.count = count; }
+
+    public int getMaxScore() { return maxScore; }
+    public void setMaxScore(int maxScore) { this.maxScore = maxScore; }
 }

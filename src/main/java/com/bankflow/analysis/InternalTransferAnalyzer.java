@@ -1,6 +1,8 @@
 package com.bankflow.analysis;
 
 import com.bankflow.model.TransactionRecord;
+import com.bankflow.util.FamilyFlowClassifier;
+import com.bankflow.util.TransactionClassifier;
 
 import java.math.BigDecimal;
 import java.math.RoundingMode;
@@ -50,11 +52,7 @@ public final class InternalTransferAnalyzer {
     private static final String[] NON_INSURANCE_ORG_KEYWORDS = {
             "银行", "证券", "基金", "信托", "资管", "财富", "期货", "黄金", "支付"
     };
-    /** 理财/投资类（"保险"保留在关键词内，但仅当对手方不是保险机构时归理财） */
-    private static final String[] WEALTH_KEYWORDS = {
-            "理财", "基金", "证券", "保险", "信托", "资管", "资产管理", "财富", "期货", "黄金",
-            "申购", "赎回", "定投", "股票", "债券", "股权"
-    };
+
 
     private InternalTransferAnalyzer() {
     }
@@ -310,11 +308,29 @@ public final class InternalTransferAnalyzer {
      * @return 非 null；无数据时返回空结果
      */
     public static Result analyze(String subject, List<TransactionRecord> records) {
+        return analyze(subject, records, Collections.emptySet());
+    }
+
+    /**
+     * @param salaryCounterparties 已判定为工资/代发的对手方（清洗后）。
+     *                             理财判定统一走 {@link FamilyFlowClassifier#isWealthCounterparty}，
+     *                             工资对手方优先，避免工资里的「投资/理财」字样被吞进理财。
+     */
+    public static Result analyze(String subject, List<TransactionRecord> records,
+                                 Set<String> salaryCounterparties) {
         Result result = new Result(subject);
         if (records == null || records.isEmpty()) return result;
 
         matchPairs(records, result);
-        classifyWealth(records, result);
+        classifyWealth(records, result, salaryCounterparties);
+        return result;
+    }
+
+    /** 只做规则①配对：账户画像等只需要对划集合的调用方使用，不再重复判定理财/保险 */
+    public static Result analyzePairs(String subject, List<TransactionRecord> records) {
+        Result result = new Result(subject);
+        if (records == null || records.isEmpty()) return result;
+        matchPairs(records, result);
         return result;
     }
 
@@ -405,18 +421,22 @@ public final class InternalTransferAnalyzer {
 
     // ==================== 规则② 理财申赎 / 保险 ====================
 
-    private static void classifyWealth(List<TransactionRecord> records, Result result) {
+    private static void classifyWealth(List<TransactionRecord> records, Result result,
+                                       Set<String> salaryCounterparties) {
         for (TransactionRecord r : records) {
             if (r == null) continue;
             // 已被规则①判定为本人账户间划转的流水不再计入理财/保险，
             // 保证两个剔除集合互斥，避免同一笔在「对划 + 理财」里被减两次
             if (result.internalInflows.contains(r) || result.internalOutflows.contains(r)) continue;
             String cp = clean(r.counterparty);
-            if (cp.isEmpty() || !isOrganization(cp)) continue;
+            if (cp.isEmpty()) continue;
+            // 工资/代发对手方优先，与收支缺口的分类顺序一致
+            if (salaryCounterparties != null && salaryCounterparties.contains(cp)) continue;
 
             String text = cp + "|" + clean(r.summary) + "|" + clean(r.remark);
             boolean insurance = isInsuranceCounterparty(cp);
-            boolean wealth = containsAny(text, WEALTH_KEYWORDS);
+            // 理财唯一判定：FamilyFlowClassifier，不再维护第二套关键词
+            boolean wealth = FamilyFlowClassifier.isWealthCounterparty(cp);
             if (!insurance && !wealth) continue;
 
             boolean inflow = IncomeGapAnalyzer.isIncome(r);
@@ -450,8 +470,8 @@ public final class InternalTransferAnalyzer {
         return isOrganization(name);
     }
 
-    /** 保险机构：对手名含保险类词，且不含银行/证券/基金等更优先的机构类别词 */
-    private static boolean isInsuranceCounterparty(String name) {
+    /** 保险机构：对手名含保险类词，且不含银行/证券/基金等更优先的机构类别词。全案保险判定唯一出口 */
+    public static boolean isInsuranceCounterparty(String name) {
         return containsAny(name, INSURANCE_KEYWORDS) && !containsAny(name, NON_INSURANCE_ORG_KEYWORDS);
     }
 
@@ -462,9 +482,8 @@ public final class InternalTransferAnalyzer {
     }
 
     private static boolean isOutflow(TransactionRecord r) {
-        String dc = clean(r.debitCredit);
-        if (dc.isEmpty()) dc = clean(r.debitCreditClean);
-        return dc.contains("出") || dc.contains("借") || dc.contains("支") || dc.contains("付");
+        // 方向判定唯一出口：TransactionClassifier（与总流入/总流出同一口径）
+        return TransactionClassifier.isOutflow(r);
     }
 
     private static BigDecimal amountOf(TransactionRecord r) {
@@ -486,10 +505,9 @@ public final class InternalTransferAnalyzer {
         return false;
     }
 
-    /** 去所有空白（含全角空格、零宽字符），与 TransactionRecord 的清洗口径一致 */
+    /** 姓名/账号清洗唯一出口：全案归一化口径，不再各自写正则 */
     private static String clean(String s) {
-        if (s == null) return "";
-        return s.replaceAll("[\\s\\u3000\\u200B]", "").trim();
+        return com.bankflow.util.DataFilterUtil.normalizePersonName(s);
     }
 
     /** 金额格式（2 位小数，千分位） */

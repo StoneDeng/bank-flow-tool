@@ -3,6 +3,8 @@ package com.bankflow.analysis;
 import com.bankflow.config.ConfigUtils;
 import com.bankflow.model.TransactionRecord;
 import com.bankflow.util.BankFlowLogger;
+import com.bankflow.util.FamilyFlowClassifier;
+import com.bankflow.util.TransactionClassifier;
 
 import java.math.BigDecimal;
 import java.math.RoundingMode;
@@ -97,6 +99,74 @@ public class AccountProfileService {
         return profileSheet;
     }
 
+    /**
+     * 主体口径的资金集中度：本人全部对外流出中，前三大对手方合计占比与单一对手方最高占比（0-100）。
+     * <p>口径：只统计流出。分母为全部账户总支出（无交易对方、本人同名不计），
+     * 本人账户间对划与自有理财申赎只从「钱给了谁」的分子里剔除，不从分母剔除，
+     * 保证理财形态转换不会把集中度撑高。理财判定统一走 {@link FamilyFlowClassifier}。
+     * 供风险评分使用，一次算好写入 AnalysisResultStore，评分环节不再遍历流水。
+     */
+    public SubjectConcentration calculateSubjectConcentration(String subject, List<TransactionRecord> records) {
+        return calculateSubjectConcentration(subject, records, null);
+    }
+
+    /** @param transfer 分析层已算好的对划结果；传 null 时才自行配对（仅供独立调用） */
+    public SubjectConcentration calculateSubjectConcentration(String subject, List<TransactionRecord> records,
+                                                              InternalTransferAnalyzer.Result transfer) {
+        String subjectName = subject == null ? "" : subject.trim();
+        if (records == null || records.isEmpty() || subjectName.isEmpty()) {
+            return new SubjectConcentration(0, 0);
+        }
+
+        // 集中度只需要「本人对划」集合；理财剔除统一交给下面的 FamilyFlowClassifier
+        if (transfer == null) {
+            transfer = InternalTransferAnalyzer.analyzePairs(subjectName, records);
+        }
+        Map<String, BigDecimal> outflowByCounterparty = new LinkedHashMap<>();
+        BigDecimal totalOutflow = BigDecimal.ZERO;
+
+        for (TransactionRecord record : records) {
+            if (record == null || !TransactionClassifier.isOutflow(record)) continue;
+            if (transfer.internalOutflowSet().contains(record)) continue;
+            String counterparty = record.counterpartyClean != null && !record.counterpartyClean.isEmpty()
+                    ? record.counterpartyClean.trim()
+                    : (record.counterparty != null ? record.counterparty.trim() : "");
+            if (counterparty.isEmpty() || "-".equals(counterparty) || counterparty.contains(subjectName)) continue;
+            BigDecimal amount = record.amount != null ? record.amount.abs() : BigDecimal.ZERO;
+            if (amount.signum() <= 0) continue;
+            // 分母仍是全部账户总支出；自有理财只从「钱给了谁」里剔除，不从分母剔除
+            totalOutflow = totalOutflow.add(amount);
+            if (FamilyFlowClassifier.isInvestmentCounterparty(counterparty)) continue;
+            outflowByCounterparty.merge(counterparty, amount, BigDecimal::add);
+        }
+        if (totalOutflow.signum() <= 0) {
+            return new SubjectConcentration(0, 0);
+        }
+
+        List<BigDecimal> amounts = new ArrayList<>(outflowByCounterparty.values());
+        amounts.sort(Comparator.reverseOrder());
+        BigDecimal top1 = amounts.get(0);
+        BigDecimal top3 = BigDecimal.ZERO;
+        for (int i = 0; i < Math.min(3, amounts.size()); i++) {
+            top3 = top3.add(amounts.get(i));
+        }
+        BigDecimal hundred = BigDecimal.valueOf(100);
+        return new SubjectConcentration(
+                top3.multiply(hundred).divide(totalOutflow, 2, RoundingMode.HALF_UP).doubleValue(),
+                top1.multiply(hundred).divide(totalOutflow, 2, RoundingMode.HALF_UP).doubleValue());
+    }
+
+    /** 主体口径资金集中度结果（百分数 0-100） */
+    public static final class SubjectConcentration {
+        public final double top3Rate;
+        public final double top1Rate;
+
+        SubjectConcentration(double top3Rate, double top1Rate) {
+            this.top3Rate = top3Rate;
+            this.top1Rate = top1Rate;
+        }
+    }
+
     /** 由强类型记录生成单个账户画像行（指标口径与 generateRow 完全一致） */
     private List<String> generateRowFromRecords(String targetName, String account,
                                                 List<TransactionRecord> accountRecords, int index) {
@@ -131,7 +201,6 @@ public class AccountProfileService {
                 if (amount.abs().compareTo(maxAmount) > 0) maxAmount = amount.abs();
                 if (amount.abs().compareTo(largeAmountThreshold) > 0) largeAmountCount++;
 
-                String debitCredit = record.debitCredit != null ? record.debitCredit.trim() : "";
                 LocalDateTime time = record.time;
 
                 if (time != null) {
@@ -140,10 +209,11 @@ public class AccountProfileService {
                     activeDateSet.add(time.toLocalDate());
                 }
 
-                if (debitCredit.contains("进") || debitCredit.contains("收入")) {
+                // 方向判定唯一出口：TransactionClassifier
+                if (TransactionClassifier.isInflow(record)) {
                     totalIncome = totalIncome.add(amount.abs());
                     if (time != null) { incomeTimes.add(time); incomeAmounts.add(amount.abs()); }
-                } else if (debitCredit.contains("出") || debitCredit.contains("支出")) {
+                } else if (TransactionClassifier.isOutflow(record)) {
                     totalExpense = totalExpense.add(amount.abs());
                     if (time != null) { expenseTimes.add(time); expenseAmounts.add(amount.abs()); }
                 }

@@ -12,9 +12,11 @@ import com.bankflow.model.PropertyRecord;
 import com.bankflow.model.RelationshipInfo;
 import com.bankflow.model.VehicleRecord;
 import com.bankflow.analysis.AddressAnalyzer;
+import com.bankflow.analysis.IncomeGapAnalyzer;
 import com.bankflow.risk.RiskEvaluator;
 import com.bankflow.ui.UIConstants;
 import com.bankflow.ui.theme.AppIcons;
+import com.bankflow.util.FamilyFlowClassifier;
 
 import javax.swing.*;
 import java.util.function.Consumer;
@@ -42,6 +44,8 @@ public class VisualizationPanel extends JPanel {
     /** 第3个顶层页签当前是否为企业版（人物画像 ↔ 企业画像 整组替换） */
     private boolean companyTabActive = false;
     private static final int PROFILE_TAB_INDEX = 2;
+    /** 顶层页签「关联人员分析」索引：概览「去向」依据的落点 */
+    private static final int RELATED_TAB_INDEX = 3;
     /** 顶层页签「综合概览」索引：跨面板双击穿透跳转后的统一落点 */
     private static final int OVERVIEW_TAB_INDEX = 0;
 
@@ -84,6 +88,8 @@ public class VisualizationPanel extends JPanel {
     // 当前主体自身流水：由 AnalysisResultStore.loadPersonAnalysis 统一过滤维护，
     // 经 updateCharts 传入；禁止用全量流水（pendingTransactions/preloadSummaryFlow 数据）代替
     private List<com.bankflow.model.TransactionRecord> pendingSubjectTransactions;
+    /** 分析层唯一的收支缺口结果（含对划、理财、保险、五桶拆分），概览/画像只读 */
+    private com.bankflow.analysis.IncomeGapAnalyzer.Result pendingIncomeGapResult;
 
     // 人企任职索引（全量分析完成后一次性推送，切换主体时按名称查表）
     private Map<String, List<com.bankflow.model.CompanyAffiliation>> affiliationByPerson;
@@ -313,6 +319,7 @@ public class VisualizationPanel extends JPanel {
         pendingTransactions = null;
         pendingGlobalTransactions = null;
         pendingSubjectTransactions = null;
+        pendingIncomeGapResult = null;
         pendingHeaders = null;
         setEmptyState(true);
     }
@@ -338,7 +345,8 @@ public class VisualizationPanel extends JPanel {
             List<List<String>> rawData,
             List<com.bankflow.model.TransactionRecord> transactions,
             List<RelationshipInfo> multiSourceRelationships,
-            List<com.bankflow.model.TransactionRecord> subjectTransactions
+            List<com.bankflow.model.TransactionRecord> subjectTransactions,
+            com.bankflow.analysis.IncomeGapAnalyzer.Result incomeGapResult
     ) {
         // 存储所有数据用于延迟刷新
         pendingTotalIncome = totalIncome; pendingTotalExpense = totalExpense;
@@ -362,6 +370,7 @@ public class VisualizationPanel extends JPanel {
         pendingRawData = rawData;
         pendingTransactions = transactions;
         pendingSubjectTransactions = subjectTransactions;
+        pendingIncomeGapResult = incomeGapResult;
         pendingMultiSourceRelationships = multiSourceRelationships;
         // 交叉对照数据源：关联人右键「与目标人员交叉对照」使用全量流水（双腿）
         relatedPersonAnalysisTab.setCrossAnalysisData(transactions);
@@ -431,16 +440,8 @@ public class VisualizationPanel extends JPanel {
                     overviewTab.setMultiSourceRelationships(pendingMultiSourceRelationships);
                 }
                 overviewTab.setTargetPerson(pendingTargetPerson);
-                // 卡片口径小字与弹窗首屏同源：用当前主体流水现算本人账户间划转与理财申赎
-                if (pendingTargetPerson != null && pendingSubjectTransactions != null
-                        && !pendingSubjectTransactions.isEmpty()) {
-                    InternalTransferAnalyzer.Result transfer =
-                            InternalTransferAnalyzer.analyze(pendingTargetPerson, pendingSubjectTransactions);
-                    overviewTab.setTransferDeduction(transfer.pairInflowTotal(0), transfer.wealthInflowTotal(0),
-                            transfer.pairOutflowTotal(0), transfer.wealthOutflowTotal(0));
-                } else {
-                    overviewTab.setTransferDeduction(null, null, null, null);
-                }
+                // 概览只读分析层结果，卡片口径小字与结论、评分同源
+                overviewTab.setIncomeGapResult(pendingIncomeGapResult);
                 overviewTab.updateOverview(pendingTotalIncome, pendingTotalExpense, pendingTransactionCount,
                         pendingLargeAmountCount, pendingAnomalyCount, pendingHighRiskCount,
                         pendingConcentrationRate, pendingRiskAssessment,
@@ -547,6 +548,8 @@ public class VisualizationPanel extends JPanel {
                 (System.nanoTime() - resumeT0) / 1_000_000,
                 "target=" + pendingTargetPerson + " anomalies="
                         + (pendingAnomalyTransactions == null ? 0 : pendingAnomalyTransactions.size()));
+        // 收支缺口目标主体直接复用分析层结果，页签不再重算
+        familyAssetTab.setAuthoritativeGap(pendingTargetPerson, pendingIncomeGapResult);
         // 页签重新激活时同步收支缺口的分析主体（=左侧目标人员）
         familyAssetTab.setAnalysisSubject(pendingTargetPerson);
     }

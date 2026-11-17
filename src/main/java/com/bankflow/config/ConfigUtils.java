@@ -146,18 +146,45 @@ public class ConfigUtils {
             }
         }
         
-        // 4. 验证 9 维评估器权重不越界（权重合计由 RiskAssessmentEngine 归一化）
-        for (String key : Arrays.asList(
-                AppConfig.RISK_EVAL_LARGE_AMOUNT,
-                AppConfig.RISK_EVAL_SPLITTING,
-                AppConfig.RISK_EVAL_UNUSUAL_TIME,
+        // 4. 验证 8 维评估器权重不越界（满分=权重，合计必须为 100）
+        String[] weightKeys = {
+                AppConfig.RISK_EVAL_INCOME_DECLARATION,
+                AppConfig.RISK_EVAL_COUNTERPARTY_CONCENTRATION,
+                AppConfig.RISK_EVAL_FUND_PATTERN,
                 AppConfig.RISK_EVAL_CASH,
-                AppConfig.RISK_EVAL_FREQUENT,
-                AppConfig.RISK_EVAL_RELATIONSHIP,
-                AppConfig.RISK_EVAL_FUND_FLOW,
-                AppConfig.RISK_EVAL_FAMILY_ASSET,
-                AppConfig.RISK_EVAL_MULTI_SOURCE)) {
-            validateNumericConfig(warnings, key, 0, 100);
+                AppConfig.RISK_EVAL_SPLITTING,
+                AppConfig.RISK_EVAL_FUND_AGGREGATION,
+                AppConfig.RISK_EVAL_UNUSUAL_TIME,
+                AppConfig.RISK_EVAL_FAMILY_ASSET
+        };
+        int[] weightDefaults = {
+                AppConfig.RISK_EVAL_INCOME_DECLARATION_DEFAULT,
+                AppConfig.RISK_EVAL_COUNTERPARTY_CONCENTRATION_DEFAULT,
+                AppConfig.RISK_EVAL_FUND_PATTERN_DEFAULT,
+                AppConfig.RISK_EVAL_CASH_DEFAULT,
+                AppConfig.RISK_EVAL_SPLITTING_DEFAULT,
+                AppConfig.RISK_EVAL_FUND_AGGREGATION_DEFAULT,
+                AppConfig.RISK_EVAL_UNUSUAL_TIME_DEFAULT,
+                AppConfig.RISK_EVAL_FAMILY_ASSET_DEFAULT
+        };
+        String[] weightLabels = {
+                "收入申报倍数", "对手方集中度", "资金形态异常", "现金脱管", "拆分密度",
+                "资金归集", "非常规时间交易", "家庭资产"
+        };
+        int totalWeight = 0;
+        StringBuilder weightDetail = new StringBuilder();
+        for (int i = 0; i < weightKeys.length; i++) {
+            validateNumericConfig(warnings, weightKeys[i], 0, 100);
+            int weight = getRiskEvaluatorWeight(weightKeys[i], weightDefaults[i]);
+            totalWeight += weight;
+            if (i > 0) weightDetail.append("、");
+            weightDetail.append(weightLabels[i]).append("=").append(weight);
+        }
+        // 权重合计不为 100 时评分不可比，启动即显著报错，避免只告警后静默截断
+        if (totalWeight != 100) {
+            logger.error("[配置验证] 风险评分权重合计=" + totalWeight + "，必须为 100（"
+                    + weightDetail + "）。请修正 application.properties，"
+                    + "否则各项满分与总分口径失真，超出 100 的部分会被截断。");
         }
 
         // 输出警告
@@ -226,12 +253,16 @@ public class ConfigUtils {
             oldValue = props.getProperty(k);
             props.setProperty(k, v);
 
-            // 2. 原子写入运行目录的配置文件
-            saveProperties();
+            // 2. 以磁盘当前内容为基底写入，只覆盖本次修改的键。
+            //    若直接写回内存全量配置，启动后手工修改过的权重等配置会被内存旧值冲掉。
+            Properties onDisk = loadPropertiesFromFile();
+            onDisk.setProperty(k, v);
+            ensureRequiredDefaults(onDisk);
+            writePropertiesAtomically(onDisk);
 
             // 本进程自己写入的变更不需要热加载再处理一遍
             lastModifiedTime = new File(CONFIG_FILE_PATH).lastModified();
-            logger.debug("已保存配置：" + k + "=" + v);
+            logger.debug("已保存配置：" + k + "=" + v + "（仅覆盖该键，磁盘其他配置保持不变）");
         }
 
         // 3. 通知监听器（锁外回调，避免监听器内部再读写配置造成阻塞）
@@ -239,43 +270,73 @@ public class ConfigUtils {
     }
 
     /**
+     * 读取磁盘上的配置文件当前内容（不以内存配置为准）。
+     * 文件不存在时以 resources 默认配置为基底；读取失败则抛异常，避免用不完整内容覆盖原文件。
+     */
+    private static Properties loadPropertiesFromFile() throws IOException {
+        Properties fresh = new Properties();
+        File configFile = new File(CONFIG_FILE_PATH);
+        if (configFile.exists() && configFile.isFile()) {
+            try (BufferedReader reader = new BufferedReader(
+                    new InputStreamReader(new FileInputStream(configFile), CONFIG_FILE_ENCODING))) {
+                fresh.load(reader);
+            }
+            return fresh;
+        }
+
+        InputStream cp = ConfigUtils.class.getClassLoader().getResourceAsStream(CONFIG_FILE_PATH);
+        if (cp != null) {
+            try (BufferedReader reader = new BufferedReader(
+                    new InputStreamReader(cp, CONFIG_FILE_ENCODING))) {
+                fresh.load(reader);
+            }
+        }
+        return fresh;
+    }
+
+    /**
+     * 保存前补回必需键：target.headers 从未被 UI 设置过时可能不在文件里，
+     * 但银行专用解析器（CCB/ICBC/CMB/BOB/ABC）依赖它来决定输出列数，
+     * 一旦缺失会静默退回到 LoadNameTask 的 6 列回退表头，导致汇总流水只剩几列。
+     */
+    private static void ensureRequiredDefaults(Properties target) {
+        if (target.containsKey(AppConfig.TARGET_HEADERS)) {
+            return;
+        }
+        InputStream cp = ConfigUtils.class.getClassLoader().getResourceAsStream(CONFIG_FILE_PATH);
+        if (cp == null) {
+            return;
+        }
+        Properties defaults = new Properties();
+        try (BufferedReader r = new BufferedReader(new InputStreamReader(cp, CONFIG_FILE_ENCODING))) {
+            defaults.load(r);
+        } catch (IOException e) {
+            logger.warn("读取默认配置失败，跳过 target.headers 补回：" + e.getMessage());
+            return;
+        }
+        String defaultsValue = defaults.getProperty(AppConfig.TARGET_HEADERS);
+        if (defaultsValue != null && !defaultsValue.trim().isEmpty()) {
+            target.setProperty(AppConfig.TARGET_HEADERS, defaultsValue);
+            logger.info("保存配置前自动补回默认 target.headers");
+        }
+    }
+
+    /**
      * 原子保存配置：先写临时文件，再一次性替换正式文件。
      * 直接截断写入时，一旦写入中途失败或与热加载线程并发，配置会被写坏或读成半截。
      */
-    private static void saveProperties() throws IOException {
+    private static void writePropertiesAtomically(Properties data) throws IOException {
         File configFile = new File(CONFIG_FILE_PATH);
         File dir = configFile.getAbsoluteFile().getParentFile();
         if (dir != null && !dir.exists() && !dir.mkdirs()) {
             throw new IOException("无法创建配置目录：" + dir);
         }
 
-        // 保存前补回硬编码必需键：target.headers 从未被 UI 设置过就不会出现在 props 里，
-        // 但银行专用解析器（CCB/ICBC/CMB/BOB/ABC）依赖它来决定输出列数，
-        // 一旦缺失会静默退回到 LoadNameTask 的 6 列回退表头，导致汇总流水只剩几列。
-        synchronized (CONFIG_LOCK) {
-            if (!props.containsKey(AppConfig.TARGET_HEADERS)) {
-                InputStream cp = ConfigUtils.class.getClassLoader()
-                        .getResourceAsStream(CONFIG_FILE_PATH);
-                if (cp != null) {
-                    Properties defaults = new Properties();
-                    try (BufferedReader r = new BufferedReader(
-                            new InputStreamReader(cp, CONFIG_FILE_ENCODING))) {
-                        defaults.load(r);
-                    }
-                    String defaultsValue = defaults.getProperty(AppConfig.TARGET_HEADERS);
-                    if (defaultsValue != null && !defaultsValue.trim().isEmpty()) {
-                        props.setProperty(AppConfig.TARGET_HEADERS, defaultsValue);
-                        logger.info("保存配置前自动补回默认 target.headers");
-                    }
-                }
-            }
-        }
-
         File tmpFile = new File(dir, configFile.getName() + ".tmp");
         try (FileOutputStream fos = new FileOutputStream(tmpFile);
              OutputStreamWriter osw = new OutputStreamWriter(fos, CONFIG_FILE_ENCODING);
              BufferedWriter writer = new BufferedWriter(osw)) {
-            props.store(writer, "Updated by BankFlowUI at " + new Date());
+            data.store(writer, "Updated by BankFlowUI at " + new Date());
         }
 
         try {
@@ -669,7 +730,7 @@ public class ConfigUtils {
 
     /**
      * 读取风险评估器权重（0-100），非法值回退默认权重。
-     * 9 个评估器的权重统一由 application.properties 的 risk.evaluator.* 配置，
+     * 8 个评估器的权重统一由 application.properties 的 risk.evaluator.* 配置，
      * 不再在评估器构造函数中散落硬编码。
      */
     public static int getRiskEvaluatorWeight(String key, int defaultWeight) {

@@ -2,6 +2,7 @@ package com.bankflow.analysis;
 
 import com.bankflow.model.AnalysisResultStore;
 import com.bankflow.model.TransactionRecord;
+import com.bankflow.risk.ResultDrivenEvaluator;
 import com.bankflow.risk.RiskEvaluator;
 import com.bankflow.util.BankFlowLogger;
 import com.bankflow.util.DataFilterUtil;
@@ -33,6 +34,27 @@ public class StatisticsCalculator {
     }
 
     /**
+     * 收支缺口每人只算一次并落入 store，评分侧只读结果，避免另起一套口径。
+     * 工资/理财对手方判定与家庭资产页共用同一分类工具。
+     */
+    private void computeIncomeGapOnce(String targetPerson, List<TransactionRecord> personAll) {
+        try {
+            com.bankflow.util.FamilyFlowClassifier.Result classified =
+                    com.bankflow.util.FamilyFlowClassifier.classify(personAll);
+            IncomeGapAnalyzer.Result gap = IncomeGapAnalyzer.analyze(
+                    targetPerson, personAll,
+                    classified.salaryCpFlows, classified.investCpFlows,
+                    resultStore.getTaxIncomeRecords(),
+                    resultStore.getPropertyRecords(),
+                    resultStore.getVehicleRecords());
+            resultStore.setIncomeGapResult(gap);
+        } catch (Exception e) {
+            log.warn("收支缺口计算失败，收入申报评分按无数据计 0 分：" + e.getMessage());
+            resultStore.setIncomeGapResult(null);
+        }
+    }
+
+    /**
      * 执行统计计算与风险评估（强类型记录入口，优先使用）。
      */
     public void calculateFromRecords(List<TransactionRecord> allRecords, String targetPerson,
@@ -61,6 +83,9 @@ public class StatisticsCalculator {
         resultStore.setTargetPerson(targetPerson);
         resultStore.setSubjectTransactions(personAll);
 
+        // 收支缺口只算一次并落入 store；收入申报评分直接读该结果，不再另算口径
+        computeIncomeGapOnce(targetPerson, personAll);
+
         BigDecimal totalIncome = BigDecimal.ZERO;
         BigDecimal totalExpense = BigDecimal.ZERO;
         BigDecimal totalAmount = BigDecimal.ZERO;
@@ -87,8 +112,9 @@ public class StatisticsCalculator {
         resultStore.setOriginalTotalTransactionAmount(totalAmount);
         resultStore.setOriginalTotalTransactionCount(transactionCount);
 
-        calculateAnomalyStatisticsAndRisk();
+        // 先算画像/收支/集中度并写入 store，再评分，避免评分读到空值或上一个人的数据
         calculateAccountProfileAndTimeDimension(targetPerson, personAll, incomeTopN, expenseTopN, targetRelated);
+        calculateAnomalyStatisticsAndRisk();
     }
 
     /** 异常分类统计 + 风险评估（两种入口共用） */
@@ -179,7 +205,9 @@ public class StatisticsCalculator {
         resultStore.setTotalPathCount(fundPaths.size());
 
         RiskEvaluator evaluator = new RiskEvaluator();
-        RiskEvaluator.RiskAssessment riskAssessment = evaluator.evaluate(resultStore);
+        ResultDrivenEvaluator.AnalysisStatistics statistics = evaluator.buildStatistics(resultStore);
+        RiskEvaluator.RiskAssessment riskAssessment = evaluator.evaluate(statistics);
+        evaluator.buildNarrative(resultStore, statistics.getPropertyCount(), riskAssessment);
         resultStore.setRiskAssessment(riskAssessment);
     }
 
@@ -199,6 +227,14 @@ public class StatisticsCalculator {
         resultStore.setAccountProfileCombinedSheet(accountProfileSheet);
         resultStore.setAccountProfileSheet(accountProfileSheet);
         log.info("账户画像分析完成，共 " + Math.max(0, accountProfileSheet.size() - 6) + " 个账户");
+
+        // 主体口径集中度：一次算好写入 store，风险评分只读结果，不重复遍历流水
+        IncomeGapAnalyzer.Result gapResult = resultStore.getIncomeGapResult();
+        AccountProfileService.SubjectConcentration concentration =
+                analysisEngine.getAccountProfileService().calculateSubjectConcentration(
+                        targetPerson, personAll, gapResult != null ? gapResult.transfers : null);
+        resultStore.setConcentrationRate(concentration.top3Rate);
+        resultStore.setTop1CounterpartyRate(concentration.top1Rate);
 
         // 时间维度分析（保留自转账进/出双腿）
         resultStore.setTimeDimensionSheet(generateTimeDimensionSheetFromRecords(targetPerson, personAll));

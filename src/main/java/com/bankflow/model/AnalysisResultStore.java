@@ -101,6 +101,8 @@ public class AnalysisResultStore {
     private Map<String, Integer> anomalyTypeCountMap = new LinkedHashMap<>();
     
     private RiskAssessment riskAssessment;
+    /** 收支缺口分析结果（评分侧只读，由分析流程统一计算一次后落入此处） */
+    private com.bankflow.analysis.IncomeGapAnalyzer.Result incomeGapResult;
     
     private int highRiskPathCount = 0;
     private int criticalRiskPathCount = 0;
@@ -120,6 +122,8 @@ public class AnalysisResultStore {
     
     private int relatedAccountCount = 0;
     private double concentrationRate = 0.0;
+    /** 单一对手方最高占比（百分数 0-100），与 concentrationRate 同一主体口径 */
+    private double top1CounterpartyRate = 0.0;
     
     // ======== 按人缓存的分析结果（用于点击切换） ========
     public static class PersonAnalysis {
@@ -164,6 +168,9 @@ public class AnalysisResultStore {
         private int relatedAccountCount;
         private double concentrationRate;
         private int circularPathCount;
+
+        /** 本人收支缺口结果（分析层唯一结果，随人员切换一并还原，界面/评分只读） */
+        private com.bankflow.analysis.IncomeGapAnalyzer.Result incomeGapResult;
         
         public PersonAnalysis() {
             this.anomalyTypeCountMap = new LinkedHashMap<>();
@@ -223,6 +230,10 @@ public class AnalysisResultStore {
         public void setConcentrationRate(double concentrationRate) { this.concentrationRate = concentrationRate; }
         public int getCircularPathCount() { return circularPathCount; }
         public void setCircularPathCount(int circularPathCount) { this.circularPathCount = circularPathCount; }
+        public com.bankflow.analysis.IncomeGapAnalyzer.Result getIncomeGapResult() { return incomeGapResult; }
+        public void setIncomeGapResult(com.bankflow.analysis.IncomeGapAnalyzer.Result incomeGapResult) {
+            this.incomeGapResult = incomeGapResult;
+        }
     }
     
     private Map<String, PersonAnalysis> personAnalysisMap = new LinkedHashMap<>();
@@ -238,6 +249,7 @@ public class AnalysisResultStore {
         analysisTime = null;
         totalIncome = BigDecimal.ZERO;
         totalExpense = BigDecimal.ZERO;
+        incomeGapResult = null;
         totalTransactionAmount = BigDecimal.ZERO;
         totalTransactionCount = 0;
         originalTotalTransactionAmount = BigDecimal.ZERO;
@@ -282,6 +294,7 @@ public class AnalysisResultStore {
         withdrawAnomalyTotal = BigDecimal.ZERO;
         relatedAccountCount = 0;
         concentrationRate = 0.0;
+        top1CounterpartyRate = 0.0;
         propertyRecords.clear();
         vehicleRecords.clear();
         taxIncomeRecords.clear();
@@ -842,6 +855,14 @@ public class AnalysisResultStore {
     public synchronized void setRiskAssessment(RiskAssessment riskAssessment) {
         this.riskAssessment = riskAssessment;
     }
+
+    public synchronized com.bankflow.analysis.IncomeGapAnalyzer.Result getIncomeGapResult() {
+        return incomeGapResult;
+    }
+
+    public synchronized void setIncomeGapResult(com.bankflow.analysis.IncomeGapAnalyzer.Result incomeGapResult) {
+        this.incomeGapResult = incomeGapResult;
+    }
     
     public synchronized int getHighRiskPathCount() {
         return highRiskPathCount;
@@ -962,6 +983,14 @@ public class AnalysisResultStore {
     public synchronized void setConcentrationRate(double concentrationRate) {
         this.concentrationRate = concentrationRate;
     }
+
+    public synchronized double getTop1CounterpartyRate() {
+        return top1CounterpartyRate;
+    }
+
+    public synchronized void setTop1CounterpartyRate(double top1CounterpartyRate) {
+        this.top1CounterpartyRate = top1CounterpartyRate;
+    }
     
     public synchronized Map<String, PersonAnalysis> getPersonAnalysisMap() {
         return personAnalysisMap;
@@ -992,6 +1021,8 @@ public class AnalysisResultStore {
         this.withdrawAnomalyTotal = pa.getWithdrawAnomalyTotal();
         this.totalIncome = pa.getTotalIncome();
         this.totalExpense = pa.getTotalExpense();
+        // 收支缺口随人员还原：否则切换主体后仍沿用上一人的结果，概览卡片小字会读错
+        this.incomeGapResult = pa.getIncomeGapResult();
         this.totalTransactionAmount = pa.getTotalTransactionAmount();
         this.totalTransactionCount = pa.getTotalTransactionCount();
         this.incomeStatsMap = pa.getIncomeStatsMap() != null ? new LinkedHashMap<>(pa.getIncomeStatsMap()) : new LinkedHashMap<>();

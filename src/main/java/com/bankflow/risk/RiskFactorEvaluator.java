@@ -10,18 +10,19 @@ public abstract class RiskFactorEvaluator {
     protected static final BankFlowLogger log = BankFlowLogger.getLogger(RiskFactorEvaluator.class);
 
     protected String name;
-    protected int maxScore;
     protected int weight;
 
-    public RiskFactorEvaluator(String name, int maxScore, int weight) {
+    public RiskFactorEvaluator(String name, int weight) {
         this.name = name;
-        this.maxScore = maxScore;
         this.weight = weight;
     }
 
     public abstract RiskFactorResult evaluate(List<List<String>> data, String targetPerson);
 
     public String getName() { return name; }
-    public int getMaxScore() { return maxScore; }
+
+    /** 满分唯一来源：配置权重（maxScore ≡ weight），不再单独保存满分常量 */
+    public int getMaxScore() { return weight; }
+
     public int getWeight() { return weight; }
 }

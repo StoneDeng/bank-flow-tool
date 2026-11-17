@@ -8,6 +8,7 @@ import com.bankflow.model.TaxIncomeRecord;
 import com.bankflow.model.VehicleRecord;
 import com.bankflow.model.TransactionRecord;
 import com.bankflow.analysis.AddressAnalyzer;
+import com.bankflow.analysis.IncomeGapAnalyzer;
 import com.bankflow.ui.UIConstants;
 import com.bankflow.util.SalaryDetector;
 
@@ -282,6 +283,17 @@ public class FamilyAssetTab extends JPanel {
             int firstMemberIdx = subjects.size();
             familyPersonList.setSelectionInterval(0, Math.max(0, firstMemberIdx - 1));
         }
+    }
+
+    /** 分析层唯一结果（store）：目标主体直接复用，页签不再自行分析 */
+    public void setAuthoritativeGap(String person, IncomeGapAnalyzer.Result result) {
+        // 主体与结果不一致时丢弃，避免把其他人的结果当成当前主体
+        if (result != null && result.person != null && person != null
+                && !com.bankflow.util.DataFilterUtil.normalizePersonName(person)
+                        .equals(com.bankflow.util.DataFilterUtil.normalizePersonName(result.person))) {
+            result = null;
+        }
+        if (incomeGapPanel != null) incomeGapPanel.setAuthoritativeResult(person, result);
     }
 
     /** 左侧目标人员切换时同步收支缺口的分析主体（该页签始终分析左侧目标人员） */
@@ -619,8 +631,7 @@ public class FamilyAssetTab extends JPanel {
                     if (counterparty.isEmpty()) continue;
                     BigDecimal amount = record.amount;
                     if (amount == null || amount.compareTo(BigDecimal.ZERO) == 0) continue;
-                    String dc = record.debitCredit != null ? record.debitCredit.trim() : "";
-                    boolean isIncome = dc.contains("进") || dc.contains("贷") || dc.contains("收");
+                    boolean isIncome = com.bankflow.util.TransactionClassifier.isInflow(record);
                     BigDecimal[] flow = personCpAmount
                             .computeIfAbsent(person, k -> new LinkedHashMap<>())
                             .computeIfAbsent(counterparty, k -> new BigDecimal[]{BigDecimal.ZERO, BigDecimal.ZERO, BigDecimal.ZERO});
@@ -722,21 +733,9 @@ public class FamilyAssetTab extends JPanel {
         return raw == null ? "" : NAME_WS.matcher(raw).replaceAll("");
     }
 
-    /** 投资理财类对手方判定（唯一来源，收支缺口复用本判定的结果；含原缺口侧关键词并集） */
+    /** 投资理财类对手方判定：统一委托 FamilyFlowClassifier，收支缺口复用同一判定 */
     private static boolean isInvestmentCounterparty(String counterparty) {
-        return counterparty.contains("证券") || counterparty.contains("基金") || counterparty.contains("理财")
-                || counterparty.contains("信托") || counterparty.contains("投资") || counterparty.contains("资管")
-                || counterparty.contains("资产管理") || counterparty.contains("期货") || counterparty.contains("股权")
-                || counterparty.contains("申购") || counterparty.contains("赎回")
-                || counterparty.contains("保险") || counterparty.contains("人寿") || counterparty.contains("财险")
-                || counterparty.contains("寿险") || counterparty.contains("年金") || counterparty.contains("股票")
-                || counterparty.contains("债券")
-                // 产品名不含"理财/基金"字样但确属理财申购赎回（建行乾元系列、财富系列、存款类）
-                || counterparty.contains("乾元") || counterparty.contains("日鑫月溢")
-                || counterparty.contains("日新月异") || counterparty.contains("建行财富")
-                || counterparty.contains("大额存单") || counterparty.contains("结构性存款")
-                || counterparty.contains("国债") || counterparty.contains("贵金属")
-                || counterparty.contains("积存金");
+        return com.bankflow.util.FamilyFlowClassifier.isInvestmentCounterparty(counterparty);
     }
 
     /** 家庭成员集合：本人 + 房产/车辆持有人 + 家庭关系对象（去空） */

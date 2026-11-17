@@ -349,36 +349,33 @@ public final class AppConfig {
     public static final double BURST_RATIO_DANGER = 0.6;
     public static final double BURST_RATIO_WARN = 0.3;
 
-    // ==================== 风险评估器权重（9 维，合计 100） ====================
+    // ==================== 风险评估器权重（8 维，合计 100） ====================
     // 权重由 application.properties 读取，默认值与此处保持一致；
-    // 评估器得分先按 得分 × 权重 ÷ 满分 折算，再按总权重归一化到 100 分。
+    // 每个评估器的满分严格等于权重，加权分直接相加即为最终分，不再归一化。
 
-    public static final String RISK_EVAL_LARGE_AMOUNT = "risk.evaluator.large.amount.weight";
-    public static final int RISK_EVAL_LARGE_AMOUNT_DEFAULT = 19;
+    public static final String RISK_EVAL_INCOME_DECLARATION = "risk.evaluator.income.declaration.weight";
+    public static final int RISK_EVAL_INCOME_DECLARATION_DEFAULT = 13;
 
-    public static final String RISK_EVAL_SPLITTING = "risk.evaluator.splitting.weight";
-    public static final int RISK_EVAL_SPLITTING_DEFAULT = 16;
+    public static final String RISK_EVAL_COUNTERPARTY_CONCENTRATION = "risk.evaluator.counterparty.concentration.weight";
+    public static final int RISK_EVAL_COUNTERPARTY_CONCENTRATION_DEFAULT = 20;
 
-    public static final String RISK_EVAL_UNUSUAL_TIME = "risk.evaluator.unusual.time.weight";
-    public static final int RISK_EVAL_UNUSUAL_TIME_DEFAULT = 9;
+    public static final String RISK_EVAL_FUND_PATTERN = "risk.evaluator.fund.pattern.weight";
+    public static final int RISK_EVAL_FUND_PATTERN_DEFAULT = 16;
 
     public static final String RISK_EVAL_CASH = "risk.evaluator.cash.weight";
     public static final int RISK_EVAL_CASH_DEFAULT = 16;
 
-    public static final String RISK_EVAL_FREQUENT = "risk.evaluator.frequent.weight";
-    public static final int RISK_EVAL_FREQUENT_DEFAULT = 6;
+    public static final String RISK_EVAL_SPLITTING = "risk.evaluator.splitting.weight";
+    public static final int RISK_EVAL_SPLITTING_DEFAULT = 13;
 
-    public static final String RISK_EVAL_RELATIONSHIP = "risk.evaluator.relationship.weight";
-    public static final int RISK_EVAL_RELATIONSHIP_DEFAULT = 9;
+    public static final String RISK_EVAL_FUND_AGGREGATION = "risk.evaluator.fund.aggregation.weight";
+    public static final int RISK_EVAL_FUND_AGGREGATION_DEFAULT = 8;
 
-    public static final String RISK_EVAL_FUND_FLOW = "risk.evaluator.fund.flow.weight";
-    public static final int RISK_EVAL_FUND_FLOW_DEFAULT = 12;
+    public static final String RISK_EVAL_UNUSUAL_TIME = "risk.evaluator.unusual.time.weight";
+    public static final int RISK_EVAL_UNUSUAL_TIME_DEFAULT = 9;
 
     public static final String RISK_EVAL_FAMILY_ASSET = "risk.evaluator.family.asset.weight";
-    public static final int RISK_EVAL_FAMILY_ASSET_DEFAULT = 6;
-
-    public static final String RISK_EVAL_MULTI_SOURCE = "risk.evaluator.multi.source.weight";
-    public static final int RISK_EVAL_MULTI_SOURCE_DEFAULT = 7;
+    public static final int RISK_EVAL_FAMILY_ASSET_DEFAULT = 5;
 
     // ==================== 辅助方法 ====================
 
@@ -422,15 +419,14 @@ public final class AppConfig {
             PROFILE_RELATED_ACCOUNTS_LOW,
             PROFILE_RISK_SCORE_HIGH,
             PROFILE_RISK_SCORE_MEDIUM,
-            RISK_EVAL_LARGE_AMOUNT,
-            RISK_EVAL_SPLITTING,
-            RISK_EVAL_UNUSUAL_TIME,
+            RISK_EVAL_INCOME_DECLARATION,
+            RISK_EVAL_COUNTERPARTY_CONCENTRATION,
+            RISK_EVAL_FUND_PATTERN,
             RISK_EVAL_CASH,
-            RISK_EVAL_FREQUENT,
-            RISK_EVAL_RELATIONSHIP,
-            RISK_EVAL_FUND_FLOW,
-            RISK_EVAL_FAMILY_ASSET,
-            RISK_EVAL_MULTI_SOURCE
+            RISK_EVAL_SPLITTING,
+            RISK_EVAL_FUND_AGGREGATION,
+            RISK_EVAL_UNUSUAL_TIME,
+            RISK_EVAL_FAMILY_ASSET
         );
     }
 }

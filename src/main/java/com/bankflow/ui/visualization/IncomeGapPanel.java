@@ -50,19 +50,21 @@ public class IncomeGapPanel extends JPanel {
 
     private static final String[] YEAR_COLUMNS = {
             "年份", "工资流水(万)", "个税申报(万)", "消费性支出(万)", "现金支取(万)",
-            "理财投入(万)", "理财赎回(万)", "资产购置(万)", "不明流入(万)", "未解释差额(万)", "结论"
+            "理财投入(万)", "理财赎回(万)", "保险支出(万)", "保险收入(万)",
+            "资产购置(万)", "不明流入(万)", "未解释差额(万)", "结论"
     };
-    private static final int YEAR_GAP_COL = 9;
+    private static final int YEAR_GAP_COL = 11;
     /** 年度/月度台账「不明流入」列（两张表同号），tooltip 只加在这一列 */
-    private static final int OTHER_INFLOW_COL = 8;
+    private static final int OTHER_INFLOW_COL = 10;
     /** 台账行 → 元级剔除说明（不新增列，只挂 tooltip） */
     private static final String DEDUCTION_TIPS_KEY = "incomeGap.deductionTips";
 
     private static final String[] MONTH_COLUMNS = {
             "月份", "工资流水(万)", "个税申报(万)", "消费性支出(万)", "现金支取(万)",
-            "理财投入(万)", "理财赎回(万)", "资产购置(万)", "不明流入(万)", "未解释差额(万)"
+            "理财投入(万)", "理财赎回(万)", "保险支出(万)", "保险收入(万)",
+            "资产购置(万)", "不明流入(万)", "未解释差额(万)"
     };
-    private static final int MONTH_GAP_COL = 9;
+    private static final int MONTH_GAP_COL = 11;
 
     private static final String[] ASSET_COLUMNS = {
             "资产", "登记日期", "成交价(万)", "匹配付款笔数", "匹配付款合计(万)", "判定"
@@ -83,6 +85,9 @@ public class IncomeGapPanel extends JPanel {
 
     private String currentPerson;
     private IncomeGapAnalyzer.Result lastResult;
+    /** 分析层唯一结果（store），分析主体直接复用，不在界面重算 */
+    private String authoritativePerson;
+    private IncomeGapAnalyzer.Result authoritativeResult;
     /** 当前主体的内部划转结果（纯内存，与收支缺口共用同一份流水） */
     private InternalTransferAnalyzer.Result lastTransfer;
     private Consumer<List<String>> penetrateCallback;
@@ -240,6 +245,11 @@ public class IncomeGapPanel extends JPanel {
         renderSelectedPerson();
     }
 
+    /** 当前分析主体的审计结果，供概览「查看依据」直接取同源数据 */
+    public IncomeGapAnalyzer.Result getLastResult() {
+        return lastResult;
+    }
+
     /** 穿透回调：双击不明流入明细行时在汇总流水中定位原始行 */
     public void setPenetrateCallback(Consumer<List<String>> callback) {
         this.penetrateCallback = callback;
@@ -282,12 +292,18 @@ public class IncomeGapPanel extends JPanel {
         // 渲染全链路异常隔离：本页签任何失败都不能沿调用链传播，
         // 否则会中断上层 BankFlowUI 后续的地址碰撞/关联企业数据设置
         try {
-            IncomeGapAnalyzer.Result result = IncomeGapAnalyzer.analyze(
-                    currentPerson,
-                    lookupRecords(currentPerson),
-                    lookupSalaryFlows(currentPerson),
-                    lookupInvestFlows(currentPerson),
-                    taxIncomes, properties, vehicles);
+            // 只读分析层结果：本页签不再自凑记录集、不再重跑 analyze
+            boolean useAuthoritative = authoritativeResult != null && authoritativePerson != null
+                    && cleanName(currentPerson).equals(cleanName(authoritativePerson));
+            if (!useAuthoritative) {
+                coverageLabel.setText("暂无该主体的分析层收支缺口结果");
+                statCardsPanel.revalidate();
+                chartHost.revalidate();
+                revalidate();
+                repaint();
+                return;
+            }
+            IncomeGapAnalyzer.Result result = authoritativeResult;
             this.lastResult = result;
 
             // 内部划转由分析层一并产出，面板不再自行扣减
@@ -311,6 +327,16 @@ public class IncomeGapPanel extends JPanel {
         chartHost.revalidate();
         revalidate();
         repaint();
+    }
+
+    /** 注入分析层唯一结果；主体与结果不一致时丢弃，避免串用其他人的数据 */
+    public void setAuthoritativeResult(String person, IncomeGapAnalyzer.Result result) {
+        if (result != null && result.person != null && person != null
+                && !cleanName(person).equals(cleanName(result.person))) {
+            result = null;
+        }
+        this.authoritativePerson = person;
+        this.authoritativeResult = result;
     }
 
     /**
@@ -358,6 +384,8 @@ public class IncomeGapPanel extends JPanel {
                     IncomeGapAnalyzer.wan(row.cashWithdraw),
                     IncomeGapAnalyzer.wan(row.investBuy),
                     IncomeGapAnalyzer.wan(row.investRedeem),
+                    IncomeGapAnalyzer.wan(row.insuranceBuy),
+                    IncomeGapAnalyzer.wan(row.insuranceRedeem),
                     IncomeGapAnalyzer.wan(row.assetPurchase),
                     otherInflowText(row.otherInflow, row.internalInflow),
                     IncomeGapAnalyzer.wan(row.gap()),
@@ -384,6 +412,8 @@ public class IncomeGapPanel extends JPanel {
                     IncomeGapAnalyzer.wan(row.cashWithdraw),
                     IncomeGapAnalyzer.wan(row.investBuy),
                     IncomeGapAnalyzer.wan(row.investRedeem),
+                    IncomeGapAnalyzer.wan(row.insuranceBuy),
+                    IncomeGapAnalyzer.wan(row.insuranceRedeem),
                     IncomeGapAnalyzer.wan(row.assetPurchase),
                     otherInflowText(row.otherInflow, row.internalInflow),
                     IncomeGapAnalyzer.wan(row.gap())
@@ -688,6 +718,7 @@ public class IncomeGapPanel extends JPanel {
         else if (header.contains("现金支取")) showCategoryDetail(label, IncomeGapAnalyzer.CAT_CASH, "现金支取明细");
         else if (header.contains("理财投入")) showCategoryDetail(label, IncomeGapAnalyzer.CAT_INVEST_BUY, "理财申购明细");
         else if (header.contains("理财赎回")) showCategoryDetail(label, IncomeGapAnalyzer.CAT_INVEST_REDEEM, "理财赎回明细");
+        else if (header.contains("保险")) showCategoryDetail(label, IncomeGapAnalyzer.CAT_INSURANCE, "保险明细（保费支出 / 理赔退保流入）");
         else if (header.contains("不明流入")) showCategoryDetail(label, IncomeGapAnalyzer.CAT_OTHER_IN, "不明流入明细");
         else if (header.contains("资产购置")) showAssetPaymentDetail(label);
         else if (header.contains("个税申报")) {

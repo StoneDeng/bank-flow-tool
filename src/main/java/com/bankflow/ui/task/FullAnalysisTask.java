@@ -10,6 +10,7 @@ import com.bankflow.model.TransactionRecord;
 import com.bankflow.ui.AnalysisView;
 import com.bankflow.ui.SummaryFlowPanel;
 import com.bankflow.util.BankFlowLogger;
+import com.bankflow.util.DataFilterUtil;
 import com.bankflow.util.TimingLogger;
 
 import java.math.BigDecimal;
@@ -256,12 +257,15 @@ public class FullAnalysisTask {
             if (matchedPersons.isEmpty()) continue;
 
             String counterparty = r.counterparty != null ? r.counterparty.trim() : "";
-            boolean isOut = r.debitCredit != null && (r.debitCredit.contains("出") || r.debitCredit.contains("支出"));
+            // 方向判定唯一出口：TransactionClassifier
+            boolean isOut = com.bankflow.util.TransactionClassifier.isOutflow(r);
             for (String person : matchedPersons) {
                 // personAllRecords：保留自转账双腿
                 personAllRecords.get(person).add(r);
-                // targetRelatedRecords：自转账只保留"出"腿
-                boolean isSelfTransfer = !counterparty.isEmpty() && counterparty.equals(person);
+                // targetRelatedRecords：自转账只保留"出"腿（姓名去空白后比较）
+                boolean isSelfTransfer = !counterparty.isEmpty()
+                        && DataFilterUtil.normalizePersonName(counterparty)
+                                .equals(DataFilterUtil.normalizePersonName(person));
                 if (!isSelfTransfer || isOut) {
                     personTargetRecords.get(person).add(r);
                 }
@@ -408,6 +412,8 @@ public class FullAnalysisTask {
 
                 // 设置到store以便StatisticsCalculator使用
                 resultStore.setAnomalyResult(personAnomalyExport);
+                // 拆分等异常的分组明细必须先于评分写入，否则评分只能拿到组数、拿不到组内笔数
+                resultStore.setAnomalyTransactions(new ArrayList<>(personAnomalyTxns));
                 resultStore.setFundPaths(ffResult.getFundPaths());
                 if (analysisEngine != null) {
                     analysisEngine.getResultHolder().setFundPaths(ffResult.getFundPaths());
@@ -421,6 +427,14 @@ public class FullAnalysisTask {
                         personTargetRecords.get(person),
                         personAllRecords.get(person),
                         10, 10);
+
+                // 收支缺口每人一份随人员缓存，切换主体时随 loadPersonAnalysis 还原
+                com.bankflow.analysis.IncomeGapAnalyzer.Result personGap = resultStore.getIncomeGapResult();
+                if (personGap != null && personGap.person != null
+                        && DataFilterUtil.normalizePersonName(person)
+                                .equals(DataFilterUtil.normalizePersonName(personGap.person))) {
+                    pa.setIncomeGapResult(personGap);
+                }
 
                 // 保存统计结果
                 pa.setTotalIncome(resultStore.getTotalIncome());

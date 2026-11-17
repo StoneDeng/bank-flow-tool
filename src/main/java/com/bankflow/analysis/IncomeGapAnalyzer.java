@@ -4,6 +4,8 @@ import com.bankflow.model.PropertyRecord;
 import com.bankflow.model.TaxIncomeRecord;
 import com.bankflow.model.TransactionRecord;
 import com.bankflow.model.VehicleRecord;
+import com.bankflow.util.FamilyFlowClassifier;
+import com.bankflow.util.TransactionClassifier;
 
 import java.math.BigDecimal;
 import java.math.RoundingMode;
@@ -76,12 +78,18 @@ public class IncomeGapAnalyzer {
     public static class GapRow {
         public int year;
         public int month;              // 年度行为 0
-        public BigDecimal salaryFlow = BigDecimal.ZERO;      // 工资/薪金类流水进账
+        public BigDecimal salaryFlow = BigDecimal.ZERO;      // 工资/薪金类流水净额（进账−出账）
+        /** 工资/代发流入毛额：只累加进账，不抵出账；salaryFlow 的净额语义不变 */
+        public BigDecimal salaryGrossInflow = BigDecimal.ZERO;
         public BigDecimal taxIncome = BigDecimal.ZERO;       // 个税申报收入
         public BigDecimal consumption = BigDecimal.ZERO;     // 消费性支出
         public BigDecimal cashWithdraw = BigDecimal.ZERO;    // 现金支取
-        public BigDecimal investBuy = BigDecimal.ZERO;       // 理财申购
-        public BigDecimal investRedeem = BigDecimal.ZERO;    // 理财赎回
+        public BigDecimal investBuy = BigDecimal.ZERO;       // 理财申购（不含保险）
+        public BigDecimal investRedeem = BigDecimal.ZERO;    // 理财赎回（不含保险）
+        /** 保险支出：单列，不并入理财申购；缺口口径仍按资产形态转换计入 */
+        public BigDecimal insuranceBuy = BigDecimal.ZERO;
+        /** 保险流入（理赔/退保）：单列，不并入理财赎回 */
+        public BigDecimal insuranceRedeem = BigDecimal.ZERO;
         public BigDecimal assetPurchase = BigDecimal.ZERO;   // 房产/车辆购置付款（已对撞确认）
         public BigDecimal otherInflow = BigDecimal.ZERO;     // 其他流入（不计入合法收入）
         public BigDecimal otherOutflow = BigDecimal.ZERO;    // 其他转出（不计入消费）
@@ -99,13 +107,19 @@ public class IncomeGapAnalyzer {
             return investBuy.subtract(investRedeem);
         }
 
+        public BigDecimal insuranceNet() {
+            return insuranceBuy.subtract(insuranceRedeem);
+        }
+
         public BigDecimal legalIncome() {
             // 双口径取大：工资流水与个税申报通常指向同一笔收入，相加会重复计算、虚增合法收入
             return salaryFlow.max(taxIncome);
         }
 
         public BigDecimal gap() {
-            return consumption.add(cashWithdraw).add(investNet()).add(assetPurchase).subtract(legalIncome());
+            // 保险与理财同为资产形态转换，计入支出侧；单列只为口径可核，不改变缺口算法
+            return consumption.add(cashWithdraw).add(investNet()).add(insuranceNet())
+                    .add(assetPurchase).subtract(legalIncome());
         }
 
         public String label() {
@@ -214,6 +228,15 @@ public class IncomeGapAnalyzer {
         public InternalTransferAnalyzer.Result transfers;
         /** 按对手方 + 方向的归堆结果，按发生额（进+出）降序 */
         public List<CounterpartyFlow> counterparties = new ArrayList<>();
+        /** 未配对的本人同名对手方贷记：分类时整体跳过，也不在规则①配对中的流入 */
+        public BigDecimal selfCreditInflow = BigDecimal.ZERO;
+        public int selfCreditCount;
+        /** 已被规则①配对的本人同名贷记金额，仅供来源各块去重，不单独展示 */
+        public BigDecimal pairedSelfCreditInflow = BigDecimal.ZERO;
+        /** 工资/代发对手方（清洗后）：全案只在此处判定一次，风险层直接读取 */
+        public Set<String> salaryCounterparties = new LinkedHashSet<>();
+        /** 账户总支出五桶拆分：与总流入/总流出同一批记录，加总闭合到账户总支出 */
+        public OutflowSplit outflowSplit = new OutflowSplit();
 
         public BigDecimal totalGap() {
             BigDecimal sum = BigDecimal.ZERO;
@@ -227,6 +250,34 @@ public class IncomeGapAnalyzer {
             return sum;
         }
 
+        /** 全期工资/代发流入毛额（只累加进账，不抵出账） */
+        public BigDecimal totalSalaryGrossInflow() {
+            BigDecimal sum = BigDecimal.ZERO;
+            for (GapRow r : years) sum = sum.add(r.salaryGrossInflow);
+            return sum;
+        }
+
+        /** 全期理财赎回总额（Σ GapRow.investRedeem，纯理财，不含保险） */
+        public BigDecimal totalInvestRedeem() {
+            BigDecimal sum = BigDecimal.ZERO;
+            for (GapRow r : years) sum = sum.add(r.investRedeem);
+            return sum;
+        }
+
+        /** 全期保险流入（Σ GapRow.insuranceRedeem） */
+        public BigDecimal totalInsuranceRedeem() {
+            BigDecimal sum = BigDecimal.ZERO;
+            for (GapRow r : years) sum = sum.add(r.insuranceRedeem);
+            return sum;
+        }
+
+        /** 全期保险支出（Σ GapRow.insuranceBuy） */
+        public BigDecimal totalInsuranceBuy() {
+            BigDecimal sum = BigDecimal.ZERO;
+            for (GapRow r : years) sum = sum.add(r.insuranceBuy);
+            return sum;
+        }
+
         public BigDecimal totalTax() {
             BigDecimal sum = BigDecimal.ZERO;
             for (GapRow r : years) sum = sum.add(r.taxIncome);
@@ -236,7 +287,8 @@ public class IncomeGapAnalyzer {
         public BigDecimal totalConsumption() {
             BigDecimal sum = BigDecimal.ZERO;
             for (GapRow r : years) {
-                sum = sum.add(r.consumption).add(r.cashWithdraw).add(r.investNet()).add(r.assetPurchase);
+                sum = sum.add(r.consumption).add(r.cashWithdraw).add(r.investNet())
+                        .add(r.insuranceNet()).add(r.assetPurchase);
             }
             return sum;
         }
@@ -291,8 +343,49 @@ public class IncomeGapAnalyzer {
         }
     }
 
-    // ==================== 分类编码 ====================
+    /**
+     * 账户总支出五桶拆分。逐笔只落一个桶，互斥，加总等于总流出：
+     * 对划（含已配对 + 本人同名未配对）＋ 收款方 ＋ 无交易对方 ＋ 保险 ＋ 理财申购 ＋ 残差。
+     */
+    public static class OutflowSplit {
+        public BigDecimal total = BigDecimal.ZERO;
+        /** 已配对的本人账户间划转 */
+        public BigDecimal pair = BigDecimal.ZERO;
+        /** 对手方为本人姓名、但没有可配对的转入流水；单列，不并入对划 */
+        public BigDecimal selfUnpaired = BigDecimal.ZERO;
+        public BigDecimal blank = BigDecimal.ZERO;
+        public int blankCount;
+        /** 空对手方中可识别为现金支取的部分，仅用于文案拆分，不重复计入盈亏 */
+        public BigDecimal blankCash = BigDecimal.ZERO;
+        public int blankCashCount;
+        public BigDecimal insurance = BigDecimal.ZERO;
+        public int insuranceCount;
+        public BigDecimal wealth = BigDecimal.ZERO;
+        public int wealthCount;
+        public BigDecimal receiver = BigDecimal.ZERO;
+        public int receiverCount;
+        /** 真实收款方按名称的转出额与笔数（已剔除对划、同名、空名、保险、理财） */
+        public Map<String, BigDecimal> receiverOut = new LinkedHashMap<>();
+        public Map<String, Integer> receiverCounts = new LinkedHashMap<>();
 
+        /** 对划 + 同名未配对转出的合计，仅用于从总流出中剔除本人资金 */
+        public BigDecimal selfTransferTotal() {
+            return pair.add(selfUnpaired);
+        }
+
+        /** 账户总支出 = 总流出 − 本人对划 − 同名未配对转出 */
+        public BigDecimal externalOut() {
+            return total.subtract(selfTransferTotal());
+        }
+
+        /** 残差：账户总支出扣掉四个有名字的桶之后剩下的部分 */
+        public BigDecimal residual() {
+            return externalOut().subtract(receiver).subtract(blank)
+                    .subtract(insurance).subtract(wealth);
+        }
+    }
+
+    // ==================== 分类编码 ====================
     public static final int CAT_SALARY = 1;
     public static final int CAT_INVEST_REDEEM = 2;
     public static final int CAT_OTHER_IN = 3;
@@ -302,6 +395,7 @@ public class IncomeGapAnalyzer {
     public static final int CAT_LOAN = 7;
     public static final int CAT_OTHER_OUT = 8;
     public static final int CAT_ASSET = 9;
+    public static final int CAT_INSURANCE = 10;
 
     private static class Item {
         final TransactionRecord record;
@@ -348,21 +442,29 @@ public class IncomeGapAnalyzer {
         List<Item> items = new ArrayList<>(records.size());
         Set<String> accounts = new LinkedHashSet<>();
         String personClean = cleanName(person);
+        // 覆盖范围按本人全部有效流水计数（含被分类跳过的本人对划），不是参与归类的 items 数
+        int flowCount = 0;
+        // 对手方等于本人姓名的贷记：分类时仍整体跳过，但单独留档用于来源结论拆块（不改变既有分类结果）
+        List<TransactionRecord> selfCredits = new ArrayList<>();
 
         for (TransactionRecord r : records) {
             if (r == null) continue;
             if (r.time == null) continue;
+            if (TransactionClassifier.isInflow(r) || TransactionClassifier.isOutflow(r)) flowCount++;
             BigDecimal amount = r.amountAbs != null ? r.amountAbs
                     : (r.amount != null ? r.amount.abs() : BigDecimal.ZERO);
             if (amount.compareTo(BigDecimal.ZERO) == 0) continue;
 
             String counterparty = r.counterpartyClean != null ? r.counterpartyClean
                     : cleanName(r.counterparty);
-            // 本人账户互转：两侧都不计入
-            if (!counterparty.isEmpty() && counterparty.equals(personClean)) continue;
+            boolean income = isIncome(r);
+            // 本人账户互转：两侧都不计入；贷记侧单独留档
+            if (!counterparty.isEmpty() && counterparty.equals(personClean)) {
+                if (income) selfCredits.add(r);
+                continue;
+            }
 
             String text = joinText(r.counterparty, r.summary, r.remark, r.tradeType);
-            boolean income = isIncome(r);
             int cat = income ? classifyIncome(counterparty, salaryCpFlows, investCpFlows)
                              : classifyExpense(r, counterparty, text, salaryCpFlows, investCpFlows);
 
@@ -414,9 +516,23 @@ public class IncomeGapAnalyzer {
 
         // 内部划转/理财申赎的扣减下沉到分析层：只从「其他流入」桶剔除，
         // 已被工资/理财列归集的对手方不重复扣，保险单列不扣（与面板原有口径一致）
-        InternalTransferAnalyzer.Result transfers = InternalTransferAnalyzer.analyze(person, records);
+        InternalTransferAnalyzer.Result transfers = InternalTransferAnalyzer.analyze(
+                person, records, salaryCpFlows.keySet());
         result.transfers = transfers;
+        result.salaryCounterparties.addAll(salaryCpFlows.keySet());
         applyInternalDeduction(transfers, personClean, salaryCpFlows, investCpFlows, yearMap, monthMap);
+
+        // 本人同名贷记：已被规则①配对的计入「本人对划」块，未配对的单独成块
+        for (TransactionRecord r : selfCredits) {
+            BigDecimal amount = r.amountAbs != null ? r.amountAbs
+                    : (r.amount != null ? r.amount.abs() : BigDecimal.ZERO);
+            if (transfers.internalInflowSet().contains(r)) {
+                result.pairedSelfCreditInflow = result.pairedSelfCreditInflow.add(amount);
+            } else {
+                result.selfCreditInflow = result.selfCreditInflow.add(amount);
+                result.selfCreditCount++;
+            }
+        }
 
         result.years = new ArrayList<>(yearMap.values());
         result.months = new ArrayList<>(monthMap.values());
@@ -427,14 +543,60 @@ public class IncomeGapAnalyzer {
             }
         }
 
-        result.transactionCount = items.size();
+        result.transactionCount = flowCount;
         result.accountCount = accounts.size();
         for (Item it : items) {
             if (result.earliest == null || it.time.isBefore(result.earliest)) result.earliest = it.time;
             if (result.latest == null || it.time.isAfter(result.latest)) result.latest = it.time;
         }
         result.counterparties = aggregateCounterparties(result.entries, salaryCpFlows, investCpFlows);
+        result.outflowSplit = splitOutflows(records, personClean, transfers);
         return result;
+    }
+
+    /**
+     * 账户总支出五桶拆分：与总流出同一批记录（{@link TransactionClassifier#isOutflow}），
+     * 逐笔先判对划，再判同名、空名、保险、理财，剩下才是真实收款方，保证互斥且加总闭合。
+     */
+    private static OutflowSplit splitOutflows(List<TransactionRecord> records, String personClean,
+                                              InternalTransferAnalyzer.Result transfers) {
+        OutflowSplit s = new OutflowSplit();
+        for (TransactionRecord r : records) {
+            if (r == null || !TransactionClassifier.isOutflow(r)) continue;
+            BigDecimal amount = r.amountAbs != null ? r.amountAbs
+                    : (r.amount != null ? r.amount.abs() : BigDecimal.ZERO);
+            if (amount.signum() <= 0) continue;
+            String cp = r.counterpartyClean != null
+                    ? cleanName(r.counterpartyClean) : cleanName(r.counterparty);
+            s.total = s.total.add(amount);
+            if (transfers != null && transfers.internalOutflowSet().contains(r)) {
+                s.pair = s.pair.add(amount);
+            } else if (!cp.isEmpty() && cp.equals(personClean)) {
+                s.selfUnpaired = s.selfUnpaired.add(amount);
+            } else if (transfers != null && transfers.insuranceOutflowSet().contains(r)) {
+                // 保险、理财先于空名判定：空对手方不应把保费/申购算成「付给外人」
+                s.insurance = s.insurance.add(amount);
+                s.insuranceCount++;
+            } else if (transfers != null && transfers.wealthOutflowSet().contains(r)) {
+                s.wealth = s.wealth.add(amount);
+                s.wealthCount++;
+            } else if (cp.isEmpty()) {
+                s.blank = s.blank.add(amount);
+                s.blankCount++;
+                String cashText = joinText(r.summary, r.remark, r.tradeType);
+                if ((r.isCashTransaction && "取款".equals(r.cashType))
+                        || containsAny(cashText, CASH_KEYS)) {
+                    s.blankCash = s.blankCash.add(amount);
+                    s.blankCashCount++;
+                }
+            } else {
+                s.receiver = s.receiver.add(amount);
+                s.receiverCount++;
+                s.receiverOut.merge(cp, amount, BigDecimal::add);
+                s.receiverCounts.merge(cp, 1, Integer::sum);
+            }
+        }
+        return s;
     }
 
     /**
@@ -463,7 +625,9 @@ public class IncomeGapAnalyzer {
         }
         for (CounterpartyFlow flow : map.values()) {
             flow.salarySource = salaryCpFlows.containsKey(flow.name);
-            flow.investment = investCpFlows.containsKey(flow.name);
+            // 与集中度、去向归类共用同一判定，不再只看 investCpFlows 的精确键
+            flow.investment = FamilyFlowClassifier.isWealthCounterparty(
+                    flow.name, investCpFlows.keySet());
         }
         List<CounterpartyFlow> list = new ArrayList<>(map.values());
         list.sort((a, b) -> {
@@ -527,15 +691,23 @@ public class IncomeGapAnalyzer {
     private static void apply(GapRow row, Item it) {
         switch (it.cat) {
             case CAT_SALARY:
-                // 进账加、出账冲减（净额口径），与家庭资产「工资收入」一致
-                row.salaryFlow = it.income ? row.salaryFlow.add(it.amount)
-                                           : row.salaryFlow.subtract(it.amount);
+                // 进账加、出账冲减（净额口径），与家庭资产「工资收入」一致；毛额只累加进账
+                if (it.income) {
+                    row.salaryFlow = row.salaryFlow.add(it.amount);
+                    row.salaryGrossInflow = row.salaryGrossInflow.add(it.amount);
+                } else {
+                    row.salaryFlow = row.salaryFlow.subtract(it.amount);
+                }
                 break;
             case CAT_INVEST_REDEEM: row.investRedeem = row.investRedeem.add(it.amount); break;
             case CAT_OTHER_IN: row.otherInflow = row.otherInflow.add(it.amount); break;
             case CAT_CONSUMPTION: row.consumption = row.consumption.add(it.amount); break;
             case CAT_CASH: row.cashWithdraw = row.cashWithdraw.add(it.amount); break;
             case CAT_INVEST_BUY: row.investBuy = row.investBuy.add(it.amount); break;
+            case CAT_INSURANCE:
+                if (it.income) row.insuranceRedeem = row.insuranceRedeem.add(it.amount);
+                else row.insuranceBuy = row.insuranceBuy.add(it.amount);
+                break;
             case CAT_ASSET: row.assetPurchase = row.assetPurchase.add(it.amount); break;
             case CAT_LOAN:
             case CAT_OTHER_OUT: row.otherOutflow = row.otherOutflow.add(it.amount); break;
@@ -548,7 +720,9 @@ public class IncomeGapAnalyzer {
         e.category = it.cat;
         e.income = it.income;
         e.time = it.time;
-        e.counterparty = it.record.counterparty;
+        // 与分类、集中度同一口径：清洗后的对手方才是对手方名称
+        e.counterparty = it.record.counterpartyClean != null
+                ? it.record.counterpartyClean : it.record.counterparty;
         e.amount = it.amount;
         e.bank = it.record.bank;
         e.summary = joinText(it.record.summary, it.record.tradeType, it.record.remark).trim();
@@ -560,11 +734,9 @@ public class IncomeGapAnalyzer {
 
     /** 收支方向判定：内部划转分析等同类复用同一口径，避免各分析器各写一套 */
     static boolean isIncome(TransactionRecord r) {
-        String dc = r.debitCreditClean != null ? r.debitCreditClean
-                : (r.debitCredit != null ? r.debitCredit.trim() : "");
-        if (dc.contains("进") || dc.contains("贷") || dc.contains("收") || dc.contains("入")) return true;
-        if (dc.contains("出") || dc.contains("借") || dc.contains("支") || dc.contains("付")) return false;
-        // 借贷标志缺失时按摘要兜底：存现/转入算进账
+        // 方向判定唯一出口：TransactionClassifier；借贷标志缺失时才按摘要兜底
+        if (TransactionClassifier.isInflow(r)) return true;
+        if (TransactionClassifier.isOutflow(r)) return false;
         String text = joinText(r.summary, r.tradeType, r.remark);
         return text.contains("存现") || text.contains("转入") || text.contains("入账") || text.contains("存入");
     }
@@ -574,7 +746,11 @@ public class IncomeGapAnalyzer {
                                       Map<String, BigDecimal[]> salaryCpFlows,
                                       Map<String, BigDecimal[]> investCpFlows) {
         if (salaryCpFlows.containsKey(counterparty)) return CAT_SALARY;
-        if (investCpFlows.containsKey(counterparty)) return CAT_INVEST_REDEEM;
+        // 保险与理财同一判定出口：保险机构优先单列，不再并入理财赎回
+        if (InternalTransferAnalyzer.isInsuranceCounterparty(counterparty)) return CAT_INSURANCE;
+        if (FamilyFlowClassifier.isWealthCounterparty(counterparty, investCpFlows.keySet())) {
+            return CAT_INVEST_REDEEM;
+        }
         return CAT_OTHER_IN;
     }
 
@@ -588,8 +764,12 @@ public class IncomeGapAnalyzer {
 
         // 工资对手方的出账按工资冲减处理（如发错退回），与家庭资产「工资收入」的净额口径一致
         if (salaryCpFlows.containsKey(counterparty)) return CAT_SALARY;
+        // 保险机构出账单列，不并入理财申购
+        if (InternalTransferAnalyzer.isInsuranceCounterparty(counterparty)) return CAT_INSURANCE;
         // 理财对手方的出账按申购处理，与家庭资产「理财」同源
-        if (investCpFlows.containsKey(counterparty)) return CAT_INVEST_BUY;
+        if (FamilyFlowClassifier.isWealthCounterparty(counterparty, investCpFlows.keySet())) {
+            return CAT_INVEST_BUY;
+        }
         if (containsAny(counterparty, LOAN_KEYS) || containsAny(text, LOAN_KEYS)) return CAT_LOAN;
         if (containsAny(counterparty, CONSUMPTION_KEYS) || containsAny(text, CONSUMPTION_KEYS)) {
             return CAT_CONSUMPTION;
@@ -702,9 +882,9 @@ public class IncomeGapAnalyzer {
         return sb.toString();
     }
 
-    /** 与 TransactionRecord 的 nameClean 口径一致：去普通空格、全角空格、零宽字符 */
+    /** 姓名/对手方清洗唯一出口：全案归一化口径，不再各自写正则 */
     private static String cleanName(String raw) {
-        return raw == null ? "" : raw.replaceAll("[\\s\\u3000\\u200B]", "");
+        return com.bankflow.util.DataFilterUtil.normalizePersonName(raw);
     }
 
     private static LocalDate parseDate(String raw) {

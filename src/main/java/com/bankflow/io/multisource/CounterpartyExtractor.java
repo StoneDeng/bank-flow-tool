@@ -163,8 +163,8 @@ public class CounterpartyExtractor {
         if (debitCredit == null || debitCredit.trim().isEmpty()) {
             return false;
         }
-        String trimmed = debitCredit.trim();
-        return trimmed.contains("进") || trimmed.contains("贷") || trimmed.contains("收");
+        // 方向判定唯一出口：TransactionClassifier
+        return com.bankflow.util.TransactionClassifier.isInflow(debitCredit);
     }
 
     /**

@@ -56,10 +56,8 @@ public class IncomeExpenseAnalyzer implements Analyzer {
                     continue;
                 }
 
-                // 过滤自转账：姓名和交易对方相同的交易不计入收支统计
-                String name = record.getName();
-                String counterparty = record.getCounterparty();
-                if (name != null && counterparty != null && name.equals(counterparty)) {
+                // 过滤自转账：姓名和交易对方相同（去空白后）的交易不计入收支统计
+                if (sameName(record.getName(), record.getCounterparty())) {
                     continue;
                 }
 
@@ -336,7 +334,7 @@ public class IncomeExpenseAnalyzer implements Analyzer {
         for (Map.Entry<String, IncomeExpenseResult.CounterpartyStats> entry : topN.entrySet()) {
             String counterparty = entry.getKey();
             // 过滤掉目标人员本人
-            if (targetName != null && targetName.equals(counterparty)) {
+            if (sameName(targetName, counterparty)) {
                 continue;
             }
             map.put(counterparty, entry.getValue().getAmount());
@@ -355,7 +353,7 @@ public class IncomeExpenseAnalyzer implements Analyzer {
         for (Map.Entry<String, IncomeExpenseResult.CounterpartyStats> entry : topN.entrySet()) {
             String counterparty = entry.getKey();
             // 过滤掉目标人员本人
-            if (targetName != null && targetName.equals(counterparty)) {
+            if (sameName(targetName, counterparty)) {
                 continue;
             }
             map.put(counterparty, entry.getValue().getAmount());
@@ -591,5 +589,12 @@ public class IncomeExpenseAnalyzer implements Analyzer {
     @Override
     public List<List<String>> getExportData() {
         return new ArrayList<>();
+    }
+
+    /** 姓名比对唯一出口：与全案姓名归一化同一口径（去空白/全角空格/零宽字符） */
+    private static boolean sameName(String a, String b) {
+        if (a == null || b == null) return false;
+        return com.bankflow.util.DataFilterUtil.normalizePersonName(a)
+                .equals(com.bankflow.util.DataFilterUtil.normalizePersonName(b));
     }
 }

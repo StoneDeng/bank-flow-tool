@@ -35,9 +35,9 @@ public class RiskAssessmentEngine {
         for (RiskFactorEvaluator evaluator : evaluators.values()) {
             try {
                 RiskFactorResult factorResult = evaluator.evaluate(data, targetPerson);
+                int maxScore1 = normalizeScore(evaluator, factorResult);
                 result.addFactorResult(factorResult);
 
-                int maxScore1 = evaluator.getMaxScore();
                 // 用浮点除法+round避免整数截断（如 (7*100)/15=46 而非 47）
                 int weightedScore = maxScore1 > 0
                         ? (int) Math.round((factorResult.getScore() * (double) evaluator.getWeight()) / maxScore1) : 0;
@@ -50,9 +50,8 @@ public class RiskAssessmentEngine {
             }
         }
 
-        // 归一化到 0-100，浮点除法+round避免整数截断（如 totalScore=7, totalWeight=15 时 46→47）
-        int finalScore = totalWeight > 0 ? (int) Math.round((totalScore * 100.0) / totalWeight) : 0;
-        finalScore = Math.min(finalScore, 100);
+        // 满分=权重，加权分直接相加即为最终分，不再归一化
+        int finalScore = Math.min(totalScore, 100);
         result.setTotalScore(finalScore);
         result.setRiskLevel(RiskLevel.fromScore(finalScore));
 
@@ -74,10 +73,9 @@ public class RiskAssessmentEngine {
                 } else {
                     factorResult = evaluator.evaluate(null, null);
                 }
+                // 满分严格等于权重时，加权分即为原始分
+                int maxScore = normalizeScore(evaluator, factorResult);
                 result.addFactorResult(factorResult);
-
-                // 按 得分 × 权重 ÷ 满分 折算，权重由配置驱动（默认权重=满分，合计 100）
-                int maxScore = evaluator.getMaxScore();
                 int weightedScore = maxScore > 0
                         ? (int) Math.round((factorResult.getScore() * (double) evaluator.getWeight()) / maxScore) : 0;
                 totalScore += weightedScore;
@@ -89,14 +87,39 @@ public class RiskAssessmentEngine {
             }
         }
 
-        // 按总权重归一化到 0-100；默认权重合计 100 时结果与原始分一致
-        int finalScore = totalWeight > 0 ? (int) Math.round((totalScore * 100.0) / totalWeight) : 0;
-        finalScore = Math.min(finalScore, 100);
+        // 满分=权重，加权分直接相加即为最终分，不再归一化
+        if (totalWeight != 100) {
+            log.error("风险评估器权重合计为 " + totalWeight + "，不等于 100：各项满分与总分口径失真，"
+                    + "请修正 application.properties（启动日志有逐项明细）");
+        }
+        int finalScore = Math.min(totalScore, 100);
+        if (totalScore > 100) {
+            log.error("风险评分原始合计 " + totalScore + " 超过 100，已按 100 封顶（权重配置异常）");
+        }
         result.setTotalScore(finalScore);
         result.setRiskLevel(RiskLevel.fromScore(finalScore));
 
         log.info("风险评估完成，综合得分: " + finalScore + ", 风险等级: " + result.getRiskLevel());
         return result;
+    }
+
+    /**
+     * 满分唯一来源是评估器权重（getMaxScore() 即 getWeight()）。
+     * 因子原始分一旦超过满分，说明内部档位常量与权重配置不一致：
+     * 按满分截断并打日志，避免界面出现「得分 16 / 满分 13」这种矛盾。
+     */
+    private int normalizeScore(RiskFactorEvaluator evaluator, RiskFactorResult factorResult) {
+        int maxScore = evaluator.getMaxScore();
+        int rawScore = factorResult.getScore();
+        if (rawScore > maxScore) {
+            log.warn("评分超出满分已截断：因子[" + evaluator.getName() + "] 得分=" + rawScore
+                    + "，满分=" + maxScore + "（满分取配置权重，请核对档位常量与权重是否匹配）");
+            factorResult.setScore(maxScore);
+        } else if (rawScore < 0) {
+            factorResult.setScore(0);
+        }
+        factorResult.setMaxScore(maxScore);
+        return maxScore;
     }
 
     public Map<String, RiskFactorEvaluator> getEvaluators() {
