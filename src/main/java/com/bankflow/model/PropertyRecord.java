@@ -14,7 +14,7 @@ public class PropertyRecord {
     private String propertyType;      // 房屋性质
     private String status;            // 权属状态
     private String registerDate;      // 登记时间
-    private BigDecimal transactionAmount; // 交易金额(万元)
+    private BigDecimal transactionAmount; // 交易金额(元)
     private String coOwnership;       // 共有情况
     private String coOwnerName;       // 共有人名称
     private String certificateNo;     // 不动产权证号

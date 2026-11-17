@@ -42,9 +42,6 @@ import java.util.TreeMap;
 public class RiskEvaluator {
 
     private static final BankFlowLogger log = BankFlowLogger.getLogger(RiskEvaluator.class);
-    
-    /** 「收入与申报」结论的起算年，与内部划转/标定口径一致 */
-    private static final int ALIGN_START_YEAR = 2019;
 
     /** 规模跃升判定：年流入 ≥ 前三年均值 × 该倍数 */
     private static final BigDecimal JUMP_MULTIPLE = new BigDecimal("2");
@@ -245,7 +242,7 @@ public class RiskEvaluator {
         private List<Narrative> narratives;
         /** 主要问题（来源 / 去向 / 时间，证据可回溯，不参与打分） */
         private List<MainIssue> mainIssues;
-        /** 顶部主问题：2019 年起本人账户流入（剔除口径） */
+        /** 顶部主问题：区间本人账户流入（申报覆盖期，无申报时全期；剔除口径） */
         private BigDecimal periodInflow = BigDecimal.ZERO;
         /** 顶部主问题：同期个税申报收入 */
         private BigDecimal periodTax = BigDecimal.ZERO;
@@ -785,32 +782,35 @@ public class RiskEvaluator {
             netInCountByYear.merge(year, 1, Integer::sum);
         }
 
-        // 2019 年起累计（从按年结果自行汇总，避免无申报数据时取不到累计行）
+        List<AnnualAlignmentAnalyzer.YearRow> allYears = new ArrayList<>(alignment.years);
+        allYears.sort(Comparator.comparingInt(row -> row.year));
+        if (allYears.isEmpty()) return;
+
+        // 申报覆盖期：取实际有申报收入的年度区间；无申报数据时按全期（0 / MAX 表示不设边界）
+        int taxStartYear = -1;
+        int taxEndYear = -1;
+        for (AnnualAlignmentAnalyzer.YearRow row : allYears) {
+            if (row.taxIncome == null || row.taxIncome.signum() <= 0) continue;
+            if (taxStartYear < 0) taxStartYear = row.year;
+            taxEndYear = row.year;
+        }
+        boolean hasTaxRange = taxStartYear > 0;
+        int periodStartYear = hasTaxRange ? taxStartYear : 0;
+        int periodEndYear = hasTaxRange ? taxEndYear : Integer.MAX_VALUE;
+
+        // 区间累计（从按年结果自行汇总，避免无申报数据时取不到累计行）
         BigDecimal periodInflow = BigDecimal.ZERO;
         BigDecimal periodTax = BigDecimal.ZERO;
-        int periodInflowCount = 0;
-        int periodTaxCount = 0;
-        int firstYear = Integer.MAX_VALUE;
-        int lastYear = Integer.MIN_VALUE;
-        List<AnnualAlignmentAnalyzer.YearRow> periodYears = new ArrayList<>();
-        for (AnnualAlignmentAnalyzer.YearRow row : alignment.years) {
-            if (row.year < ALIGN_START_YEAR) continue;
-            periodYears.add(row);
-            periodInflow = periodInflow.add(row.inflow);
-            periodTax = periodTax.add(row.taxIncome);
-            periodInflowCount += row.inflowCount;
-            periodTaxCount += row.taxRecordCount;
-            firstYear = Math.min(firstYear, row.year);
-            lastYear = Math.max(lastYear, row.year);
+        int periodYearCount = 0;
+        for (AnnualAlignmentAnalyzer.YearRow row : allYears) {
+            if (row.year < periodStartYear || row.year > periodEndYear) continue;
+            periodYearCount++;
+            periodInflow = periodInflow.add(nz(row.inflow));
+            periodTax = periodTax.add(nz(row.taxIncome));
         }
-        if (periodYears.isEmpty()) {
-            assessment.setHeadline(ALIGN_START_YEAR + " 年起未发现本人账户流入记录。");
-            return;
-        }
+        if (periodYearCount == 0) return;
 
-        BigDecimal pairIn = transfer.pairInflowTotal(ALIGN_START_YEAR);
-        BigDecimal wealthIn = transfer.wealthInflowTotal(ALIGN_START_YEAR);
-        BigDecimal deducted = pairIn.add(wealthIn);
+        BigDecimal deducted = deductedInflow(transfer, periodStartYear, periodEndYear);
         BigDecimal netInflow = periodInflow.subtract(deducted);
         BigDecimal diff = netInflow.subtract(periodTax);
         assessment.setPeriodInflow(netInflow);
@@ -819,24 +819,17 @@ public class RiskEvaluator {
         BigDecimal multiple = periodTax.signum() > 0
                 ? netInflow.divide(periodTax, 2, RoundingMode.HALF_UP) : null;
 
-        // ---------- 首屏一句话判断 ----------
-        // 剔除只交代口径，不再展开本人账户间划转的笔数与金额（明细见页面上方剔除说明与事实表标记列）
-        String inflowPhrase = ALIGN_START_YEAR + " 年起本人账户流入 " + yuan(netInflow)
-                + " 元（已剔除本人账户间划转（含同卡对倒）与理财申赎）";
+        // ---------- 首屏一句话判断：只留申报对比结论，不写起算年份 ----------
         if (alignment.hasTaxData && multiple != null) {
-            assessment.setHeadline(inflowPhrase + "，为同期个税申报收入 " + yuan(periodTax) + " 元的 "
+            assessment.setHeadline("同期个税申报收入 " + yuan(periodTax) + " 元，本人账户流入为其 "
                     + multiple.toPlainString() + " 倍，差额 " + yuan(diff) + " 元。");
         } else if (alignment.hasTaxData) {
-            assessment.setHeadline(inflowPhrase + "，同期个税申报收入 " + yuan(periodTax)
-                    + " 元，差额 " + yuan(diff) + " 元。");
+            assessment.setHeadline("同期个税申报收入 " + yuan(periodTax) + " 元，差额 " + yuan(diff) + " 元。");
         } else {
-            assessment.setHeadline(inflowPhrase + "；同期未采集到个人所得税申报收入，差额与倍数暂不计算。");
+            assessment.setHeadline("同期未采集到个人所得税申报收入，差额与倍数暂不计算。");
         }
 
         // ---------- 按时间分期：规则全部由数据触发 ----------
-        List<AnnualAlignmentAnalyzer.YearRow> allYears = new ArrayList<>(alignment.years);
-        allYears.sort(Comparator.comparingInt(row -> row.year));
-        if (allYears.isEmpty()) return;
         int firstDataYear = allYears.get(0).year;
         int lastDataYear = allYears.get(allYears.size() - 1).year;
 
@@ -849,15 +842,6 @@ public class RiskEvaluator {
             if (lastDate == null || d.isAfter(lastDate)) lastDate = d;
         }
         if (firstDate == null) return;
-
-        // 申报可比起点：首个有申报金额或申报条目的年度
-        int taxStartYear = -1;
-        for (AnnualAlignmentAnalyzer.YearRow row : allYears) {
-            if (row.taxIncome.signum() > 0 || row.taxRecordCount > 0) {
-                taxStartYear = row.year;
-                break;
-            }
-        }
 
         // 规模跃升点：年流入 ≥ 前三年均值 2 倍且 ≥ 500 万元（首个满足的年份）
         int jumpYear = -1;
@@ -1047,7 +1031,7 @@ public class RiskEvaluator {
             assetStatement = assetStatement.substring(assetPrefix.length());
         }
         if (propertyPrice.signum() > 0 && diff.signum() > 0) {
-            assetStatement += " 该登记交易价相当于 " + ALIGN_START_YEAR + " 年起差额的 "
+            assetStatement += " 该登记交易价相当于同期差额的 "
                     + percent(propertyPrice, diff) + "。";
         }
         assessment.addNarrative(new Narrative("资金落点：不动产与车辆", assetStatement,
@@ -1055,23 +1039,25 @@ public class RiskEvaluator {
                 "不动产按权利人 + 不动产单元号去重；登记交易价取自权属登记，非评估价。"));
 
         // ---------- 主要问题：来源 / 去向 / 时间（固定三条，互不重叠） ----------
-        buildMainIssues(subject, records, transfer, store, assessment, netInflow, lastDate);
+        buildMainIssues(subject, records, transfer, store, assessment, netInflow,
+                periodStartYear, periodEndYear, lastDate);
     }
 
     /**
      * 主要问题：固定「来源 / 去向 / 时间」三个维度，每条只陈述事实与数字，
      * 证据只挂在该条自己的流水或资产记录上（最多 10 笔）。
-     * 口径：2019 年起、已剔除本人账户间划转（含同卡对倒）与理财申赎，与收支卡片同源。
+     * 口径：申报覆盖期（无申报数据时按全期）、已剔除本人账户间划转（含同卡对倒）与理财申赎，与收支卡片同源。
      */
     private void buildMainIssues(String subject, List<TransactionRecord> records,
                                  InternalTransferAnalyzer.Result transfer,
                                  AnalysisResultStore store, RiskAssessment assessment,
-                                 BigDecimal periodInflow, LocalDate lastDate) {
+                                 BigDecimal periodInflow, int periodStartYear, int periodEndYear,
+                                 LocalDate lastDate) {
         List<TransactionRecord> inflows = new ArrayList<>();
         List<TransactionRecord> outflows = new ArrayList<>();
         for (TransactionRecord r : records) {
             if (r == null || r.time == null) continue;
-            if (r.time.getYear() < ALIGN_START_YEAR) continue;
+            if (r.time.getYear() < periodStartYear || r.time.getYear() > periodEndYear) continue;
             if (amountOf(r).signum() <= 0) continue;
             if (TransactionClassifier.isInflow(r)) {
                 if (!isDeductedInflow(r, transfer)) inflows.add(r);
@@ -1080,7 +1066,8 @@ public class RiskEvaluator {
             }
         }
         addSourceIssue(inflows, outflows, transfer, periodInflow, assessment);
-        addDestinationIssue(subject, store, outflows, transfer, periodInflow, assessment);
+        addDestinationIssue(subject, store, outflows, transfer, periodInflow,
+                periodStartYear, periodEndYear, assessment);
         addTimeIssue(subject, records, inflows, transfer, periodInflow, lastDate, assessment);
     }
 
@@ -1125,7 +1112,7 @@ public class RiskEvaluator {
         }
         if (nonNatural.isEmpty()) {
             assessment.addMainIssue(new MainIssue("来源",
-                    ALIGN_START_YEAR + " 年起，本人账户流入中非自然人对手方 0 个。",
+                    "本人账户流入中非自然人对手方 0 个。",
                     BigDecimal.ZERO, Collections.emptyList()));
             return;
         }
@@ -1133,7 +1120,7 @@ public class RiskEvaluator {
         nonNatural.sort((a, b) -> b.inflow.compareTo(a.inflow));
         int shown = Math.min(3, nonNatural.size());
         StringBuilder sb = new StringBuilder();
-        sb.append(ALIGN_START_YEAR).append(" 年起，非自然人对手方 ").append(nonNatural.size())
+        sb.append("非自然人对手方 ").append(nonNatural.size())
                 .append(" 个，累计转入 ").append(yuan(total)).append(" 元，占区间流入 ")
                 .append(percent(total, periodInflow))
                 .append("；其中本人对其无转出的 ").append(oneWay).append(" 个。例证：");
@@ -1160,7 +1147,8 @@ public class RiskEvaluator {
     private void addDestinationIssue(String subject, AnalysisResultStore store,
                                      List<TransactionRecord> outflows,
                                      InternalTransferAnalyzer.Result transfer,
-                                     BigDecimal periodInflow, RiskAssessment assessment) {
+                                     BigDecimal periodInflow, int periodStartYear, int periodEndYear,
+                                     RiskAssessment assessment) {
         String ownerKey = subject.replaceAll("\\s+", "").trim();
         Map<String, PropertyRecord> unique = new LinkedHashMap<>();
         for (PropertyRecord p : store.getPropertyRecords()) {
@@ -1176,7 +1164,7 @@ public class RiskEvaluator {
         List<FactRow> assetFacts = new ArrayList<>();
         for (PropertyRecord p : unique.values()) {
             BigDecimal price = p.getTransactionAmount() != null
-                    ? p.getTransactionAmount().multiply(new BigDecimal("10000")) : BigDecimal.ZERO;
+                    ? p.getTransactionAmount() : BigDecimal.ZERO;
             assetTotal = assetTotal.add(price);
             if (assetFacts.size() < 10) {
                 String date = p.getRegisterDate() != null && !p.getRegisterDate().trim().isEmpty()
@@ -1234,13 +1222,15 @@ public class RiskEvaluator {
         wealthInsurance.addAll(transfer.wealthOutflowSet());
         wealthInsurance.addAll(transfer.insuranceOutflowSet());
         for (TransactionRecord r : wealthInsurance) {
-            if (r == null || r.time == null || r.time.getYear() < ALIGN_START_YEAR) continue;
+            if (r == null || r.time == null) continue;
+            int year = r.time.getYear();
+            if (year < periodStartYear || year > periodEndYear) continue;
             wealthInsuranceTotal = wealthInsuranceTotal.add(amountOf(r));
             wealthInsuranceCount++;
         }
 
         StringBuilder sb = new StringBuilder();
-        sb.append(ALIGN_START_YEAR).append(" 年起本人账户流入 ").append(yuan(periodInflow)).append(" 元");
+        sb.append("本人账户流入 ").append(yuan(periodInflow)).append(" 元");
         if (assetTotal.signum() > 0) {
             sb.append("；名下不动产登记价合计 ").append(yuan(assetTotal)).append(" 元，占区间流入 ")
                     .append(percent(assetTotal, periodInflow));
@@ -1284,14 +1274,14 @@ public class RiskEvaluator {
         }
         if (byYear.isEmpty()) {
             assessment.addMainIssue(new MainIssue("时间",
-                    ALIGN_START_YEAR + " 年起未发现本人账户流入记录。",
+                    "未发现本人账户流入记录。",
                     BigDecimal.ZERO, Collections.emptyList()));
             return;
         }
 
         int lastYear = byYear.lastKey();
         boolean lastIncomplete = lastYear == LocalDate.now().getYear();
-        StringBuilder sb = new StringBuilder(ALIGN_START_YEAR + " 年起逐年流入：");
+        StringBuilder sb = new StringBuilder("逐年流入：");
         boolean first = true;
         for (Map.Entry<Integer, BigDecimal> e : byYear.entrySet()) {
             if (!first) sb.append("；");
@@ -1613,6 +1603,25 @@ public class RiskEvaluator {
         return transfer.internalOutflowSet().contains(r) || transfer.wealthOutflowSet().contains(r);
     }
 
+    /** 区间内本人账户对划 + 理财赎回流入合计（含端点；0 / MAX 表示不设边界） */
+    private static BigDecimal deductedInflow(InternalTransferAnalyzer.Result transfer,
+                                             int fromYear, int toYear) {
+        BigDecimal sum = BigDecimal.ZERO;
+        for (InternalTransferAnalyzer.TransferPair p : transfer.getPairs()) {
+            if (p.in == null || p.in.time == null) continue;
+            int year = p.in.time.getYear();
+            if (year < fromYear || year > toYear) continue;
+            sum = sum.add(p.amount());
+        }
+        for (InternalTransferAnalyzer.WealthFlow w : transfer.getWealthFlows()) {
+            if (!w.inflow || w.insurance || w.record == null || w.record.time == null) continue;
+            int year = w.record.time.getYear();
+            if (year < fromYear || year > toYear) continue;
+            sum = sum.add(w.amount());
+        }
+        return sum;
+    }
+
     /** 支撑事实的明细标记：让读者不必自行猜测该行是否已被剔除口径 */
     private static String factTag(TransactionRecord r, InternalTransferAnalyzer.Result transfer) {
         if (transfer.internalInflowSet().contains(r) || transfer.internalOutflowSet().contains(r)) return "本人对划";
@@ -1731,6 +1740,7 @@ public class RiskEvaluator {
     }
 
 
+    /** 名下不动产登记交易价合计（元） */
     private BigDecimal propertyPrice(AnalysisResultStore store, String subject) {
         String ownerKey = subject.replaceAll("\\s+", "").trim();
         Map<String, PropertyRecord> unique = new LinkedHashMap<>();
@@ -1744,7 +1754,9 @@ public class RiskEvaluator {
         }
         BigDecimal price = BigDecimal.ZERO;
         for (PropertyRecord p : unique.values()) {
-            if (p.getTransactionAmount() != null) price = price.add(p.getTransactionAmount());
+            if (p.getTransactionAmount() != null) {
+                price = price.add(p.getTransactionAmount());
+            }
         }
         return price;
     }

@@ -50,6 +50,15 @@ public class IncomeGapAnalyzer {
     /** 现金支取 */
     private static final String[] CASH_KEYS = {"取现", "取款", "提现", "ATM"};
 
+    /**
+     * 现金存入（与 {@link #CASH_KEYS} 对称）。
+     * 只认明确的现金语义，不含裸「存款/存入」：后者会把「转帐存入」「利息存入」「存款利息」算成存现。
+     */
+    private static final String[] CASH_IN_KEYS = {
+            "存现", "现金存入", "现金存款", "ATM存款", "无卡存款", "自助存款",
+            "柜台存现", "柜面存款", "存入现金"
+    };
+
     /** 房产购置付款对手方特征 */
     private static final String[] PROPERTY_PAYEE_KEYS = {
             "开发", "置业", "地产", "不动产", "房产", "房管", "土地", "建设", "置业发展",
@@ -358,6 +367,9 @@ public class IncomeGapAnalyzer {
         /** 空对手方中可识别为现金支取的部分，仅用于文案拆分，不重复计入盈亏 */
         public BigDecimal blankCash = BigDecimal.ZERO;
         public int blankCashCount;
+        /** 空对手方流入中可识别为现金存入的部分，与 {@link #blankCash} 对称，仅用于文案拆分 */
+        public BigDecimal blankCashIn = BigDecimal.ZERO;
+        public int blankCashInCount;
         public BigDecimal insurance = BigDecimal.ZERO;
         public int insuranceCount;
         public BigDecimal wealth = BigDecimal.ZERO;
@@ -562,7 +574,13 @@ public class IncomeGapAnalyzer {
                                               InternalTransferAnalyzer.Result transfers) {
         OutflowSplit s = new OutflowSplit();
         for (TransactionRecord r : records) {
-            if (r == null || !TransactionClassifier.isOutflow(r)) continue;
+            if (r == null) continue;
+            // 流入侧只取「无交易对方里的现金存入」，与下方 blankCash 同构，供来源文案直接读取
+            if (TransactionClassifier.isInflow(r)) {
+                accumulateBlankCashIn(s, r);
+                continue;
+            }
+            if (!TransactionClassifier.isOutflow(r)) continue;
             BigDecimal amount = r.amountAbs != null ? r.amountAbs
                     : (r.amount != null ? r.amount.abs() : BigDecimal.ZERO);
             if (amount.signum() <= 0) continue;
@@ -597,6 +615,26 @@ public class IncomeGapAnalyzer {
             }
         }
         return s;
+    }
+
+    /**
+     * 「无交易对方」桶内的现金存入：与 {@link #splitOutflows} 里 blankCash 的判定键对称
+     * （现金标志 + 现金语义关键词），同一批记录、同一个空对手方判定、同一处结果对象。
+     */
+    private static void accumulateBlankCashIn(OutflowSplit s, TransactionRecord r) {
+        if (r.time == null) return;
+        BigDecimal amount = r.amountAbs != null ? r.amountAbs
+                : (r.amount != null ? r.amount.abs() : BigDecimal.ZERO);
+        if (amount.signum() <= 0) return;
+        String cp = r.counterpartyClean != null
+                ? cleanName(r.counterpartyClean) : cleanName(r.counterparty);
+        if (!cp.isEmpty()) return;
+        String cashText = joinText(r.summary, r.remark, r.tradeType);
+        if ((r.isCashTransaction && "存款".equals(r.cashType))
+                || containsAny(cashText, CASH_IN_KEYS)) {
+            s.blankCashIn = s.blankCashIn.add(amount);
+            s.blankCashInCount++;
+        }
     }
 
     /**

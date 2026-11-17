@@ -23,8 +23,6 @@ import javax.swing.border.EmptyBorder;
 import javax.swing.table.DefaultTableCellRenderer;
 import javax.swing.table.DefaultTableModel;
 import java.awt.*;
-import java.awt.event.ComponentAdapter;
-import java.awt.event.ComponentEvent;
 import java.awt.event.MouseAdapter;
 import java.awt.event.MouseEvent;
 import java.math.BigDecimal;
@@ -79,17 +77,12 @@ public class IncomeGapPanel extends JPanel {
     private final JTable yearTable;
     private final JTable monthTable;
     private final JLabel coverageLabel;
-    /** 顶部一行：剔除口径交代（单行优先，窄窗口折行），不再叙述为资金活动 */
-    private final WrapNote deductNote;
-    private final JLabel weakPairLink;
 
     private String currentPerson;
     private IncomeGapAnalyzer.Result lastResult;
     /** 分析层唯一结果（store），分析主体直接复用，不在界面重算 */
     private String authoritativePerson;
     private IncomeGapAnalyzer.Result authoritativeResult;
-    /** 当前主体的内部划转结果（纯内存，与收支缺口共用同一份流水） */
-    private InternalTransferAnalyzer.Result lastTransfer;
     private Consumer<List<String>> penetrateCallback;
 
     private Map<String, List<TransactionRecord>> recordsByPerson = Collections.emptyMap();
@@ -120,31 +113,7 @@ public class IncomeGapPanel extends JPanel {
         coverageLabel.setForeground(UIConstants.TEXT_SECONDARY);
         filterBar.add(coverageLabel, BorderLayout.EAST);
 
-        // 第二行：剔除口径说明（受影响的"不明流入"在卡片/台账里以"剔前 → 剔后"并列展示）
-        deductNote = new WrapNote();
-        deductNote.addComponentListener(new ComponentAdapter() {
-            @Override public void componentResized(ComponentEvent e) {
-                deductNote.applyWidth(deductNote.getWidth());
-            }
-        });
-
-        JPanel internalBar = new JPanel(new BorderLayout(8, 0));
-        internalBar.setBackground(UIConstants.PAGE_BG);
-        internalBar.add(deductNote, BorderLayout.CENTER);
-
-        JPanel internalLinks = new JPanel(new FlowLayout(FlowLayout.RIGHT, 12, 0));
-        internalLinks.setBackground(UIConstants.PAGE_BG);
-        internalLinks.add(linkLabel("剔除构成", () -> showTransferDetail(false)));
-        weakPairLink = linkLabel("弱证据明细", () -> showTransferDetail(true));
-        internalLinks.add(weakPairLink);
-        internalBar.add(internalLinks, BorderLayout.EAST);
-
-        // filterBar 原为页面 NORTH；再套一层竖直容器放第二行，避免挤压 KPI 卡片
-        JPanel headerPanel = new JPanel(new BorderLayout(0, 2));
-        headerPanel.setBackground(UIConstants.PAGE_BG);
-        headerPanel.add(filterBar, BorderLayout.NORTH);
-        headerPanel.add(internalBar, BorderLayout.CENTER);
-        add(headerPanel, BorderLayout.NORTH);
+        add(filterBar, BorderLayout.NORTH);
 
         // 内容：KPI + 曲线 + 台账 + 对撞
         // 高度锁定首选值，防止 BoxLayout 把多余纵向空间分给卡片导致被拉高
@@ -264,7 +233,6 @@ public class IncomeGapPanel extends JPanel {
         vehicles = Collections.emptyList();
         currentPerson = null;
         lastResult = null;
-        resetInternalTransferBar();
         clearTables();
         statCardsPanel.removeAll();
         chartHost.removeAll();
@@ -283,7 +251,6 @@ public class IncomeGapPanel extends JPanel {
         lastResult = null;
         if (currentPerson == null) {
             coverageLabel.setText(" ");
-            resetInternalTransferBar();
             revalidate();
             repaint();
             return;
@@ -305,10 +272,6 @@ public class IncomeGapPanel extends JPanel {
             }
             IncomeGapAnalyzer.Result result = authoritativeResult;
             this.lastResult = result;
-
-            // 内部划转由分析层一并产出，面板不再自行扣减
-            this.lastTransfer = result.transfers;
-            updateInternalTransferBar();
 
             fillYearTable(result);
             fillMonthTable(result);
@@ -467,12 +430,11 @@ public class IncomeGapPanel extends JPanel {
                 UIConstants.WARNING_COLOR);
         otherInflowCard.setToolTipText("剔前含对划/理财流入；剔后已扣内部划转流入 "
                 + InternalTransferAnalyzer.formatAmount(deductedInflow) + " 元"
-                + (lastTransfer != null
-                        ? "（对划 " + lastTransfer.pairCount() + " 笔 / "
-                          + InternalTransferAnalyzer.formatAmount(lastTransfer.pairInflowTotal(0)) + " 元）。保险 "
-                          + lastTransfer.insuranceInflowCount(0) + " 笔 / "
-                          + InternalTransferAnalyzer.formatAmount(lastTransfer.insuranceInflowTotal(0))
-                          + " 元单列待复核、未扣。" : "。")
+                + "（对划 " + result.transfers.pairCount() + " 笔 / "
+                + InternalTransferAnalyzer.formatAmount(result.transfers.pairInflowTotal(0)) + " 元）。保险 "
+                + result.transfers.insuranceInflowCount(0) + " 笔 / "
+                + InternalTransferAnalyzer.formatAmount(result.transfers.insuranceInflowTotal(0))
+                + " 元单列待复核、未扣。"
                 + "双击台账单元格可穿透对应类别明细");
         statCardsPanel.add(otherInflowCard);
         String maxMonth = result.maxGapMonth == null ? "无"
@@ -501,160 +463,6 @@ public class IncomeGapPanel extends JPanel {
                 + InternalTransferAnalyzer.formatAmount(before.subtract(deducted)) + " 元；剔除 "
                 + InternalTransferAnalyzer.formatAmount(deducted) + " 元（" + n
                 + " 笔，本人对划/理财申赎已从不明流入扣除）";
-    }
-
-    private void resetInternalTransferBar() {
-        lastTransfer = null;
-        deductNote.setText(" ");
-        weakPairLink.setText(" ");
-    }
-
-    private void updateInternalTransferBar() {
-        if (lastTransfer == null) {
-            resetInternalTransferBar();
-            return;
-        }
-        int sinceYear = InternalTransferAnalyzer.ALIGN_START_YEAR;
-        deductNote.setText("已剔除：本人账户对划 "
-                + lastTransfer.pairCount() + " 笔 / "
-                + InternalTransferAnalyzer.formatAmount(lastTransfer.pairInflowTotal(0)) + " 元"
-                + "（含同卡对倒 " + lastTransfer.sameAccountPairCount() + " 笔 / "
-                + InternalTransferAnalyzer.formatAmount(lastTransfer.sameAccountPairInflowTotal(0)) + " 元；"
-                + sinceYear + " 年起 " + lastTransfer.pairCount(sinceYear) + " 笔 / "
-                + InternalTransferAnalyzer.formatAmount(lastTransfer.pairInflowTotal(sinceYear)) + " 元；"
-                + "弱证据 " + lastTransfer.weakPairCount() + " 对 / "
-                + InternalTransferAnalyzer.formatAmount(lastTransfer.weakInflowTotal()) + " 元）"
-                + "、理财申赎 " + lastTransfer.wealthInflowCount(0) + " 笔 / "
-                + InternalTransferAnalyzer.formatAmount(lastTransfer.wealthInflowTotal(0)) + " 元"
-                + "（" + sinceYear + " 年起 " + lastTransfer.wealthInflowCount(sinceYear) + " 笔 / "
-                + InternalTransferAnalyzer.formatAmount(lastTransfer.wealthInflowTotal(sinceYear)) + " 元）"
-                + "；保险 " + lastTransfer.insuranceInflowCount(0) + " 笔 / "
-                + InternalTransferAnalyzer.formatAmount(lastTransfer.insuranceInflowTotal(0))
-                + " 元单列待复核、未计入剔除。");
-        weakPairLink.setText("弱证据明细");
-    }
-
-    /** 内部划转/弱证据明细：同一弹窗，弱证据只是加了过滤，不新开页签 */
-    private void showTransferDetail(boolean weakOnly) {
-        if (lastTransfer == null || lastTransfer.getPairs().isEmpty()) {
-            JOptionPane.showMessageDialog(this, "当前主体没有内部划转记录。",
-                    weakOnly ? "弱证据对划" : "内部划转明细", JOptionPane.INFORMATION_MESSAGE);
-            return;
-        }
-        List<InternalTransferAnalyzer.TransferPair> pairs = new ArrayList<>();
-        for (InternalTransferAnalyzer.TransferPair pair : lastTransfer.getPairs()) {
-            if (!weakOnly || pair.weak) pairs.add(pair);
-        }
-        if (pairs.isEmpty()) {
-            JOptionPane.showMessageDialog(this, "当前主体没有弱证据对划。",
-                    "弱证据对划", JOptionPane.INFORMATION_MESSAGE);
-            return;
-        }
-        pairs.sort((a, b) -> b.amount().compareTo(a.amount()));
-
-        BigDecimal total = BigDecimal.ZERO;
-        for (InternalTransferAnalyzer.TransferPair pair : pairs) total = total.add(pair.amount());
-
-        String[] cols = {"入账时间", "金额(元)", "出账账号", "入账账号", "证据", "同额候选", "行号(出/入)"};
-        DefaultTableModel model = new DefaultTableModel(cols, 0) {
-            @Override public boolean isCellEditable(int row, int column) { return false; }
-        };
-        for (InternalTransferAnalyzer.TransferPair pair : pairs) {
-            model.addRow(new Object[]{
-                    pair.in.time != null ? pair.in.time.toString().replace('T', ' ') : "—",
-                    InternalTransferAnalyzer.formatAmount(pair.amount()),
-                    maskAccount(pair.out.account),
-                    maskAccount(pair.in.account),
-                    pair.weak ? "弱（双方对手账号均空）" : "强",
-                    pair.candidateCount > 1 ? pair.candidateCount + "（择优）" : "唯一",
-                    pair.outRow() + 1 + " / " + (pair.inRow() + 1)
-            });
-        }
-
-        JTable table = new JTable(model);
-        TabUIHelper.styleDataTable(table);
-        table.setAutoResizeMode(JTable.AUTO_RESIZE_ALL_COLUMNS);
-
-        JDialog dialog = new JDialog(SwingUtilities.getWindowAncestor(this),
-                (weakOnly ? "弱证据对划" : "内部划转明细") + "（" + pairs.size() + " 对 · "
-                        + InternalTransferAnalyzer.formatAmount(total) + " 元）",
-                Dialog.ModalityType.MODELESS);
-        dialog.setLayout(new BorderLayout(0, 6));
-
-        JLabel tip = new JLabel("  双击明细行 → 在汇总流水中定位出账原始记录；账号仅显示后四位；行号按数据行（不含表头）");
-        tip.setFont(UIConstants.CAPTION_FONT);
-        tip.setForeground(UIConstants.TEXT_SECONDARY);
-        tip.setBorder(new EmptyBorder(8, 8, 0, 8));
-        dialog.add(tip, BorderLayout.NORTH);
-
-        JScrollPane scroll = new JScrollPane(table);
-        scroll.setBorder(new EmptyBorder(0, 8, 8, 8));
-        dialog.add(scroll, BorderLayout.CENTER);
-
-        table.addMouseListener(new MouseAdapter() {
-            @Override public void mouseClicked(MouseEvent e) {
-                if (e.getClickCount() == 2 && table.getSelectedRow() >= 0 && penetrateCallback != null) {
-                    InternalTransferAnalyzer.TransferPair pair = pairs.get(table.getSelectedRow());
-                    if (pair.out.originalRow != null) {
-                        penetrateCallback.accept(pair.out.originalRow);
-                        dialog.dispose();
-                    }
-                }
-            }
-        });
-
-        dialog.setSize(900, 440);
-        dialog.setLocationRelativeTo(this);
-        dialog.setVisible(true);
-    }
-
-    /** 账号脱敏：只保留后四位（界面不出现完整账号） */
-    private static String maskAccount(String account) {
-        if (account == null || account.trim().isEmpty()) return "—";
-        String s = account.trim();
-        return s.length() <= 4 ? s : "****" + s.substring(s.length() - 4);
-    }
-
-    private JLabel linkLabel(String text, Runnable action) {
-        JLabel label = new JLabel(text);
-        label.setFont(UIConstants.CAPTION_FONT);
-        label.setForeground(UIConstants.PRIMARY_COLOR);
-        label.setCursor(Cursor.getPredefinedCursor(Cursor.HAND_CURSOR));
-        label.addMouseListener(new MouseAdapter() {
-            @Override public void mouseClicked(MouseEvent e) {
-                action.run();
-            }
-        });
-        return label;
-    }
-
-    /**
-     * 顶部口径说明：宽窗口一行、窄窗口自动折行；
-     * 高度按当前宽度实算，避免 BorderLayout 下文字被裁切。
-     */
-    private static class WrapNote extends JTextArea {
-        private int appliedWidth = -1;
-
-        WrapNote() {
-            super(" ");
-            setEditable(false);
-            setLineWrap(true);
-            setWrapStyleWord(true);
-            setOpaque(false);
-            setFocusable(false);
-            setBorder(null);
-            setFont(UIConstants.CAPTION_FONT);
-            setForeground(UIConstants.TEXT_SECONDARY);
-        }
-
-        void applyWidth(int width) {
-            int w = Math.max(120, width);
-            if (w == appliedWidth) return;
-            appliedWidth = w;
-            setSize(w, Short.MAX_VALUE);
-            revalidate();
-            repaint();
-        }
     }
 
     private void buildChart(IncomeGapAnalyzer.Result result) {

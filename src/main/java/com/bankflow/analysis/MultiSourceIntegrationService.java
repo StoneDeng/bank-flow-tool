@@ -494,7 +494,7 @@ public class MultiSourceIntegrationService {
             listener.onLog("  房产记录：" + properties.size() + " 条（按权利人+单元去重后 " + uniquePropertyUnits + " 套）\n");
             for (PropertyRecord p : properties) {
                 listener.onLog("    " + p.getOwnerName() + " - " + p.getLocation() +
-                    (p.getTransactionAmount() != null ? " (" + p.getTransactionAmount() + "万元)" : "") + "\n");
+                    (p.getTransactionAmount() != null ? " (" + p.getTransactionAmount() + "元)" : "") + "\n");
             }
 
             resultStore.setVehicleRecords(vehicles);

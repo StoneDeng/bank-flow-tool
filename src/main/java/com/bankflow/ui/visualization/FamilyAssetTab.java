@@ -473,7 +473,7 @@ public class FamilyAssetTab extends JPanel {
         if (personProps.isEmpty()) return null;
         String[] columnNames = {"坐落", "面积(m²)", "用途", "交易金额(万元)", "权属状态", "登记时间", "共有情况"};
         Object[][] data = new Object[personProps.size()][7];
-        for (int i = 0; i < personProps.size(); i++) { PropertyRecord p = personProps.get(i); data[i][0] = p.getLocation(); data[i][1] = p.getArea() != null ? p.getArea().toPlainString() : ""; data[i][2] = p.getPurpose(); data[i][3] = p.getTransactionAmount() != null ? p.getTransactionAmount().toPlainString() : ""; data[i][4] = p.getStatus(); data[i][5] = p.getRegisterDate(); data[i][6] = p.getCoOwnership(); }
+        for (int i = 0; i < personProps.size(); i++) { PropertyRecord p = personProps.get(i); data[i][0] = p.getLocation(); data[i][1] = p.getArea() != null ? p.getArea().toPlainString() : ""; data[i][2] = p.getPurpose(); data[i][3] = p.getTransactionAmount() != null ? IncomeGapAnalyzer.wan(p.getTransactionAmount()) : ""; data[i][4] = p.getStatus(); data[i][5] = p.getRegisterDate(); data[i][6] = p.getCoOwnership(); }
         JTable table = createStyledTable(data, columnNames);
         table.getColumnModel().getColumn(0).setPreferredWidth(200); table.getColumnModel().getColumn(1).setPreferredWidth(80); table.getColumnModel().getColumn(2).setPreferredWidth(80); table.getColumnModel().getColumn(3).setPreferredWidth(100); table.getColumnModel().getColumn(4).setPreferredWidth(70); table.getColumnModel().getColumn(5).setPreferredWidth(130); table.getColumnModel().getColumn(6).setPreferredWidth(70);
         applyTablePreferredSize(table); return table;

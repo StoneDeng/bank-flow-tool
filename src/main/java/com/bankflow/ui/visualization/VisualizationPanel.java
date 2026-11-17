@@ -532,6 +532,9 @@ public class VisualizationPanel extends JPanel {
     }
 
     private void updateFamilyAssetTab() {
+        // 收支缺口先注入：后面任一步（履历/异常上下文等）抛错都不能让缺口结果到不了页签
+        familyAssetTab.setAuthoritativeGap(pendingTargetPerson, pendingIncomeGapResult);
+        familyAssetTab.setAnalysisSubject(pendingTargetPerson);
         if (pendingTransactions != null) {
             familyAssetTab.setTransactions(pendingTransactions);
         }
@@ -548,10 +551,6 @@ public class VisualizationPanel extends JPanel {
                 (System.nanoTime() - resumeT0) / 1_000_000,
                 "target=" + pendingTargetPerson + " anomalies="
                         + (pendingAnomalyTransactions == null ? 0 : pendingAnomalyTransactions.size()));
-        // 收支缺口目标主体直接复用分析层结果，页签不再重算
-        familyAssetTab.setAuthoritativeGap(pendingTargetPerson, pendingIncomeGapResult);
-        // 页签重新激活时同步收支缺口的分析主体（=左侧目标人员）
-        familyAssetTab.setAnalysisSubject(pendingTargetPerson);
     }
 
     /** 人事档案上传按钮开关：加载/分析进行中置灰，完成后启用 */

@@ -483,9 +483,15 @@ public class TellerCollisionTab extends JPanel {
             summaryLabel.setText("目标人员带柜员号的现金交易：0");
             setHint("目标人员没有可用的现金存取现柜员号，或该主体主要走转账");
         } else {
-            summaryLabel.setText("目标人员涉及柜员 " + targetTellerGroups + " 个 / 与其他主体共用 " + collisionGroups + " 个"
+            summaryLabel.setText("目标人员涉及柜员 " + targetTellerGroups + " 个"
+                    + (collisionGroups > 0
+                            ? " / 与其他主体共用 " + collisionGroups + " 个"
+                            : "，无与其他主体共用")
                     + (sameDayHitGroups > 0 ? " / 同日存取 " + sameDayHitGroups + " 组（已标红）" : ""));
-            setHint("");
+            // 有柜员数据但无共用组时，表格为空属正常结果，补一句说明避免被误认为功能异常
+            setHint(collisionGroups == 0
+                    ? "下表仅列出与其他主体共用柜员的分组；本主体柜员交易已统计，无碰撞记录。"
+                    : "");
         }
         com.bankflow.util.TimingLogger.record("click.teller.render",
                 (System.nanoTime() - renderT0) / 1_000_000,

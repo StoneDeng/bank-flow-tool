@@ -749,59 +749,23 @@ public class CollisionAnalysisTab extends JPanel {
                 } else {
                     flow[0] = flow[0].add(amount.abs());
                 }
-                // 笔数改为合并后统一重算（避免双边流水重复计数）
+                // 笔数在扫描后按明细统一重算
 
                 String direction = isOutgoingFromSubject
                     ? (involvedSubject + "→" + collisionPerson)
                     : (collisionPerson + "→" + involvedSubject);
-                data.transactionDetails.add(new String[]{involvedSubject, direction, amount.abs().toPlainString(), date, summary});
-                data.detailRecords.add(record);
+                // 明细只取主体自己流水那一行；交集人流水仅参与上方流入/流出兜底累加，不再重复铺进明细
+                if (subjectIsName) {
+                    data.transactionDetails.add(new String[]{involvedSubject, direction, amount.abs().toPlainString(), date, summary});
+                    data.detailRecords.add(record);
+                }
             } catch (Exception e) { badRecords++; }
         }
         if (badRecords > 0) {
             System.err.println("[CollisionAnalysisTab] 深度分析扫描跳过异常流水 " + badRecords + " 行");
         }
 
-        // ── 合并同方向同金额同日且时间差≤5分钟的重复行（同一笔转账的双边流水合并为一笔） ──
-        if (data.transactionDetails.size() > 1) {
-            // 先按方向/金额/日期/时间排序
-            List<Integer> order = new ArrayList<>();
-            for (int i = 0; i < data.transactionDetails.size(); i++) order.add(i);
-            order.sort((a, b) -> {
-                String da = data.transactionDetails.get(a)[1], db = data.transactionDetails.get(b)[1];
-                if (!da.equals(db)) return da.compareTo(db);
-                String aa = data.transactionDetails.get(a)[2], ab = data.transactionDetails.get(b)[2];
-                if (!aa.equals(ab)) return aa.compareTo(ab);
-                String ta = data.transactionDetails.get(a)[3], tb = data.transactionDetails.get(b)[3];
-                return ta.compareTo(tb);
-            });
-
-            List<String[]> mergedDetails = new ArrayList<>();
-            List<TransactionRecord> mergedRecords = new ArrayList<>();
-            int lastIdx = -1;
-            for (int idx : order) {
-                String[] cur = data.transactionDetails.get(idx);
-                TransactionRecord curRec = data.detailRecords.get(idx);
-                if (lastIdx >= 0) {
-                    String[] prev = mergedDetails.get(lastIdx);
-                    TransactionRecord prevRec = mergedRecords.get(lastIdx);
-                    // 同方向、同金额、同日期、时间差 ≤ 5 分钟 → 合并跳过
-                    if (cur[1].equals(prev[1])
-                            && cur[2].equals(prev[2])
-                            && isSameDay(curRec, prevRec)
-                            && isWithinMinutes(curRec, prevRec, 5)) {
-                        continue;
-                    }
-                }
-                mergedDetails.add(cur);
-                mergedRecords.add(curRec);
-                lastIdx++;
-            }
-            data.transactionDetails = mergedDetails;
-            data.detailRecords = mergedRecords;
-        }
-
-        // ── 合并完成后统一重算 subjectFlowMap 笔数（金额保持原始累加不动） ──
+        // ── 统一重算 subjectFlowMap 笔数（金额保持原始累加不动） ──
         data.subjectFlowMap.replaceAll((sub, flow) -> new BigDecimal[]{flow[0], flow[1], BigDecimal.ZERO});
         for (int i = 0; i < data.transactionDetails.size(); i++) {
             String involvedSubject = data.transactionDetails.get(i)[0];
@@ -810,28 +774,6 @@ public class CollisionAnalysisTab extends JPanel {
         }
 
         return data;
-    }
-
-    /** 判断两条记录是否同一天 */
-    private static boolean isSameDay(TransactionRecord a, TransactionRecord b) {
-        if (a == null || b == null) return false;
-        java.time.LocalDateTime ta = a.time, tb = b.time;
-        if (ta == null || tb == null) {
-            // time 缺失时回退到格式化日期字符串比较
-            String da = a.getFormattedTime() != null ? a.getFormattedTime().substring(0, Math.min(10, a.getFormattedTime().length())) : "";
-            String db = b.getFormattedTime() != null ? b.getFormattedTime().substring(0, Math.min(10, b.getFormattedTime().length())) : "";
-            return !da.isEmpty() && da.equals(db);
-        }
-        return ta.toLocalDate().equals(tb.toLocalDate());
-    }
-
-    /** 判断两条记录时间差是否 ≤ 指定分钟数（任一时间为 null 时视为满足，避免误杀） */
-    private static boolean isWithinMinutes(TransactionRecord a, TransactionRecord b, int minutes) {
-        java.time.LocalDateTime ta = a != null ? a.time : null;
-        java.time.LocalDateTime tb = b != null ? b.time : null;
-        if (ta == null || tb == null) return true;
-        long diff = Math.abs(java.time.Duration.between(ta, tb).toMinutes());
-        return diff <= minutes;
     }
 
     // ==================== 层级1各模块 ====================

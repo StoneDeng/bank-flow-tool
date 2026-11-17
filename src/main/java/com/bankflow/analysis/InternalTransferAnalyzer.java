@@ -6,7 +6,6 @@ import com.bankflow.util.TransactionClassifier;
 
 import java.math.BigDecimal;
 import java.math.RoundingMode;
-import java.text.DecimalFormat;
 import java.time.temporal.ChronoUnit;
 import java.util.*;
 
@@ -36,8 +35,6 @@ public final class InternalTransferAnalyzer {
     public static final BigDecimal AMOUNT_TOLERANCE = new BigDecimal("0.01");
     /** 时间窗口（日历日）：标定显示放宽窗口对 2019 年起结果零影响，固定同日 */
     public static final int WINDOW_DAYS = 0;
-    /** 报告/界面的起算年 */
-    public static final int ALIGN_START_YEAR = 2019;
 
     private static final String[] ORG_KEYWORDS = {
             "银行", "公司", "证券", "基金", "保险", "信托", "资产", "财富", "理财", "期货", "黄金",
@@ -284,17 +281,6 @@ public final class InternalTransferAnalyzer {
             for (WealthFlow w : wealthFlows)
                 if (!w.inflow && w.insurance && since(w.record, sinceYear)) s = s.add(w.amount());
             return s;
-        }
-
-        /** 一行摘要（全期 + 2019 年起 + 弱证据），供界面/日志直接展示 */
-        public String summaryLine() {
-            DecimalFormat fmt = new DecimalFormat("#,##0.00");
-            return "内部划转 " + pairCount() + " 笔 / " + fmt.format(pairInflowTotal(0)) + " 元"
-                    + "（2019 年起 " + pairCount(ALIGN_START_YEAR) + " 笔 / "
-                    + fmt.format(pairInflowTotal(ALIGN_START_YEAR)) + " 元；弱证据 "
-                    + weakPairCount() + " 笔 / " + fmt.format(weakInflowTotal()) + " 元）"
-                    + "；理财申赎 " + wealthInflowCount(0) + " 笔流入 / " + fmt.format(wealthInflowTotal(0)) + " 元"
-                    + "；保险待复核 " + insuranceInflowCount(0) + " 笔 / " + fmt.format(insuranceInflowTotal(0)) + " 元";
         }
     }
 
