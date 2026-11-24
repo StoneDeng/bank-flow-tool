@@ -156,6 +156,23 @@ public class AnomalyDetector implements Analyzer {
      * @return true-是现金交易，false-非现金交易
      */
     private boolean isCashTransaction(String tradeTypeCategory, String tradeSummary, String cashFlag) {
+        return isCashTransaction(tradeTypeCategory, tradeSummary, cashFlag,
+                depositKeywords, withdrawKeywords, keywordMatchMode);
+    }
+
+    /**
+     * 现金交易判定的唯一实现：异常交易检测（带 1 万门槛）与交易类型分类（不限金额）共用。
+     *
+     * @param tradeTypeCategory 交易类型
+     * @param tradeSummary      交易摘要
+     * @param cashFlag          现金标志
+     * @param depositKeywords   存现词表（与异常检测同一份配置）
+     * @param withdrawKeywords  取现词表（与异常检测同一份配置）
+     * @param keywordMatchMode  匹配模式（CONTAINS/EQUALS）
+     */
+    public static boolean isCashTransaction(String tradeTypeCategory, String tradeSummary, String cashFlag,
+                                            Set<String> depositKeywords, Set<String> withdrawKeywords,
+                                            String keywordMatchMode) {
         // 交易类型列直接标注"现金"（trim + contains 双重保护）
         if (tradeTypeCategory != null) {
             String trimmed = tradeTypeCategory.trim();

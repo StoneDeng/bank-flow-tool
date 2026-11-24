@@ -91,9 +91,35 @@ public final class UIConstants {
     public static final Color RELATION_PINK    = new Color(233, 30, 99);   // 关系类型-粉（兼重要标记字色）
     public static final Color RELATION_TEAL    = new Color(0, 150, 136);   // 关系类型-青
     public static final Color RELATION_MARK_BG = new Color(255, 236, 240); // 重要标记行底
+    public static final Color RELATION_ROW_BG  = new Color(0xFD, 0xEC, 0xEA); // 亲密行整行浅粉底 #FDECEA
+    public static final Color RELATION_PINK_BG     = new Color(252, 228, 236); // 亲密关系提示框底 #FCE4EC
+    public static final Color RELATION_PINK_BORDER = new Color(244, 143, 177); // 亲密关系提示框描边 #F48FB1
+    public static final Color RELATION_PINK_DEEP   = new Color(194, 24, 91);   // 亲密关系标题字 #C2185B
+    public static final Color RELATION_PINK_TEXT   = new Color(136, 14, 79);   // 亲密关系明细字 #880E4F
+    public static final Color RELATION_AMBER_BORDER = new Color(255, 224, 130); // 专家提示框描边 #FFE082
     public static final Color STAT_BLUE        = new Color(33, 150, 243);  // 房产统计卡
     public static final Color WITHDRAW_COLOR   = new Color(134, 100, 180); // 取现异常统计紫
     public static final Color WARNING_DARK     = WARNING_COLOR;            // 深色警告文字（收敛到警告橙）
+
+    // ===================== 语义色：内联 HTML（键值对 / 提示卡） =====================
+    public static final Color HTML_KV_KEY_FG  = new Color(0x88, 0x88, 0x88); // 键值对键名灰
+    public static final Color HTML_VALUE_FG   = new Color(0x33, 0x33, 0x33); // 键值对/提示卡正文深灰
+    public static final Color HTML_LABEL_FG   = new Color(0x66, 0x66, 0x66); // 提示卡字段名灰
+    public static final Color HTML_DIVIDER    = new Color(0xDD, 0xDD, 0xDD); // 提示卡区块分割线
+    public static final Color WARNING_ICON_FG = new Color(0xF5, 0x7F, 0x17); // 警示图标橙
+
+    // ===================== 语义色：资金链路提示卡 =====================
+    public static final Color FLOW_LOOP_FG      = new Color(0xD3, 0x2F, 0x2F); // 循环回流警示红
+    public static final Color FLOW_BACKFLOW_FG  = new Color(0xF5, 0x7C, 0x00); // 疑似回流警示橙
+    public static final Color FLOW_RISK_BORDER  = new Color(0xFF, 0xE0, 0xB2); // 风险原因卡描边
+    public static final Color FLOW_BREAK_BG     = new Color(0xFD, 0xEC, 0xEA); // 断链提示卡浅红底
+    public static final Color FLOW_BREAK_BORDER = new Color(0xF5, 0xC6, 0xCB); // 断链提示卡描边
+
+    // ===================== 语义色：账户/履历状态（Element 色板） =====================
+    public static final Color STATE_GOOD_FG = new Color(0x67, 0xC2, 0x3A); // 正常 / 低风险
+    public static final Color STATE_WARN_FG = new Color(0xE6, 0xA2, 0x3C); // 异常 / 中风险
+    public static final Color STATE_BAD_FG  = new Color(0xF5, 0x6C, 0x6C); // 高风险
+    public static final Color COLLISION_ARROW_FG = new Color(0xFA, 0x8C, 0x16); // 碰撞路径箭头橙
 
     // ===================== 背景色层级 =====================
     public static final Color APP_BACKGROUND  = new Color(245, 245, 245); // 页面背景 #F5F5F5
@@ -141,6 +167,12 @@ public final class UIConstants {
 
     // ===================== 阴影（供自定义阴影边框使用） =====================
     public static final Color SHADOW_COLOR = new Color(0, 0, 0, 18);
+
+    // ===================== 标题装饰条 =====================
+    /** 标题前竖条宽（px），全工程统一 */
+    public static final int SECTION_BAR_W = 3;
+    /** 标题前竖条高（px），全工程统一 */
+    public static final int SECTION_BAR_H = 14;
 
     // ===================== 圆角（扁平化圆角体系） =====================
     // 使用约定：RADIUS_MD 只给「卡片类」（统计卡 / 信息卡 / 面板卡片）使用；
@@ -210,7 +242,7 @@ public final class UIConstants {
         return Math.max(fm.getHeight() + verticalPadding, 26);
     }
 
-    public static final int TABLE_ROW_HEIGHT    = computeRowHeight(SMALL_FONT);
+    public static final int TABLE_ROW_HEIGHT    = computeRowHeight(TABLE_BODY_FONT);
     public static final int TABLE_HEADER_HEIGHT = 36;   // 全工程唯一表头高度，不再按 DPI 计算
     public static final int LIST_CELL_HEIGHT    = computeRowHeight(LABEL_FONT);
 

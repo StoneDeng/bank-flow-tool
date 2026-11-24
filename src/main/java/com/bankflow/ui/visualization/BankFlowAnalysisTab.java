@@ -46,6 +46,7 @@ public class BankFlowAnalysisTab extends JPanel {
     private List<String> pendingHeaders;
     // 关联账号
     private List<Relationship> pendingRelationships;
+    private com.bankflow.analysis.TransactionCategoryAnalyzer.Summary pendingCategorySummary;
     private String pendingRelTargetPerson;
     // 资金流向
     private List<FundPath> pendingFundPaths;
@@ -58,7 +59,7 @@ public class BankFlowAnalysisTab extends JPanel {
 
         subTabbedPane = new JTabbedPane(JTabbedPane.TOP, JTabbedPane.SCROLL_TAB_LAYOUT);
         subTabbedPane.setFont(LABEL_FONT);
-        com.bankflow.ui.theme.UnderlineTabbedPaneUI.apply(subTabbedPane);
+        com.bankflow.ui.theme.UnderlineTabbedPaneUI.applySub(subTabbedPane);
 
         // 1. 异常交易
         anomalyPanel = new AnomalyAnalysisPanel();
@@ -67,7 +68,13 @@ public class BankFlowAnalysisTab extends JPanel {
 
         // 2. 交易类型统计
         relationshipPanel = new RelationshipAnalysisPanel();
-        relationshipPanel.setPenetrateCallback((person, name) -> summaryFlowPanel.showFiltered(person, name));
+        relationshipPanel.setPenetrateCallback((person, name, sourceRows) -> {
+            if (sourceRows != null && !sourceRows.isEmpty()) {
+                summaryFlowPanel.showFilteredBySourceRows(person, name, sourceRows);
+            } else {
+                summaryFlowPanel.showFiltered(person, name);
+            }
+        });
         subTabbedPane.addTab("交易类型统计", relationshipPanel);
 
         // 3. 资金流向追踪
@@ -173,6 +180,16 @@ public class BankFlowAnalysisTab extends JPanel {
     }
 
     /**
+     * 供其他页签穿透：打开汇总流水并按原始明细行号集合筛选（如房产/车辆对撞的付款明细）。
+     */
+    public void showSummaryFlowBySourceRows(String targetPerson, String counterparty,
+                                            java.util.Collection<Integer> sourceRowIndexes) {
+        if (summaryFlowPanel != null) {
+            summaryFlowPanel.showFilteredBySourceRows(targetPerson, counterparty, sourceRowIndexes);
+        }
+    }
+
+    /**
      * 资金链路明细定位到汇总流水（企业画像的资金链路页签复用人员版入口）。
      */
     public void locateFundFlowTransaction(com.bankflow.analysis.FundFlowAnalyzer.Transaction tx) {
@@ -185,9 +202,11 @@ public class BankFlowAnalysisTab extends JPanel {
         return summaryFlowPanel.getOwnerWindow();
     }
 
-    public void updateRelationshipAnalysis(List<Relationship> relationships, String targetPerson) {
+    public void updateRelationshipAnalysis(List<Relationship> relationships, String targetPerson,
+                                           com.bankflow.analysis.TransactionCategoryAnalyzer.Summary categorySummary) {
         this.pendingRelationships = relationships;
         this.pendingRelTargetPerson = targetPerson;
+        this.pendingCategorySummary = categorySummary;
     }
 
     public void setFamilyMemberMap(Map<String, String> familyMap) {
@@ -241,7 +260,7 @@ public class BankFlowAnalysisTab extends JPanel {
 
     private void doUpdateRelationshipAnalysis() {
         relationshipPanel.setFamilyMemberMap(familyMemberMap);
-        relationshipPanel.update(pendingRelationships, pendingRelTargetPerson);
+        relationshipPanel.update(pendingRelationships, pendingRelTargetPerson, pendingCategorySummary);
     }
 
     private void doUpdateFundFlowTracking() {

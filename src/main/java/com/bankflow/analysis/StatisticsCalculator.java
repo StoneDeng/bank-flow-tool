@@ -46,7 +46,8 @@ public class StatisticsCalculator {
                     classified.salaryCpFlows, classified.investCpFlows,
                     resultStore.getTaxIncomeRecords(),
                     resultStore.getPropertyRecords(),
-                    resultStore.getVehicleRecords());
+                    resultStore.getVehicleRecords(),
+                    resultStore.getCategorySummary());
             resultStore.setIncomeGapResult(gap);
         } catch (Exception e) {
             log.warn("收支缺口计算失败，收入申报评分按无数据计 0 分：" + e.getMessage());
@@ -216,7 +217,6 @@ public class StatisticsCalculator {
                                                          int incomeTopN, int expenseTopN,
                                                          List<TransactionRecord> targetRelated) {
         analysisEngine.analyzeIncomeExpense(targetRelated, targetPerson);
-        resultStore.setIncomeSourceMap(analysisEngine.getIncomeSourceMapForChart(incomeTopN, targetPerson));
         resultStore.setExpenseMap(analysisEngine.getExpenseMapForChart(expenseTopN, targetPerson));
         resultStore.setIncomeStatsMap(analysisEngine.getIncomeStatsMap());
         resultStore.setExpenseStatsMap(analysisEngine.getExpenseStatsMap());
@@ -228,11 +228,10 @@ public class StatisticsCalculator {
         resultStore.setAccountProfileSheet(accountProfileSheet);
         log.info("账户画像分析完成，共 " + Math.max(0, accountProfileSheet.size() - 6) + " 个账户");
 
-        // 主体口径集中度：一次算好写入 store，风险评分只读结果，不重复遍历流水
-        IncomeGapAnalyzer.Result gapResult = resultStore.getIncomeGapResult();
+        // 主体口径集中度：一次算好写入 store，风险评分只读结果；取数只读分类落库的对手方汇总
         AccountProfileService.SubjectConcentration concentration =
                 analysisEngine.getAccountProfileService().calculateSubjectConcentration(
-                        targetPerson, personAll, gapResult != null ? gapResult.transfers : null);
+                        resultStore.getCategorySummary());
         resultStore.setConcentrationRate(concentration.top3Rate);
         resultStore.setTop1CounterpartyRate(concentration.top1Rate);
 

@@ -44,6 +44,8 @@ public final class ColumnIndices {
     public final int cashFlagIndex;
     /** 备注 */
     public final int remarkIndex;
+    /** 商户名称（部分银行流水含，保险机构判定多字段来源之一） */
+    public final int merchantIndex;
     /** 反馈单位 */
     public final int feedbackUnitIndex;
     /** 交易网点 */
@@ -80,6 +82,7 @@ public final class ColumnIndices {
         this.tradeTypeIndex = find(header, "交易类型");
         this.cashFlagIndex = find(header, "现金标志");
         this.remarkIndex = find(header, "备注");
+        this.merchantIndex = find(header, "商户名称");
         this.feedbackUnitIndex = find(header, "反馈单位");
         this.tradeBranchIndex = find(header, "交易网点名称", "交易网点");
         this.tellerIndex = find(header, "交易柜员号", "柜员号", "经办柜员");

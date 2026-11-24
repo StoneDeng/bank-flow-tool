@@ -1,6 +1,7 @@
 package com.bankflow.ui.visualization;
 
 import com.bankflow.ui.UIConstants;
+import com.bankflow.ui.theme.Colors;
 import com.bankflow.ui.theme.DialogStyle;
 
 import javax.swing.*;
@@ -299,14 +300,16 @@ public final class TabUIHelper {
      * 这样同一张卡片里的键值和小标题自然同号，不会出现 HTML 字号把文字撑大的情况。
      */
     public static String formatKeyValue(String key, String value) {
-        return "<html><span style='color:#888'>" + key + "：</span><span style='color:#333'>" + value + "</span></html>";
+        return "<html><span style='color:" + Colors.toHex(UIConstants.HTML_KV_KEY_FG) + "'>" + key
+                + "：</span><span style='color:" + Colors.toHex(UIConstants.HTML_VALUE_FG) + "'>" + value + "</span></html>";
     }
 
     /**
      * 格式化带颜色的键值对HTML（字号同样跟随组件字体）
      */
     public static String formatKeyValueWithColor(String key, String value, String color) {
-        return "<html><span style='color:#888'>" + key + "：</span><span style='color:" + color + ";font-weight:bold'>" + value + "</span></html>";
+        return "<html><span style='color:" + Colors.toHex(UIConstants.HTML_KV_KEY_FG) + "'>" + key
+                + "：</span><span style='color:" + color + ";font-weight:bold'>" + value + "</span></html>";
     }
 
     /**

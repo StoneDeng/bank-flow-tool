@@ -513,7 +513,7 @@ public class FundBurstPanel extends JPanel {
         JLabel bar = new JLabel("  ");
         bar.setOpaque(true);
         bar.setBackground(UIConstants.PRIMARY_COLOR);
-        bar.setPreferredSize(new Dimension(3, 14));
+        bar.setPreferredSize(new Dimension(UIConstants.SECTION_BAR_W, UIConstants.SECTION_BAR_H));
         left.add(bar);
         left.add(textLabel);
 

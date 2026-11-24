@@ -4,8 +4,9 @@ import com.bankflow.annotation.AnnotationRecord;
 import com.bankflow.annotation.AnnotationService;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.Test;
-import org.junit.jupiter.api.io.TempDir;
 
+import java.io.IOException;
+import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.Arrays;
@@ -147,7 +148,9 @@ public class SummaryFlowPanelAnnotationCacheTest {
     }
 
     @Test
-    public void 首次新增标注后空缓存失效并需重建(@TempDir Path caseDir) {
+    public void 首次新增标注后空缓存失效并需重建() throws IOException {
+        // 自建唯一目录，不让 JUnit 负责清理：标注服务会持有文件句柄，Windows 下 @TempDir 清理会报错
+        Path caseDir = Files.createTempDirectory("bft-annotation-case-");
         AnnotationService.setCaseDir(caseDir.toString());
         List<String> headers = headers();
         List<List<String>> data = sampleData();

@@ -101,49 +101,30 @@ public class AccountProfileService {
 
     /**
      * 主体口径的资金集中度：本人全部对外流出中，前三大对手方合计占比与单一对手方最高占比（0-100）。
-     * <p>口径：只统计流出。分母为全部账户总支出（无交易对方、本人同名不计），
-     * 本人账户间对划与自有理财申赎只从「钱给了谁」的分子里剔除，不从分母剔除，
-     * 保证理财形态转换不会把集中度撑高。理财判定统一走 {@link FamilyFlowClassifier}。
-     * 供风险评分使用，一次算好写入 AnalysisResultStore，评分环节不再遍历流水。
+     * <p>唯一取数来源是分类落库的对手方汇总（{@link TransactionCategoryAnalyzer.Summary#partyStats}），
+     * 不再遍历流水。口径：只统计流出；分母为有名有姓的全部转出（含理财申购、保费），
+     * 不含本人对划与「对手方缺失」；分子再剔除自有理财申赎与保费，保证理财形态转换不会把集中度撑高。
+     * 供风险评分使用，一次算好写入 AnalysisResultStore。
      */
-    public SubjectConcentration calculateSubjectConcentration(String subject, List<TransactionRecord> records) {
-        return calculateSubjectConcentration(subject, records, null);
-    }
-
-    /** @param transfer 分析层已算好的对划结果；传 null 时才自行配对（仅供独立调用） */
-    public SubjectConcentration calculateSubjectConcentration(String subject, List<TransactionRecord> records,
-                                                              InternalTransferAnalyzer.Result transfer) {
-        String subjectName = subject == null ? "" : subject.trim();
-        if (records == null || records.isEmpty() || subjectName.isEmpty()) {
+    public SubjectConcentration calculateSubjectConcentration(
+            TransactionCategoryAnalyzer.Summary categorySummary) {
+        if (categorySummary == null || categorySummary.partyStats.isEmpty()) {
             return new SubjectConcentration(0, 0);
         }
 
-        // 集中度只需要「本人对划」集合；理财剔除统一交给下面的 FamilyFlowClassifier
-        if (transfer == null) {
-            transfer = InternalTransferAnalyzer.analyzePairs(subjectName, records);
-        }
-        Map<String, BigDecimal> outflowByCounterparty = new LinkedHashMap<>();
         BigDecimal totalOutflow = BigDecimal.ZERO;
-
-        for (TransactionRecord record : records) {
-            if (record == null || !TransactionClassifier.isOutflow(record)) continue;
-            if (transfer.internalOutflowSet().contains(record)) continue;
-            String counterparty = record.counterpartyClean != null && !record.counterpartyClean.isEmpty()
-                    ? record.counterpartyClean.trim()
-                    : (record.counterparty != null ? record.counterparty.trim() : "");
-            if (counterparty.isEmpty() || "-".equals(counterparty) || counterparty.contains(subjectName)) continue;
-            BigDecimal amount = record.amount != null ? record.amount.abs() : BigDecimal.ZERO;
-            if (amount.signum() <= 0) continue;
-            // 分母仍是全部账户总支出；自有理财只从「钱给了谁」里剔除，不从分母剔除
-            totalOutflow = totalOutflow.add(amount);
-            if (FamilyFlowClassifier.isInvestmentCounterparty(counterparty)) continue;
-            outflowByCounterparty.merge(counterparty, amount, BigDecimal::add);
+        List<BigDecimal> amounts = new ArrayList<>();
+        for (TransactionCategoryAnalyzer.PartyStat party : categorySummary.partyStats.values()) {
+            // 对手方缺失不进分母，也不进分子
+            if (party.missing()) continue;
+            totalOutflow = totalOutflow.add(party.expense);
+            BigDecimal outflow = party.receiverExpense();
+            if (outflow.signum() > 0) amounts.add(outflow);
         }
-        if (totalOutflow.signum() <= 0) {
+        if (totalOutflow.signum() <= 0 || amounts.isEmpty()) {
             return new SubjectConcentration(0, 0);
         }
 
-        List<BigDecimal> amounts = new ArrayList<>(outflowByCounterparty.values());
         amounts.sort(Comparator.reverseOrder());
         BigDecimal top1 = amounts.get(0);
         BigDecimal top3 = BigDecimal.ZERO;

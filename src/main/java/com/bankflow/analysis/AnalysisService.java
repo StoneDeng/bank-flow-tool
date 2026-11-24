@@ -267,12 +267,6 @@ public class AnalysisService implements BankFlowAnalyzer {
     }
 
     @Override
-    public void setIncomeExpenseResult(Map<String, BigDecimal> incomeSourceMap, Map<String, BigDecimal> expenseMap) {
-        resultHolder.setIncomeSourceMap(incomeSourceMap);
-        resultHolder.setExpenseMap(expenseMap);
-    }
-
-    @Override
     public List<List<String>> getIncomeExpenseCombinedSheet() {
         return resultHolder.getIncomeExpenseCombinedSheet();
     }
@@ -281,17 +275,12 @@ public class AnalysisService implements BankFlowAnalyzer {
 
     public void analyzeIncomeExpense(List<TransactionRecord> records, String targetName) {
         incomeExpenseAnalyzer.analyze(records);
-        resultHolder.setIncomeSourceMap(incomeExpenseAnalyzer.getIncomeSourceMapForChart(10, targetName));
         resultHolder.setExpenseMap(incomeExpenseAnalyzer.getExpenseMapForChart(10, targetName));
         resultHolder.setIncomeSourceSheet(incomeExpenseAnalyzer.getIncomeSourceSheet());
         resultHolder.setExpenseSheet(incomeExpenseAnalyzer.getExpenseSheet());
         resultHolder.setIncomeExpenseCombinedSheet(incomeExpenseAnalyzer.getCombinedIncomeExpenseSheet());
         resultHolder.setIncomeStatsMap(incomeExpenseAnalyzer.getTopNIncomeSourcesWithStats(10, targetName));
         resultHolder.setExpenseStatsMap(incomeExpenseAnalyzer.getTopNExpenseDestinationsWithStats(10, targetName));
-    }
-
-    public Map<String, BigDecimal> getIncomeSourceMapForChart(int topN, String targetName) {
-        return incomeExpenseAnalyzer.getIncomeSourceMapForChart(topN, targetName);
     }
 
     public Map<String, BigDecimal> getExpenseMapForChart(int topN, String targetName) {

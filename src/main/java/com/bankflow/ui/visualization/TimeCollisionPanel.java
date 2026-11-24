@@ -152,7 +152,7 @@ public class TimeCollisionPanel extends JPanel {
 
         JTabbedPane bottomTabs = new JTabbedPane(JTabbedPane.TOP, JTabbedPane.SCROLL_TAB_LAYOUT);
         bottomTabs.setFont(UIConstants.SMALL_FONT);
-        com.bankflow.ui.theme.UnderlineTabbedPaneUI.apply(bottomTabs);
+        com.bankflow.ui.theme.UnderlineTabbedPaneUI.applySub(bottomTabs);
 
         // 命中规则页签：上方表格，下方固定在底部的明细区（点图上红框或表行刷新）
         detailArea.setEditable(false);
@@ -451,7 +451,7 @@ public class TimeCollisionPanel extends JPanel {
         label.setBorder(BorderFactory.createEmptyBorder(0, 8, 0, 0));
         JPanel bar = new JPanel();
         bar.setBackground(UIConstants.PRIMARY_COLOR);
-        bar.setPreferredSize(new Dimension(3, 16));
+        bar.setPreferredSize(new Dimension(UIConstants.SECTION_BAR_W, UIConstants.SECTION_BAR_H));
         JPanel titleRow = new JPanel(new BorderLayout());
         titleRow.setOpaque(false);
         titleRow.add(bar, BorderLayout.WEST);

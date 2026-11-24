@@ -243,6 +243,8 @@ public class TenureProfile {
     private final List<String> warnings;
     /** 全量流水维度判定的薪资对手方，供 KPI 下钻与统计口径复用 */
     private Set<String> salaryCounterparties = new LinkedHashSet<>();
+    /** 分类口径的工资流水：原始行号 → 工资转入金额；null 表示沿用薪资对手方名字口径 */
+    private Map<Integer, BigDecimal> classifiedSalaryRows;
     /** 属于本人但因缺少交易时间无法归入任何任期/区间外的流水笔数 */
     private int timeMissingCount;
 
@@ -297,6 +299,15 @@ public class TenureProfile {
 
     public void setSalaryCounterparties(Set<String> names) {
         this.salaryCounterparties = names != null ? names : new LinkedHashSet<>();
+    }
+
+    /** 分类口径的工资流水（原始行号 → 金额）；null 表示未接入分类，沿用对手方名字口径 */
+    public Map<Integer, BigDecimal> getClassifiedSalaryRows() {
+        return classifiedSalaryRows;
+    }
+
+    public void setClassifiedSalaryRows(Map<Integer, BigDecimal> rows) {
+        this.classifiedSalaryRows = rows;
     }
 
     /** 履历时间校验提示（时间不详 / 重叠 / 空档），供 UI 警告条展示 */

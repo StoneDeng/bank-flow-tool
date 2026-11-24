@@ -2,10 +2,10 @@
 chcp 65001 >nul 2>&1
 title 银行流水智能分析工具
 cd /d "%~dp0"
-rem 堆设置：8GB 内存机器建议 6g，机器更小按实际下调
+rem 堆设置：40 万行分析常驻堆约 0.5~0.7GB；8GB 机器上 6g 会因提交内存不足直接崩溃，固定 2g
 
 if exist "jre\bin\java.exe" (
-    jre\bin\java.exe -Dfile.encoding=UTF-8 -Xmx6g -XX:+HeapDumpOnOutOfMemoryError -XX:HeapDumpPath=heapdump.hprof -XX:+ExitOnOutOfMemoryError -jar bank-flow-tool.jar 2>error.log
+    jre\bin\java.exe -Dfile.encoding=UTF-8 -Xmx2g -XX:+HeapDumpOnOutOfMemoryError -XX:HeapDumpPath=heapdump.hprof -XX:+ExitOnOutOfMemoryError -jar bank-flow-tool.jar 2>error.log
     if %errorlevel% neq 0 (
         echo.
         echo 程序启动失败，错误信息已保存到 error.log
@@ -25,7 +25,7 @@ if exist "jre\bin\java.exe" (
 :: 尝试系统Java
 where java >nul 2>&1
 if %errorlevel%==0 (
-    java -Dfile.encoding=UTF-8 -Xmx6g -XX:+HeapDumpOnOutOfMemoryError -XX:HeapDumpPath=heapdump.hprof -XX:+ExitOnOutOfMemoryError -jar bank-flow-tool.jar 2>error.log
+    java -Dfile.encoding=UTF-8 -Xmx2g -XX:+HeapDumpOnOutOfMemoryError -XX:HeapDumpPath=heapdump.hprof -XX:+ExitOnOutOfMemoryError -jar bank-flow-tool.jar 2>error.log
     if %errorlevel% neq 0 (
         echo.
         echo 程序启动失败，错误信息已保存到 error.log

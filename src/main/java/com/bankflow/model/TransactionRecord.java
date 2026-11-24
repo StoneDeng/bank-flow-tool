@@ -57,6 +57,7 @@ public class TransactionRecord {
     public String tradeType;               // 交易类型
     public String summary;                 // 交易摘要
     public String remark;                  // 备注
+    public String merchant;                // 商户名称（部分银行流水含，保险机构判定多字段来源之一）
     public String cashFlag;                // 现金标志（是/否 或 现金交易/非现金交易）
     public String bank;                    // 银行名称
     public String accountNumber;           // 本方账号（脱敏）
@@ -189,6 +190,11 @@ public class TransactionRecord {
 
         public Builder remark(String remark) {
             record.remark = remark;
+            return this;
+        }
+
+        public Builder merchant(String merchant) {
+            record.merchant = merchant;
             return this;
         }
 

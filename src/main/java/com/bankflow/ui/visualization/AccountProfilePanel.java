@@ -303,9 +303,9 @@ public class AccountProfilePanel extends JPanel {
         focusFundFlowLabel.setText(formatKeyValue("资金流向", String.valueOf(profile.getOrDefault("资金流向", "-"))));
         focusTransactionCountLabel.setText(formatKeyValue("交易笔数", profile.getOrDefault("交易笔数", "0") + "笔"));
         String riskLevel = String.valueOf(profile.getOrDefault("风险等级", ""));
-        String riskColor = "#67C23A";
-        if (riskLevel.contains("高")) riskColor = "#F56C6C";
-        else if (riskLevel.contains("中")) riskColor = "#E6A23C";
+        String riskColor = com.bankflow.ui.theme.Colors.toHex(UIConstants.STATE_GOOD_FG);
+        if (riskLevel.contains("高")) riskColor = com.bankflow.ui.theme.Colors.toHex(UIConstants.STATE_BAD_FG);
+        else if (riskLevel.contains("中")) riskColor = com.bankflow.ui.theme.Colors.toHex(UIConstants.STATE_WARN_FG);
         focusRiskLevelLabel.setText(formatKeyValueWithColor("风险等级", riskLevel, riskColor));
         focusFirstTimeLabel.setText(formatKeyValue("首次使用", String.valueOf(profile.getOrDefault("首次使用时间", "-"))));
         focusLastTimeLabel.setText(formatKeyValue("最后使用", String.valueOf(profile.getOrDefault("最后使用时间", "-"))));
@@ -338,7 +338,9 @@ public class AccountProfilePanel extends JPanel {
             bankCardNoLabel.setText(formatKeyValue("卡号", matched.getCardNo() != null ? matched.getCardNo() : "-"));
             bankAccountTypeLabel.setText(formatKeyValue("账户类型", matched.getAccountType() != null ? matched.getAccountType() : "-"));
             String statusText = matched.getAccountStatus() != null ? matched.getAccountStatus() : "-";
-            String statusColor = "正常".equals(statusText) ? "#67C23A" : ("销户".equals(statusText) ? "#999" : "#E6A23C");
+            String statusColor = "正常".equals(statusText) ? com.bankflow.ui.theme.Colors.toHex(UIConstants.STATE_GOOD_FG)
+                    : ("销户".equals(statusText) ? com.bankflow.ui.theme.Colors.toHex(UIConstants.TEXT_PLACEHOLDER)
+                    : com.bankflow.ui.theme.Colors.toHex(UIConstants.STATE_WARN_FG));
             bankStatusLabel.setText(formatKeyValueWithColor("状态", statusText, statusColor));
             bankOpenDateLabel.setText(formatKeyValue("开户日", matched.getOpenDate() != null ? matched.getOpenDate() : "-"));
             String balance = matched.getBalance() != null && !matched.getBalance().isEmpty() ? matched.getBalance() + "元" : "-";
@@ -355,7 +357,7 @@ public class AccountProfilePanel extends JPanel {
         focusNetFlowLabel.setText(formatKeyValue("轧差", "-"));
         focusFundFlowLabel.setText(formatKeyValue("资金流向", "-"));
         focusTransactionCountLabel.setText(formatKeyValue("交易笔数", "无交易记录"));
-        focusRiskLevelLabel.setText(formatKeyValueWithColor("风险等级", "未评估", "#999"));
+        focusRiskLevelLabel.setText(formatKeyValueWithColor("风险等级", "未评估", com.bankflow.ui.theme.Colors.toHex(UIConstants.TEXT_PLACEHOLDER)));
         focusFirstTimeLabel.setText(formatKeyValue("首次使用", "-"));
         focusLastTimeLabel.setText(formatKeyValue("最后使用", "-"));
         focusActiveDaysLabel.setText(formatKeyValue("有交易天数", "-"));
@@ -368,7 +370,9 @@ public class AccountProfilePanel extends JPanel {
         bankCardNoLabel.setText(formatKeyValue("卡号", info.getCardNo() != null ? info.getCardNo() : "-"));
         bankAccountTypeLabel.setText(formatKeyValue("账户类型", info.getAccountType() != null ? info.getAccountType() : "-"));
         String statusText = info.getAccountStatus() != null ? info.getAccountStatus() : "-";
-        String statusColor = "正常".equals(statusText) ? "#67C23A" : ("销户".equals(statusText) ? "#999" : "#E6A23C");
+        String statusColor = "正常".equals(statusText) ? com.bankflow.ui.theme.Colors.toHex(UIConstants.STATE_GOOD_FG)
+                : ("销户".equals(statusText) ? com.bankflow.ui.theme.Colors.toHex(UIConstants.TEXT_PLACEHOLDER)
+                : com.bankflow.ui.theme.Colors.toHex(UIConstants.STATE_WARN_FG));
         bankStatusLabel.setText(formatKeyValueWithColor("状态", statusText, statusColor));
         bankOpenDateLabel.setText(formatKeyValue("开户日", info.getOpenDate() != null ? info.getOpenDate() : "-"));
         String balance = info.getBalance() != null && !info.getBalance().isEmpty() ? info.getBalance() + "元" : "-";
@@ -382,7 +386,7 @@ public class AccountProfilePanel extends JPanel {
         focusNetFlowLabel.setText(formatKeyValue("轧差", "0"));
         focusFundFlowLabel.setText(formatKeyValue("资金流向", "-"));
         focusTransactionCountLabel.setText(formatKeyValue("交易笔数", "0笔"));
-        focusRiskLevelLabel.setText(formatKeyValueWithColor("风险等级", "未评估", "#999"));
+        focusRiskLevelLabel.setText(formatKeyValueWithColor("风险等级", "未评估", com.bankflow.ui.theme.Colors.toHex(UIConstants.TEXT_PLACEHOLDER)));
         focusFirstTimeLabel.setText(formatKeyValue("首次使用", "-"));
         focusLastTimeLabel.setText(formatKeyValue("最后使用", "-"));
         focusActiveDaysLabel.setText(formatKeyValue("有交易天数", "-"));

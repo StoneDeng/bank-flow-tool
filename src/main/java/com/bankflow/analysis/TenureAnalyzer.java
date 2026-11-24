@@ -599,6 +599,7 @@ public class TenureAnalyzer {
         if (profile == null || segment == null || segment.records == null || type == null) return result;
         String person = normalize(profile.getPerson());
         Set<String> salaryCps = profile.getSalaryCounterparties();
+        Map<Integer, BigDecimal> classifiedSalary = profile.getClassifiedSalaryRows();
         BigDecimal threshold = profile.getLargeThreshold();
         boolean countLarge = threshold != null && threshold.signum() > 0;
 
@@ -617,7 +618,13 @@ public class TenureAnalyzer {
                     if (outflow && !selfTransfer) result.add(t);
                     break;
                 case SALARY:
-                    if (inflow && !selfTransfer && salaryCps != null && salaryCps.contains(counterparty)) {
+                    if (classifiedSalary != null) {
+                        // 分类口径：SUB_SALARY 已保证转入，且覆盖"空对手方+备注型工资"
+                        if (t.sourceRowIndex >= 0 && classifiedSalary.containsKey(t.sourceRowIndex)) {
+                            result.add(t);
+                        }
+                    } else if (inflow && !selfTransfer && salaryCps != null
+                            && salaryCps.contains(counterparty)) {
                         result.add(t);
                     }
                     break;
@@ -635,6 +642,48 @@ public class TenureAnalyzer {
             }
         }
         return result;
+    }
+
+    /**
+     * 用分类口径覆盖各任期与区间外的工资收入：仅当分类结果属于当前人员时生效。
+     * 逐段按原始行号汇总，保证每段 KPI 与下钻明细都能对齐分类出口（含无对手方的备注型工资）。
+     */
+    public static void applyClassifiedSalary(TenureProfile profile, String person,
+                                             TransactionCategoryAnalyzer.Summary summary) {
+        if (profile == null || summary == null || person == null) return;
+        String summaryPerson = summary.person;
+        if (summaryPerson != null && !summaryPerson.trim().isEmpty()
+                && !normalize(summaryPerson).equals(normalize(person))) {
+            return;
+        }
+        Map<Integer, BigDecimal> salaryRows = new HashMap<>();
+        for (TransactionCategoryAnalyzer.PeriodRecord pr : summary.periodRecords) {
+            if (!TransactionCategoryAnalyzer.SUB_SALARY.equals(pr.sub) || !pr.income) continue;
+            if (pr.record == null || pr.record.sourceRowIndex < 0) continue;
+            BigDecimal amount = pr.amount != null ? pr.amount : BigDecimal.ZERO;
+            salaryRows.merge(pr.record.sourceRowIndex, amount, BigDecimal::add);
+        }
+        profile.setClassifiedSalaryRows(salaryRows);
+        for (Segment segment : profile.getSegments()) {
+            if (segment == null || segment.timeUnknown || segment.stats == null) continue;
+            segment.stats.salaryIncome = sumClassifiedSalary(segment.records, salaryRows);
+        }
+        Stats outStats = profile.getOutOfRangeStats();
+        if (outStats != null) {
+            outStats.salaryIncome = sumClassifiedSalary(profile.getOutOfRangeRecords(), salaryRows);
+        }
+    }
+
+    private static BigDecimal sumClassifiedSalary(List<TransactionRecord> records,
+                                                  Map<Integer, BigDecimal> salaryRows) {
+        BigDecimal sum = BigDecimal.ZERO;
+        if (records == null) return sum;
+        for (TransactionRecord t : records) {
+            if (t == null || t.sourceRowIndex < 0) continue;
+            BigDecimal amount = salaryRows.get(t.sourceRowIndex);
+            if (amount != null) sum = sum.add(amount);
+        }
+        return sum;
     }
 
     /** 可疑对手方名单：与疑似对手方计数同一口径，附笔数、转入、转出与该对手方的详情流水 */

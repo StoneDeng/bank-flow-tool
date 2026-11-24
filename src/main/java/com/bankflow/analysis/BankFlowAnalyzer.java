@@ -121,13 +121,6 @@ public interface BankFlowAnalyzer {
     List<List<String>> getIncomeExpenseCombinedSheet();
 
     /**
-     * 设置收支分析结果
-     * @param incomeSourceMap 收入来源映射
-     * @param expenseMap 支出映射
-     */
-    void setIncomeExpenseResult(Map<String, BigDecimal> incomeSourceMap, Map<String, BigDecimal> expenseMap);
-    
-    /**
      * 清理分析器内部状态，释放内存
      */
     default void clear() {

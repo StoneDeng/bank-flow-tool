@@ -69,7 +69,7 @@ public class RelatedPersonAnalysisTab extends JPanel {
 
         subTabbedPane = new JTabbedPane(JTabbedPane.TOP, JTabbedPane.SCROLL_TAB_LAYOUT);
         subTabbedPane.setFont(LABEL_FONT);
-        com.bankflow.ui.theme.UnderlineTabbedPaneUI.apply(subTabbedPane);
+        com.bankflow.ui.theme.UnderlineTabbedPaneUI.applySub(subTabbedPane);
 
         // 1. 人物列表
         personListPanel = createPersonListPanel();

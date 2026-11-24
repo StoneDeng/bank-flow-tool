@@ -149,10 +149,6 @@ public class BasicFlowAnalyzer implements BankFlowAnalyzer {
     }
 
     @Override
-    public void setIncomeExpenseResult(Map<String, BigDecimal> incomeSourceMap, Map<String, BigDecimal> expenseMap) {
-    }
-
-    @Override
     public void setProgressUpdater(BiConsumer<Integer, String> updater) {
         this.progressUpdater = updater;
     }

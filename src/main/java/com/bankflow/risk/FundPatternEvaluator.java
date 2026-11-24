@@ -82,7 +82,7 @@ public class FundPatternEvaluator extends ResultDrivenEvaluator {
                 statistics.getBurstPeriodCount());
     }
 
-    /** 点名爆发集中的年份：按爆发期起始年归并，取流入最大的前三年，只读已有结果 */
+    /** 点名爆发集中的年份：按爆发期起始年归并，取区间内转入最大的前三年，只读已有结果 */
     private String burstYearText(AnalysisStatistics statistics) {
         List<BurstPeriod> periods = statistics.getBurstPeriods();
         if (periods == null || periods.isEmpty()) return "";
@@ -104,7 +104,7 @@ public class FundPatternEvaluator extends ResultDrivenEvaluator {
         List<String> items = new ArrayList<>();
         for (int i = 0; i < Math.min(3, years.size()); i++) {
             int year = years.get(i);
-            items.add(year + " 年（流入 " + formatAmount(inflowByYear.get(year))
+            items.add(year + " 年（区间内转入 " + formatAmount(inflowByYear.get(year))
                     + "元、" + countByYear.get(year) + " 笔）");
         }
         return "爆发集中在" + String.join("、", items) + "。";

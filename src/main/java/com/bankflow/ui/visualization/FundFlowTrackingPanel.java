@@ -20,6 +20,7 @@ import java.util.*;
 import java.util.List;
 import java.util.function.Consumer;
 
+import static com.bankflow.ui.theme.Colors.toHex;
 import static com.bankflow.ui.visualization.TabUIHelper.*;
 
 /**
@@ -363,8 +364,8 @@ public class FundFlowTrackingPanel extends JPanel {
         List<FundFlowAnalyzer.Transaction> steps = path.getSteps();
         StringBuilder html = new StringBuilder("<html><head><style>");
         html.append("body { font-size: 11px; padding: 8px; font-family: ").append(CHINESE_FONT.getName()).append("; }");
-        html.append(".section { border-bottom: 1px solid #ddd; padding: 6px 0; margin-bottom: 6px; }");
-        html.append(".label { color: #666; } .value { color: #333; } .amount { color: #e65100; font-weight: bold; }");
+        html.append(".section { border-bottom: 1px solid ").append(toHex(UIConstants.HTML_DIVIDER)).append("; padding: 6px 0; margin-bottom: 6px; }");
+        html.append(".label { color: ").append(toHex(UIConstants.HTML_LABEL_FG)).append("; } .value { color: ").append(toHex(UIConstants.HTML_VALUE_FG)).append("; } .amount { color: ").append(toHex(UIConstants.TAG_ORANGE_FG)).append("; font-weight: bold; }");
         html.append("</style></head><body>");
         html.append("<div class='section'>资金流向概览</div><table cellpadding='2'>");
         String linkType;
@@ -377,23 +378,23 @@ public class FundFlowTrackingPanel extends JPanel {
         }
         html.append("<tr><td class='label'>链路类型：</td><td class='value'>").append(linkType).append("</td></tr>");
         html.append("<tr><td class='label'>链路长度：</td><td class='value'>").append(path.getSteps().size()).append(" 步</td></tr>");
-        html.append("<tr><td class='label'>是否循环：</td><td class='value'>").append(path.isCircular() ? "<span style='color:#d32f2f'>是（资金回流到起始账号）</span>" : "否").append("</td></tr>");
-        if (path.isSuspectedBackflow()) { html.append("<tr><td class='label'>疑似回流：</td><td class='value'><span style='color:#f57c00'>是（资金回流到路径中间节点）</span></td></tr>"); }
+        html.append("<tr><td class='label'>是否循环：</td><td class='value'>").append(path.isCircular() ? "<span style='color:" + toHex(UIConstants.FLOW_LOOP_FG) + "'>是（资金回流到起始账号）</span>" : "否").append("</td></tr>");
+        if (path.isSuspectedBackflow()) { html.append("<tr><td class='label'>疑似回流：</td><td class='value'><span style='color:" + toHex(UIConstants.FLOW_BACKFLOW_FG) + "'>是（资金回流到路径中间节点）</span></td></tr>"); }
         String rd = path.getRiskLevel() != null ? path.getRiskLevel().getDescription() : "低风险";
         html.append("<tr><td class='label'>风险等级：</td><td class='value'>").append(escapeHtml(rd)).append("</td></tr>");
         if (path.isStitched()) {
-            html.append("<tr><td class='label'>上游金额：</td><td class='value'><span style='color:#2e7d32'>+").append(formatAmount(path.getAnchorAmount())).append("</span>（进入分析主体）</td></tr>");
-            html.append("<tr><td class='label'>下游金额：</td><td class='value'><span style='color:#c62828'>-").append(formatAmount(path.getOutflowAmount())).append("</span>（分析主体转出）</td></tr>");
+            html.append("<tr><td class='label'>上游金额：</td><td class='value'><span style='color:" + toHex(UIConstants.SUCCESS_COLOR) + "'>+").append(formatAmount(path.getAnchorAmount())).append("</span>（进入分析主体）</td></tr>");
+            html.append("<tr><td class='label'>下游金额：</td><td class='value'><span style='color:" + toHex(UIConstants.DANGER_COLOR) + "'>-").append(formatAmount(path.getOutflowAmount())).append("</span>（分析主体转出）</td></tr>");
         }
         BigDecimal totalAmt = BigDecimal.ZERO;
         for (FundFlowAnalyzer.Transaction s : path.getSteps()) totalAmt = totalAmt.add(s.amount != null ? s.amount.abs() : BigDecimal.ZERO);
         html.append("<tr><td class='label'>流转金额：</td><td class='value'>").append(formatAmount(totalAmt)).append("</td></tr></table>");
-        if (!path.getRiskReasons().isEmpty()) { html.append("<div style='background:#fff3e0;border:1px solid #ffe0b2;border-radius:4px;padding:6px;margin:6px 0'><b style='color:#e65100'>风险原因</b>"); for (String r : path.getRiskReasons()) html.append("<div>\u2022 ").append(escapeHtml(r)).append("</div>"); html.append("</div>"); }
+        if (!path.getRiskReasons().isEmpty()) { html.append("<div style='background:" + toHex(UIConstants.TAG_ORANGE_BG) + ";border:1px solid " + toHex(UIConstants.FLOW_RISK_BORDER) + ";border-radius:4px;padding:6px;margin:6px 0'><b style='color:" + toHex(UIConstants.TAG_ORANGE_FG) + "'>风险原因</b>"); for (String r : path.getRiskReasons()) html.append("<div>\u2022 ").append(escapeHtml(r)).append("</div>"); html.append("</div>"); }
         if (path.isStitched()) {
             String up = path.getUpstreamTerminationReason();
             String down = path.getDownstreamTerminationReason();
             if ((up != null && !up.isEmpty()) || (down != null && !down.isEmpty())) {
-                html.append("<div style='background:#fdecea;border:1px solid #f5c6cb;border-radius:4px;padding:6px;margin:6px 0'><b style='color:#c62828'>断链提示</b>");
+                html.append("<div style='background:" + toHex(UIConstants.FLOW_BREAK_BG) + ";border:1px solid " + toHex(UIConstants.FLOW_BREAK_BORDER) + ";border-radius:4px;padding:6px;margin:6px 0'><b style='color:" + toHex(UIConstants.DANGER_COLOR) + "'>断链提示</b>");
                 if (up != null && !up.isEmpty()) html.append("<div>\u2022 上游断链：").append(escapeHtml(up)).append("</div>");
                 if (down != null && !down.isEmpty()) html.append("<div>\u2022 下游断链：").append(escapeHtml(down)).append("</div>");
                 html.append("</div>");

@@ -15,8 +15,9 @@ import java.util.*;
  * <p>两类规则分开判定：
  * <ol>
  *   <li><b>本人账户之间对划</b>：一出一入、金额差 ≤ 0.01 元、同一日历日、
- *       对手账号互指（两边都有必须互指；只有一边则该边必须指向对方；两边都为空则放行，
- *       但记为<b>弱证据</b>）；一对一贪婪，金额不平不配对，同额多候选按时间最近 + 互指优先。
+ *       对手账号互指（两边都有必须互指；只有一边则该边必须指向对方；<b>两边都为空不认定</b>，
+ *       空对手方记录回到分类，落现金存取或对手方缺失）；一对一贪婪，金额不平不配对，
+ *       同额多候选按时间最近 + 互指优先。
  *       账号维度含两种：<b>不同本方账号</b>互转，以及<b>同一本方账号（卡号）</b>上的同日同额
  *       一出一入（如受托理财赎回后当日再申购），后者同样计入本人对划并优先于理财申赎归类。</li>
  *   <li><b>本人与名下理财/投资账户往来</b>：对手方为机构（排除 2–4 字纯个人名），
@@ -62,17 +63,13 @@ public final class InternalTransferAnalyzer {
         public final TransactionRecord in;
         /** 同额候选数：>1 表示存在同额多笔，按时间最近 + 互指择优 */
         public final int candidateCount;
-        /** 弱证据：双方对手账号都为空，仅靠金额 + 同日 + 本方账号成立 */
-        public final boolean weak;
         /** 同卡对倒：同一本方账号（卡号）上的一进一出，而非两个本方账号互转 */
         public final boolean sameAccount;
 
-        TransferPair(TransactionRecord out, TransactionRecord in, int candidateCount, boolean weak,
-                     boolean sameAccount) {
+        TransferPair(TransactionRecord out, TransactionRecord in, int candidateCount, boolean sameAccount) {
             this.out = out;
             this.in = in;
             this.candidateCount = candidateCount;
-            this.weak = weak;
             this.sameAccount = sameAccount;
         }
 
@@ -178,12 +175,6 @@ public final class InternalTransferAnalyzer {
             return n;
         }
 
-        public int weakPairCount() {
-            int n = 0;
-            for (TransferPair p : pairs) if (p.weak) n++;
-            return n;
-        }
-
         /** 同卡对倒对数：同一本方账号（卡号）上的一进一出，计入本人对划但单独可解释 */
         public int sameAccountPairCount() {
             return sameAccountPairCount(0);
@@ -212,18 +203,6 @@ public final class InternalTransferAnalyzer {
         public BigDecimal pairOutflowTotal(int sinceYear) {
             BigDecimal s = BigDecimal.ZERO;
             for (TransferPair p : pairs) if (since(p.out, sinceYear)) s = s.add(p.amount());
-            return s;
-        }
-
-        public BigDecimal weakInflowTotal() {
-            BigDecimal s = BigDecimal.ZERO;
-            for (TransferPair p : pairs) if (p.weak) s = s.add(p.amount());
-            return s;
-        }
-
-        public BigDecimal weakInflowTotal(int sinceYear) {
-            BigDecimal s = BigDecimal.ZERO;
-            for (TransferPair p : pairs) if (p.weak && since(p.in, sinceYear)) s = s.add(p.amount());
             return s;
         }
 
@@ -356,6 +335,10 @@ public final class InternalTransferAnalyzer {
                     if (Math.abs(ChronoUnit.DAYS.between(out.time.toLocalDate(), in.time.toLocalDate())) > WINDOW_DAYS) {
                         continue;
                     }
+                    // 弱配对已取消：双方对手账号都为空时不认定本人对划，记录交回分类
+                    if (clean(out.counterpartyAccount).isEmpty() && clean(in.counterpartyAccount).isEmpty()) {
+                        continue;
+                    }
                     if (!counterpartyPoints(out, in)) continue;
                     candidates.add(out);
                 }
@@ -364,9 +347,8 @@ public final class InternalTransferAnalyzer {
 
             TransactionRecord best = pickBest(candidates, in);
             usedOut.add(best);
-            boolean weak = clean(best.counterpartyAccount).isEmpty() && clean(in.counterpartyAccount).isEmpty();
             boolean sameAccount = inAccount.equals(accountOf(best));
-            TransferPair pair = new TransferPair(best, in, candidates.size(), weak, sameAccount);
+            TransferPair pair = new TransferPair(best, in, candidates.size(), sameAccount);
             result.pairs.add(pair);
             result.internalInflows.add(in);
             result.internalOutflows.add(best);
@@ -392,7 +374,8 @@ public final class InternalTransferAnalyzer {
 
     /**
      * 对手账号互指校验：
-     * 两边都有 → 必须互指；只有一边 → 该边必须指向对方的本方账号；都为空 → 放行（弱证据）。
+     * 两边都有 → 必须互指；只有一边 → 该边必须指向对方的本方账号；
+     * 两边都为空 → 不认定为对划（弱配对已取消）。
      */
     private static boolean counterpartyPoints(TransactionRecord out, TransactionRecord in) {
         String outCp = clean(out.counterpartyAccount);
@@ -402,7 +385,7 @@ public final class InternalTransferAnalyzer {
         }
         if (!outCp.isEmpty()) return outCp.equals(accountOf(in));
         if (!inCp.isEmpty()) return inCp.equals(accountOf(out));
-        return true;
+        return false;
     }
 
     // ==================== 规则② 理财申赎 / 保险 ====================
@@ -415,12 +398,12 @@ public final class InternalTransferAnalyzer {
             // 保证两个剔除集合互斥，避免同一笔在「对划 + 理财」里被减两次
             if (result.internalInflows.contains(r) || result.internalOutflows.contains(r)) continue;
             String cp = clean(r.counterparty);
-            if (cp.isEmpty()) continue;
-            // 工资/代发对手方优先，与收支缺口的分类顺序一致
+            // 工资/代发对手方优先，与收支缺口的分类顺序一致（空对手方不会命中工资集合）
             if (salaryCounterparties != null && salaryCounterparties.contains(cp)) continue;
 
             String text = cp + "|" + clean(r.summary) + "|" + clean(r.remark);
-            boolean insurance = isInsuranceCounterparty(cp);
+            // 保险多字段判定：对手方/备注/交易类型/商户名称任一命中；空对手方不再直接跳过
+            boolean insurance = isInsuranceCounterparty(r);
             // 理财唯一判定：FamilyFlowClassifier，不再维护第二套关键词
             boolean wealth = FamilyFlowClassifier.isWealthCounterparty(cp);
             if (!insurance && !wealth) continue;
@@ -459,6 +442,18 @@ public final class InternalTransferAnalyzer {
     /** 保险机构：对手名含保险类词，且不含银行/证券/基金等更优先的机构类别词。全案保险判定唯一出口 */
     public static boolean isInsuranceCounterparty(String name) {
         return containsAny(name, INSURANCE_KEYWORDS) && !containsAny(name, NON_INSURANCE_ORG_KEYWORDS);
+    }
+
+    /**
+     * 保险机构（多字段判定）：交易对方名称、备注、交易类型、商户名称任一字段命中保险机构词。
+     * 单字段关键词仍复用上方唯一判定，不另起关键词表；空对手方由备注/交易类型/商户名称补足。
+     */
+    public static boolean isInsuranceCounterparty(TransactionRecord r) {
+        if (r == null) return false;
+        return isInsuranceCounterparty(r.counterparty)
+                || isInsuranceCounterparty(r.remark)
+                || isInsuranceCounterparty(r.tradeType)
+                || isInsuranceCounterparty(r.merchant);
     }
 
     // ==================== 工具 ====================

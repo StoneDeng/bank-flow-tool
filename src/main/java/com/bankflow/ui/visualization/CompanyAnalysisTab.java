@@ -30,7 +30,7 @@ public class CompanyAnalysisTab extends JPanel {
 
         subTabbedPane = new JTabbedPane(JTabbedPane.TOP, JTabbedPane.SCROLL_TAB_LAYOUT);
         subTabbedPane.setFont(UIConstants.LABEL_FONT);
-        com.bankflow.ui.theme.UnderlineTabbedPaneUI.apply(subTabbedPane);
+        com.bankflow.ui.theme.UnderlineTabbedPaneUI.applySub(subTabbedPane);
 
         operationPanel = new CompanyOperationPanel();
         subTabbedPane.addTab("经营特征", operationPanel);

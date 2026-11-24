@@ -76,6 +76,10 @@ public class VisualizationPanel extends JPanel {
     private Map<String, IncomeExpenseResult.CounterpartyStats> pendingIncomeStatsMap, pendingExpenseStatsMap;
     private List<Map<String, Object>> pendingAccountProfileList;
     private List<Relationship> pendingRelationships;
+    /** 交易类型统计大类口径（分析层产出，随人员切换推送） */
+    private com.bankflow.analysis.TransactionCategoryAnalyzer.Summary pendingCategorySummary;
+    /** 各分析主体留存的分类结果（左侧分析产出），家庭资产页非主体成员工资直接读本人那份 */
+    private Map<String, com.bankflow.analysis.TransactionCategoryAnalyzer.Summary> pendingPersonCategorySummaries;
     private List<RelationshipInfo> pendingMultiSourceRelationships;
     private Map<String, List<BankAccountInfo>> pendingBankAccountInfoMap;  // 银行账户信息（定向查询）
     private Map<String, com.bankflow.model.DataSourceStatus> pendingDataSourceStatuses; // 各数据源采集状态
@@ -142,6 +146,14 @@ public class VisualizationPanel extends JPanel {
                 (subject, keyword) -> bankFlowAnalysisTab.showSummaryFlowKeywordFiltered(subject, keyword));
         // 履历时间轴等子页签的明细双击 → 银行流水分析页签的汇总流水定位
         familyAssetTab.setPenetrateCallback(row -> bankFlowAnalysisTab.penetrateSummary(row));
+        // 收支缺口「房产/车辆对撞」付款明细双击 → 按原始明细行号在汇总流水定位
+        familyAssetTab.setAssetPenetrateCallback(
+                (targetPerson, counterparty, rows) ->
+                        bankFlowAnalysisTab.showSummaryFlowBySourceRows(targetPerson, counterparty, rows));
+        // 家庭资产「工资收入」明细双击 → 按原始明细行号在汇总流水定位（含「无对手方的备注型工资」）
+        familyAssetTab.setSalaryPenetrateCallback(
+                (targetPerson, rows) ->
+                        bankFlowAnalysisTab.showSummaryFlowBySourceRows(targetPerson, null, rows));
         // 履历时间轴"可疑对手方"双击 → 按 (目标人员, 对手方) 筛选汇总流水
         familyAssetTab.setFilterByCounterpartyCallback(
                 (targetPerson, counterparty, sm, em) ->
@@ -320,8 +332,25 @@ public class VisualizationPanel extends JPanel {
         pendingGlobalTransactions = null;
         pendingSubjectTransactions = null;
         pendingIncomeGapResult = null;
+        pendingCategorySummary = null;
+        pendingPersonCategorySummaries = null;
         pendingHeaders = null;
         setEmptyState(true);
+    }
+
+    /** 交易类型统计大类口径：由分析层算好写入 store，界面只负责透传与展示 */
+    public void setCategorySummary(com.bankflow.analysis.TransactionCategoryAnalyzer.Summary summary) {
+        this.pendingCategorySummary = summary;
+        // 立即下发：综合概览的资产摘要会先于「人物画像」页签渲染取值，不能等页签可见才注入
+        familyAssetTab.setCategorySummary(summary);
+    }
+
+    /** 各分析主体留存的分类结果：家庭资产页按成员姓名取本人那份，不再按姓名扫流水 */
+    public void setPersonCategorySummaries(
+            Map<String, com.bankflow.analysis.TransactionCategoryAnalyzer.Summary> summaries) {
+        this.pendingPersonCategorySummaries = summaries;
+        // 同上：概览卡与家庭资产页必须拿到同一批分类结果，不依赖页签渲染顺序
+        familyAssetTab.setPersonCategorySummaries(summaries);
     }
 
     public void updateCharts(
@@ -442,6 +471,7 @@ public class VisualizationPanel extends JPanel {
                 overviewTab.setTargetPerson(pendingTargetPerson);
                 // 概览只读分析层结果，卡片口径小字与结论、评分同源
                 overviewTab.setIncomeGapResult(pendingIncomeGapResult);
+                overviewTab.setCategorySummary(pendingCategorySummary);
                 overviewTab.updateOverview(pendingTotalIncome, pendingTotalExpense, pendingTransactionCount,
                         pendingLargeAmountCount, pendingAnomalyCount, pendingHighRiskCount,
                         pendingConcentrationRate, pendingRiskAssessment,
@@ -451,7 +481,7 @@ public class VisualizationPanel extends JPanel {
             pushTab("银行流水分析", () -> {
                 bankFlowAnalysisTab.updateAnomalyAnalysis(pendingAnomalyTransactions, pendingTargetPerson,
                         pendingAnomalyTypeCountMap, pendingLargeAmountTotal, pendingCashAnomalyTotal, pendingWithdrawAnomalyTotal, pendingHeaders);
-                bankFlowAnalysisTab.updateRelationshipAnalysis(pendingRelationships, pendingTargetPerson);
+                bankFlowAnalysisTab.updateRelationshipAnalysis(pendingRelationships, pendingTargetPerson, pendingCategorySummary);
                 bankFlowAnalysisTab.updateFundFlowTracking(pendingFundPaths);
                 bankFlowAnalysisTab.updateAccountProfilePanel(pendingTargetPerson, pendingAccountProfileList);
                 // 传递银行账户信息（定向查询数据）
@@ -532,7 +562,8 @@ public class VisualizationPanel extends JPanel {
     }
 
     private void updateFamilyAssetTab() {
-        // 收支缺口先注入：后面任一步（履历/异常上下文等）抛错都不能让缺口结果到不了页签
+        // 分类结果由 setCategorySummary/setPersonCategorySummaries 在推送数据时立即下发，
+        // 综合概览的资产摘要与家庭资产页因此共用同一份 Summary，不随页签先后变化
         familyAssetTab.setAuthoritativeGap(pendingTargetPerson, pendingIncomeGapResult);
         familyAssetTab.setAnalysisSubject(pendingTargetPerson);
         if (pendingTransactions != null) {

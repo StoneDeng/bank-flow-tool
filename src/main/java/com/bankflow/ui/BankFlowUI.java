@@ -1299,9 +1299,11 @@ public class BankFlowUI extends JFrame implements AnalysisView {
 
     @Override
     public void setStatusText(String text) {
-        SwingUtilities.invokeLater(() -> {
-            progressDetailsLabel.setText(text);
-        });
+        if (progressLogPanel != null) {
+            progressLogPanel.setStatusText(text);
+        } else {
+            SwingUtilities.invokeLater(() -> progressDetailsLabel.setText(text));
+        }
     }
 
     /**
@@ -1330,6 +1332,22 @@ public class BankFlowUI extends JFrame implements AnalysisView {
                 return;
             }
 
+            // 各分析主体留存的分类结果：家庭资产页非主体成员工资直接读本人这份（不重跑分类）
+            java.util.Map<String, com.bankflow.analysis.TransactionCategoryAnalyzer.Summary> personSummaries =
+                    new java.util.LinkedHashMap<>();
+            java.util.Map<String, AnalysisResultStore.PersonAnalysis> personAnalysisMap = store.getPersonAnalysisMap();
+            if (personAnalysisMap != null) {
+                for (java.util.Map.Entry<String, AnalysisResultStore.PersonAnalysis> e : personAnalysisMap.entrySet()) {
+                    if (e.getValue() != null && e.getValue().getCategorySummary() != null) {
+                        personSummaries.put(e.getKey(), e.getValue().getCategorySummary());
+                    }
+                }
+            }
+            visualizationPanel.setPersonCategorySummaries(personSummaries);
+
+            // 交易类型统计大类口径：分析层已算好，界面只透传，不在页签里重算
+            pushTab("交易类型统计-大类口径", () -> visualizationPanel.setCategorySummary(
+                    store.getCategorySummary()));
             pushTab("图表总览", () -> visualizationPanel.updateCharts(
                     store.getTotalIncome(),
                     store.getTotalExpense(),

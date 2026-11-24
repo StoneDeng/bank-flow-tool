@@ -1,8 +1,8 @@
 package com.bankflow.ui.visualization;
 
-import com.bankflow.analysis.AnnualAlignmentAnalyzer;
 import com.bankflow.analysis.CollisionAnalyzer.CollisionResult;
 import com.bankflow.analysis.IncomeGapAnalyzer;
+import com.bankflow.analysis.TransactionCategoryAnalyzer;
 import com.bankflow.model.IncomeExpenseResult.CounterpartyStats;
 import com.bankflow.model.CompanyRegistration;
 import com.bankflow.model.CounterpartyRelation;
@@ -60,6 +60,14 @@ public class OverviewTab extends JPanel {
     private static final String RISK_ENTRY_TEXT = "查看依据 ›";
     private static final Color RISK_ENTRY_COLOR = new Color(0x5C, 0x6B, 0x7D);
     private static final Color RISK_ENTRY_HOVER_COLOR = new Color(0x33, 0x3D, 0x4A);
+    /** 「待核实」大类的五个子类（与交易类型统计的子类口径一致） */
+    private static final String[] PENDING_SUBS = {
+            TransactionCategoryAnalyzer.SUB_CASH,
+            TransactionCategoryAnalyzer.SUB_BANK_INTERNAL,
+            TransactionCategoryAnalyzer.SUB_ACCOUNT,
+            TransactionCategoryAnalyzer.SUB_MISSING_PARTY,
+            TransactionCategoryAnalyzer.SUB_UNKNOWN
+    };
 
     // 风险评估
     private JLabel riskLevelLabel;
@@ -77,6 +85,8 @@ public class OverviewTab extends JPanel {
     private JLabel totalExpenseFlowLabel;
     /** 分析层唯一结果：对划、理财、保险、五桶拆分都从这里取，界面不再现算 */
     private IncomeGapAnalyzer.Result storedGap;
+    /** 交易类型分类结果：收支缺口结论按六类净额口径展示（与「收支缺口」页签同源） */
+    private com.bankflow.analysis.TransactionCategoryAnalyzer.Summary storedCategorySummary;
 
     // 面板
     private JPanel findingsPanel;
@@ -113,7 +123,7 @@ public class OverviewTab extends JPanel {
         topRow.setBackground(UIConstants.PAGE_BG);
         topRow.add(createRiskCard());
         topRow.add(createFlowCard("总流入", true));
-        topRow.add(createFlowCard("总流出", false));
+        topRow.add(createFlowCard("总支出", false));
 
         // ===== 中间内容区 =====
         // 竖向余量统一给「分析主体信息」卡吸收：末行（关键发现 / 个人资产）保持按内容取高，
@@ -224,7 +234,7 @@ public class OverviewTab extends JPanel {
         JLabel decorator = new JLabel("  ");
         decorator.setOpaque(true);
         decorator.setBackground(UIConstants.PRIMARY_COLOR);
-        decorator.setPreferredSize(new Dimension(4, 16));
+        decorator.setPreferredSize(new Dimension(UIConstants.SECTION_BAR_W, UIConstants.SECTION_BAR_H));
         header.add(decorator);
         
         JLabel titleLabel = new JLabel(title);
@@ -296,7 +306,7 @@ public class OverviewTab extends JPanel {
         JLabel decorator = new JLabel("  ");
         decorator.setOpaque(true);
         decorator.setBackground(UIConstants.PRIMARY_COLOR);
-        decorator.setPreferredSize(new Dimension(4, 16));
+        decorator.setPreferredSize(new Dimension(UIConstants.SECTION_BAR_W, UIConstants.SECTION_BAR_H));
         titleGroup.add(decorator);
 
         JLabel titleLabel = new JLabel("风险评估");
@@ -419,7 +429,7 @@ public class OverviewTab extends JPanel {
         JLabel decorator = new JLabel("  ");
         decorator.setOpaque(true);
         decorator.setBackground(UIConstants.PRIMARY_COLOR);
-        decorator.setPreferredSize(new Dimension(4, 16));
+        decorator.setPreferredSize(new Dimension(UIConstants.SECTION_BAR_W, UIConstants.SECTION_BAR_H));
         titleGroup.add(decorator);
 
         JLabel titleLabel = new JLabel(title);
@@ -574,8 +584,14 @@ public class OverviewTab extends JPanel {
             RiskEvaluator.RiskAssessment riskAssessment,
             Map<String, Integer> anomalyTypeCountMap) {
 
-        this.storedTotalIncome = totalIncome != null ? totalIncome : BigDecimal.ZERO;
-        this.storedTotalExpense = totalExpense != null ? totalExpense : BigDecimal.ZERO;
+        // 收支卡片统一读分类：totalIncome/totalExpense 已剔除本人互转（对划 + 同名本人划转），
+        // 分类未就绪时回退到原始扫描值，保证卡片与「钱从哪来/去哪」同源
+        this.storedTotalIncome = storedCategorySummary != null
+                ? storedCategorySummary.totalIncome
+                : (totalIncome != null ? totalIncome : BigDecimal.ZERO);
+        this.storedTotalExpense = storedCategorySummary != null
+                ? storedCategorySummary.totalExpense
+                : (totalExpense != null ? totalExpense : BigDecimal.ZERO);
 
         updateRiskDashboard(riskAssessment);
         updateIncomeExpenseCards(storedTotalIncome, storedTotalExpense);
@@ -1014,18 +1030,22 @@ public class OverviewTab extends JPanel {
         SourceBlocks b = sourceBlocks(gap);
         if (b.raw.signum() <= 0) return "";
 
-        // 对划只算两侧账号互指、同日同额的已配对部分；同名未配对往来单列，不混入对划
-        BigDecimal selfForms = b.pairIn.add(b.selfCredit).add(b.redeem).add(b.insurance);
-        BigDecimal external = b.raw.subtract(selfForms);
+        // 分类 totalIncome 已剔除本人互转，外部来源只需再扣理财赎回与保险
+        BigDecimal external = b.raw.subtract(b.redeem).subtract(b.insurance);
         if (external.signum() <= 0) return "";
 
         StringBuilder sb = new StringBuilder();
         sb.append("这 ").append(wan(external)).append(" 万元里，");
+        IncomeGapAnalyzer.OutflowSplit split = gap.outflowSplit;
+        // 「对手方缺失」与交易类型统计同一个子类、同一个数，概览不再单独按空桶统计
+        BigDecimal missingInflow = missingSubAmount(true);
+        boolean hasMissingInflow = missingInflow.signum() > 0;
         if (b.salaryGross.signum() > 0) {
             sb.append("工资代发 ").append(wan(b.salaryGross)).append(" 万元，其余来自其他对手方");
         } else {
             sb.append("其余来自其他对手方");
         }
+        if (hasMissingInflow) sb.append("及对手方缺失的进账");
         List<IncomeGapAnalyzer.CounterpartyFlow> named = externalNamedSources(gap);
         if (!named.isEmpty()) {
             List<String> items = new ArrayList<>();
@@ -1034,18 +1054,20 @@ public class OverviewTab extends JPanel {
             }
             sb.append("，主要是 ").append(String.join("、", items));
         }
-        IncomeGapAnalyzer.CounterpartyFlow blank = gap.counterparty("");
-        BigDecimal blankIn = blank != null ? blank.inflow : BigDecimal.ZERO;
-        if (blankIn.signum() > 0) {
-            sb.append("；另有 ").append(wan(blankIn)).append(" 万元没有交易对方");
-            // 存现是「无交易对方」桶内部的现金存入子集，与去向「其中取现」同一判定键、同一结果对象
-            BigDecimal cashIn = gap.outflowSplit != null ? gap.outflowSplit.blankCashIn : null;
-            if (cashIn != null && cashIn.signum() > 0) {
-                sb.append("，其中存现 ").append(wan(cashIn)).append(" 万元");
+        // 对手方缺失单列：说明这部分不是「钱说不清来源」，而是流水本身没记对手方
+        if (hasMissingInflow) {
+            sb.append("；其中 ").append(wan(missingInflow)).append(" 万元进账对手方缺失");
+            if (split != null && split.blankCashIn.signum() > 0) {
+                sb.append("（含现金存入 ").append(wan(split.blankCashIn)).append(" 万元等）");
             }
-            sb.append("，谁给的说不清");
+            sb.append("，无法归到具体对手方");
         }
         sb.append("。");
+        if (b.selfTransfer.signum() > 0) {
+            sb.append("另本人账户互转 ").append(wan(b.selfTransfer)).append(" 万元（")
+                    .append(b.selfTransferCount).append(" 笔，已配对对划 + 同名本人划转）")
+                    .append("已在分类口径中剔除，不计入上述转入。");
+        }
         appendTaxSentence(sb, gap);
         return sb.toString();
     }
@@ -1075,19 +1097,25 @@ public class OverviewTab extends JPanel {
                 }
             }
             if (start <= end) {
-                BigDecimal other = BigDecimal.ZERO;
+                // 与收入申报评分/风险叙事同一口径：分类「其他转入」（已扣工资/理财/保险/证券），逐年汇总
+                BigDecimal pending = BigDecimal.ZERO;
                 BigDecimal tax = BigDecimal.ZERO;
                 for (IncomeGapAnalyzer.GapRow row : gap.years) {
                     if (row == null || row.year < start || row.year > end) continue;
-                    other = other.add(row.otherInflowNet());
                     tax = tax.add(row.taxIncome != null ? row.taxIncome : BigDecimal.ZERO);
+                }
+                if (storedCategorySummary != null) {
+                    for (TransactionCategoryAnalyzer.PeriodStat stat : storedCategorySummary.yearStats) {
+                        if (stat.year < start || stat.year > end) continue;
+                        pending = pending.add(stat.otherInflow());
+                    }
                 }
                 if (tax.signum() > 0) {
                     sb.append("同期申报收入 ").append(wan(tax)).append(" 万元");
-                    if (other.signum() > 0) {
-                        sb.append("，申报之外的其他流入是它的 ")
+                    if (pending.signum() > 0) {
+                        sb.append("，申报之外的其他转入是它的 ")
                                 .append(String.format("%.2f",
-                                        other.divide(tax, 2, RoundingMode.HALF_UP)))
+                                        pending.divide(tax, 2, RoundingMode.HALF_UP)))
                                 .append(" 倍。");
                     } else {
                         sb.append("。");
@@ -1100,8 +1128,8 @@ public class OverviewTab extends JPanel {
     }
 
     /**
-     * 「钱去了哪」浮层的对手方段：金额全部取自 OutflowSplit，
-     * 付给外人的钱 = 收款方 + 无交易对方（含取现）；梯子已表达的汇总句不再出现在正文。
+     * 「钱去了哪」浮层的对手方段：金额全部取自分析层结果，
+     * 付给外人的钱 = 收款方 + 对手方缺失（含取现）；梯子已表达的汇总句不再出现在正文。
      */
     private String destinationCounterpartyText(DestinationBreakdown b) {
         if (b.rawOut.signum() <= 0) return "";
@@ -1125,9 +1153,14 @@ public class OverviewTab extends JPanel {
         if (b.blankOut.signum() > 0) {
             StringBuilder block = new StringBuilder();
             if (!blocks.isEmpty()) block.append("另外 ");
-            block.append(wan(b.blankOut)).append(" 万元没有交易对方");
-            if (b.cashBlankOut.signum() > 0) {
-                block.append("，其中取现 ").append(wan(b.cashBlankOut)).append(" 万元");
+            block.append(wan(b.blankOut)).append(" 万元流水对手方缺失");
+            // 「其中取现」改读分类「现金存取」子类的转出额，界面不再自己扫流水判断
+            BigDecimal cashOut = cashSubExpense();
+            if (cashOut.signum() > 0) {
+                block.append("（其中取现 ").append(wan(cashOut))
+                        .append(" 万元，其余多为 POS 消费、手续费等）");
+            } else {
+                block.append("（多为 ATM 取款、POS 消费、手续费等）");
             }
             blocks.add(block.toString());
         }
@@ -1149,30 +1182,42 @@ public class OverviewTab extends JPanel {
             return b;
         }
 
-        // 五桶同源：总流出、对划、收款方、无交易对方、保险、理财申购都来自同一批记录
+        // 五桶同源：账户原始总流出、对划、收款方、无交易对方、保险、理财申购都来自同一批记录；
+        // 保险改取分类落库的「家庭保险」子类，与收支缺口页签同一个数
         b.rawOut = split.total;
-        b.pairOut = split.pair;
-        b.selfUnpaired = split.selfUnpaired;
-        b.blankOut = split.blank;
-        b.blankCount = split.blankCount;
-        b.insuranceOut = split.insurance;
+        // 账户总支出与顶部卡片统一读分类 totalExpense（已剔除本人互转）；
+        // 梯子里的「减本人互转」用两者差值，保证逐行相减与卡片一致
+        b.netOut = storedCategorySummary != null
+                ? storedCategorySummary.totalExpense : split.externalOut();
+        b.pairOut = b.rawOut.subtract(b.netOut).max(BigDecimal.ZERO);
+        b.selfUnpaired = BigDecimal.ZERO;
+        // 对手方缺失取分类落库的「对手方缺失」子类，与交易类型统计同一个数
+        b.blankOut = missingSubAmount(false);
+        // 保险支出改取分类落库的「家庭保险」子类，与交易类型统计、收支缺口页签同一个数
+        b.insuranceOut = insuranceOutflow();
         b.wealthOut = split.wealth;
-        b.receiverTotal = split.receiver;
-        b.netOut = split.externalOut();
+        // 对手方桶改读分类落库的对手方汇总，不再从流水重建收款方名单
+        fillReceiversFromCategory(b);
 
-        for (Map.Entry<String, BigDecimal> entry : split.receiverOut.entrySet()) {
-            String name = entry.getKey();
-            IncomeGapAnalyzer.CounterpartyFlow flow = gap.counterparty(name);
-            b.receivers.add(new Receiver(name, entry.getValue(),
-                    split.receiverCounts.getOrDefault(name, 0),
-                    flow != null ? flow.inflow : BigDecimal.ZERO));
-        }
-        b.receivers.sort((x, y) -> y.outflow.compareTo(x.outflow));
-
-        // 无交易对方里的现金取现子集，由分析层拆分时一并给出，保证是 blankOut 的子集
-        b.cashBlankOut = split.blankCash;
         b.unassigned = split.residual();
         return b;
+    }
+
+    /**
+     * 概览「对手方」桶：分类落库的有名对手方转出（剔除本人对划、对手方缺失、保险、理财）。
+     * 与风险层集中度、收支缺口对手方名单读同一份 {@code Summary.partyStats}，界面不再单独统计。
+     */
+    private void fillReceiversFromCategory(DestinationBreakdown b) {
+        if (storedCategorySummary == null) return;
+        BigDecimal total = BigDecimal.ZERO;
+        for (TransactionCategoryAnalyzer.PartyStat party : storedCategorySummary.partyStats.values()) {
+            BigDecimal outflow = party.receiverExpense();
+            if (outflow.signum() <= 0) continue;
+            total = total.add(outflow);
+            b.receivers.add(new Receiver(party.displayName, outflow, party.receiverCount(), party.income));
+        }
+        b.receivers.sort((x, y) -> y.outflow.compareTo(x.outflow));
+        b.receiverTotal = total;
     }
 
     /** 去向拆分结果：字段均为现成结果对象取数，不做新计算 */
@@ -1185,9 +1230,8 @@ public class OverviewTab extends JPanel {
         BigDecimal netOut = BigDecimal.ZERO;
         /** 查得到收款方的对外转出（OutflowSplit.receiver），与 blankOut 互斥 */
         BigDecimal receiverTotal = BigDecimal.ZERO;
+        /** 对手方缺失转出：取分类落库的「对手方缺失」子类 */
         BigDecimal blankOut = BigDecimal.ZERO;
-        int blankCount;
-        BigDecimal cashBlankOut = BigDecimal.ZERO;
         BigDecimal insuranceOut = BigDecimal.ZERO;
         BigDecimal unassigned = BigDecimal.ZERO;
         final List<Receiver> receivers = new ArrayList<>();
@@ -1216,45 +1260,38 @@ public class OverviewTab extends JPanel {
     private static final class SourceBlocks {
         BigDecimal raw = BigDecimal.ZERO;
         BigDecimal salaryGross = BigDecimal.ZERO;
-        BigDecimal otherNet = BigDecimal.ZERO;
-        BigDecimal pairIn = BigDecimal.ZERO;
         BigDecimal insurance = BigDecimal.ZERO;
         BigDecimal redeem = BigDecimal.ZERO;
-        BigDecimal selfCredit = BigDecimal.ZERO;
-        int selfCount;
+        /** 本人互转（已配对对划 + 同名本人划转）转入：已剔除在总流入外，单列展示 */
+        BigDecimal selfTransfer = BigDecimal.ZERO;
+        int selfTransferCount;
     }
 
     /**
-     * 按总流入口径拆来源：外部 = 工资/代发毛额 + 其他流入净额；
-     * 非外部 = 本人账户对划 + 理财赎回 + 保险，另加未配上对的本人账户转入。
-     * 理财赎回直接取 Σ GapRow.investRedeem（分析层已把保险拆出单列），再加修正项 = W_O − P_R：
-     * <ul>
-     *   <li>W_O：落在「其他流入」桶、已被 totalInternalInflow() 扣掉的理财申赎流入。
-     *       这类流水未被理财对手方名单覆盖，但确属理财赎回，需加回；</li>
-     *   <li>P_R：本人对划流入中同时被归入 investRedeem 的部分（如同一本方账号内
-     *       同日同额的赎回后再申购）。它已由「本人账户对划」块承接，需从理财赎回中扣掉，
-     *       否则两块重复。</li>
-     * </ul>
-     * 实现上：totalInternalInflow() = P_O + W_O，pairIn = P_C + P_O + P_R，
-     * pairedSelfCreditInflow = P_C，三者按 +D − pairIn + P_C 合并后 P_O、P_C 抵消，
-     * 只剩 W_O − P_R。本份数据下修正项为 2.26（55.61 − 626.96 + 573.61），
-     * 即 2.26 万元理财赎回落在「其他流入」桶、已随内部划转被扣掉，这里加回。
+     * 按分类口径拆来源：总流入 = 分类 totalIncome（已剔除本人互转）；
+     * 外部来源 = 总流入 − 理财赎回 − 保险流入。
+     * 工资代发、理财赎回、保险流入三块全部取分类落库子类（工资薪酬 / 信托理财 / 家庭保险）的转入，
+     * 与交易类型统计、收支缺口页签同一个数；本人互转单独取分类剔除项，单列展示、不并入总流入。
      */
     private SourceBlocks sourceBlocks(IncomeGapAnalyzer.Result gap) {
         SourceBlocks b = new SourceBlocks();
         b.raw = storedTotalIncome != null ? storedTotalIncome : BigDecimal.ZERO;
-        if (gap == null) return b;
-        b.pairIn = gap.transfers != null ? gap.transfers.pairInflowTotal(0) : BigDecimal.ZERO;
-        b.salaryGross = gap.totalSalaryGrossInflow();
-        b.otherNet = gap.totalOtherInflowNet();
-        BigDecimal internalDeduct = gap.totalInternalInflow();
-        // 保险、理财各自单列，均取自分析层 GapRow，界面不再做扣减
-        b.insurance = gap.totalInsuranceRedeem();
-        b.redeem = gap.totalInvestRedeem()
-                .add(internalDeduct).subtract(b.pairIn).add(gap.pairedSelfCreditInflow);
-        b.selfCredit = gap.selfCreditInflow;
-        b.selfCount = gap.selfCreditCount;
+        b.salaryGross = subIncome(TransactionCategoryAnalyzer.SUB_SALARY);
+        b.insurance = insuranceInflow();
+        b.redeem = subIncome(TransactionCategoryAnalyzer.SUB_FINANCE);
+        if (storedCategorySummary != null) {
+            b.selfTransfer = storedCategorySummary.excludedInflow != null
+                    ? storedCategorySummary.excludedInflow : BigDecimal.ZERO;
+            b.selfTransferCount = storedCategorySummary.excludedInflowCount;
+        }
         return b;
+    }
+
+    /** 全期子类转入：来源拆分与交易类型统计同源，取分类落库子类 */
+    private BigDecimal subIncome(String subType) {
+        if (storedCategorySummary == null) return BigDecimal.ZERO;
+        TransactionCategoryAnalyzer.SubStat sub = storedCategorySummary.getSub(subType);
+        return sub != null ? sub.income : BigDecimal.ZERO;
     }
 
     /** 元 → 万元，保留两位小数并加千分位 */
@@ -1419,6 +1456,76 @@ public class OverviewTab extends JPanel {
         this.storedGap = gap;
     }
 
+    /** 注入交易类型分类结果：收支缺口结论文案按六类净额口径出数 */
+    public void setCategorySummary(com.bankflow.analysis.TransactionCategoryAnalyzer.Summary summary) {
+        if (summary != null && summary.person != null && targetPerson != null
+                && !com.bankflow.util.DataFilterUtil.normalizePersonName(summary.person)
+                        .equals(com.bankflow.util.DataFilterUtil.normalizePersonName(targetPerson))) {
+            summary = null;
+        }
+        this.storedCategorySummary = summary;
+    }
+
+    /** 全期家庭保险转入：与交易类型统计、收支缺口页签同源，取分类落库子类；分类缺失时为空态 */
+    private BigDecimal insuranceInflow() {
+        if (storedCategorySummary == null) return BigDecimal.ZERO;
+        TransactionCategoryAnalyzer.SubStat sub =
+                storedCategorySummary.getSub(TransactionCategoryAnalyzer.SUB_INSURANCE);
+        return sub != null ? sub.income : BigDecimal.ZERO;
+    }
+
+    /** 全期家庭保险转出：与交易类型统计、收支缺口页签同源，取分类落库子类；分类缺失时为空态 */
+    private BigDecimal insuranceOutflow() {
+        if (storedCategorySummary == null) return BigDecimal.ZERO;
+        TransactionCategoryAnalyzer.SubStat sub =
+                storedCategorySummary.getSub(TransactionCategoryAnalyzer.SUB_INSURANCE);
+        return sub != null ? sub.expense : BigDecimal.ZERO;
+    }
+
+    /** 「对手方缺失」全期金额：转入/转出都取分类落库子类，概览与交易类型统计同一个数 */
+    private BigDecimal missingSubAmount(boolean income) {
+        if (storedCategorySummary == null) return BigDecimal.ZERO;
+        TransactionCategoryAnalyzer.CellStat cell =
+                storedCategorySummary.allPeriod.subCells.get(TransactionCategoryAnalyzer.SUB_MISSING_PARTY);
+        if (cell == null) return BigDecimal.ZERO;
+        return income ? cell.income : cell.expense;
+    }
+
+    /** 「现金存取」全期转出：分类落库子类，概览「其中取现」不再自己扫流水 */
+    private BigDecimal cashSubExpense() {
+        if (storedCategorySummary == null) return BigDecimal.ZERO;
+        TransactionCategoryAnalyzer.CellStat cell =
+                storedCategorySummary.allPeriod.subCells.get(TransactionCategoryAnalyzer.SUB_CASH);
+        return cell != null ? cell.expense : BigDecimal.ZERO;
+    }
+
+    /** 待核实净额及五类构成：全部取分类落库结果，界面不再从逐笔流水重新聚合 */
+    private PendingBreakdown pendingBreakdown() {
+        PendingBreakdown b = new PendingBreakdown();
+        if (storedCategorySummary == null) return b;
+        b.total = storedCategorySummary.netOf(TransactionCategoryAnalyzer.MAJOR_PENDING);
+        for (String sub : PENDING_SUBS) {
+            TransactionCategoryAnalyzer.CellStat cell =
+                    storedCategorySummary.allPeriod.subCells.get(sub);
+            b.parts.put(sub, cell != null ? cell.net() : BigDecimal.ZERO);
+        }
+        return b;
+    }
+
+    /** 待核实构成：净额合计 + 现金存取/银行内部户/账户类/对手方缺失/其他未识别 */
+    private static final class PendingBreakdown {
+        BigDecimal total = BigDecimal.ZERO;
+        final Map<String, BigDecimal> parts = new LinkedHashMap<>();
+
+        String detailText() {
+            List<String> items = new ArrayList<>();
+            for (Map.Entry<String, BigDecimal> e : parts.entrySet()) {
+                items.add(e.getKey() + " " + wan(e.getValue()) + " 万元");
+            }
+            return String.join("、", items);
+        }
+    }
+
     private IncomeGapAnalyzer.Result currentGap() {
         // 只认分析层落 store 的主体结果，不再回落到其他页签的临时结果
         return storedGap;
@@ -1429,11 +1536,18 @@ public class OverviewTab extends JPanel {
         final String action;
         final String amount;
         final boolean emphasis;
+        /** 悬停提示（如待核实五类构成），null 表示无 */
+        final String tip;
 
         LadderRow(String action, String amount, boolean emphasis) {
+            this(action, amount, emphasis, null);
+        }
+
+        LadderRow(String action, String amount, boolean emphasis, String tip) {
             this.action = action;
             this.amount = amount;
             this.emphasis = emphasis;
+            this.tip = tip;
         }
     }
 
@@ -1455,6 +1569,10 @@ public class OverviewTab extends JPanel {
         JLabel amount = new JLabel(row.amount);
         amount.setFont(row.emphasis ? SMALL_BOLD_FONT : SMALL_FONT);
         amount.setForeground(color);
+        if (row.tip != null) {
+            action.setToolTipText(row.tip);
+            amount.setToolTipText(row.tip);
+        }
         line.add(action, BorderLayout.WEST);
         line.add(amount, BorderLayout.EAST);
         return line;
@@ -1548,31 +1666,36 @@ public class OverviewTab extends JPanel {
         return Math.max(240, Math.min(ownerCap, screenCap));
     }
 
-    /** 来源梯子：总流入 → 减对划与同名未配对转入 → 减理财赎回与保险 → 外部来源 */
+    /** 来源梯子：总流入（分类，已剔除本人互转）→ 本人互转单列 → 减理财赎回与保险 → 外部来源 */
     private List<LadderRow> sourceLadderRows(IncomeGapAnalyzer.Result gap) {
         SourceBlocks b = sourceBlocks(gap);
-        BigDecimal selfForms = b.pairIn.add(b.selfCredit).add(b.redeem).add(b.insurance);
-        BigDecimal external = b.raw.subtract(selfForms);
+        BigDecimal external = b.raw.subtract(b.redeem).subtract(b.insurance);
 
         List<LadderRow> rows = new ArrayList<>();
         rows.add(new LadderRow("总流入", wan(b.raw) + " 万元", false));
-        if (b.pairIn.signum() > 0) {
-            rows.add(new LadderRow("减 本人账户对划", wan(b.pairIn) + " 万元", false));
-        }
-        if (b.selfCredit.signum() > 0) {
-            rows.add(new LadderRow("减 本人账户往来（未配对）", wan(b.selfCredit) + " 万元", false));
+        if (b.selfTransfer.signum() > 0 || b.selfTransferCount > 0) {
+            rows.add(new LadderRow("本人互转（已配对对划 + 同名本人划转）",
+                    wan(b.selfTransfer) + " 万元 / " + b.selfTransferCount + " 笔", false,
+                    "本人账户之间的划转，已从总流入中剔除，不并进上项"));
         }
         if (b.redeem.signum() > 0) {
             rows.add(new LadderRow("减 理财赎回", wan(b.redeem) + " 万元", false));
         }
         if (b.insurance.signum() > 0) {
-            rows.add(new LadderRow("减 保险", wan(b.insurance) + " 万元", false));
+            rows.add(new LadderRow("减 保险流入（家庭保险）", wan(b.insurance) + " 万元", false));
         }
         rows.add(new LadderRow("＝ 外部来源", wan(external) + " 万元", true));
+        // 待核实净额单列：取分类落库的待核实大类，悬停可看五类构成
+        PendingBreakdown pending = pendingBreakdown();
+        if (storedCategorySummary != null) {
+            rows.add(new LadderRow("待核实净额",
+                    wan(pending.total) + " 万元", false,
+                    "待核实五类构成：" + pending.detailText()));
+        }
         return rows;
     }
 
-    /** 去向梯子：总流出 → 账户总支出 → 付给外人，逐级取 OutflowSplit */
+    /** 去向梯子：账户原始总流出（含本人互转）→ 账户总支出 → 付给外人，逐级取 OutflowSplit */
     private List<LadderRow> destinationLadderRows(IncomeGapAnalyzer.Result gap) {
         DestinationBreakdown b = destinationBreakdown(gap);
         List<LadderRow> rows = new ArrayList<>();
@@ -1580,12 +1703,13 @@ public class OverviewTab extends JPanel {
 
         BigDecimal net = wan2(b.netOut);
         BigDecimal paid = net.subtract(wan2(b.wealthOut)).subtract(wan2(b.insuranceOut));
-        rows.add(new LadderRow("总流出", wan2Text(wan2(b.rawOut)) + " 万元", false));
+        rows.add(new LadderRow("账户原始总流出（含本人互转）",
+                wan2Text(wan2(b.rawOut)) + " 万元", false));
         rows.add(new LadderRow("减 本人账户对划及本人账户往来（未配对）",
                 wan2Text(wan2(b.selfTransferTotal())) + " 万元", false));
         rows.add(new LadderRow("＝ 账户总支出", wan2Text(net) + " 万元", false));
         rows.add(new LadderRow("减 理财申购", wan2Text(wan2(b.wealthOut)) + " 万元", false));
-        rows.add(new LadderRow("减 保险", wan2Text(wan2(b.insuranceOut)) + " 万元", false));
+        rows.add(new LadderRow("减 保险支出（家庭保险）", wan2Text(wan2(b.insuranceOut)) + " 万元", false));
         rows.add(new LadderRow("＝ 付给外人", wan2Text(paid) + " 万元", true));
         return rows;
     }
@@ -1652,13 +1776,33 @@ public class OverviewTab extends JPanel {
             }
         }
 
-        BigDecimal net = storedTotalIncome.subtract(storedTotalExpense);
-        if (net.abs().compareTo(WAN) > 0) {
-            double diffWan = net.abs().divide(WAN, 2, RoundingMode.HALF_UP).doubleValue();
-            if (net.compareTo(BigDecimal.ZERO) < 0) {
-                findings.add(String.format("总支出超出总收入 %.2f 万元，存在资金缺口", diffWan));
-            } else {
-                findings.add(String.format("总收入超出总支出 %.2f 万元，存在大额资金沉淀", diffWan));
+        // 收支缺口结论与「收支缺口」页签同口径：交易类型分类六类净额相加
+        if (storedCategorySummary != null) {
+            BigDecimal total = storedCategorySummary.netTotal();
+            BigDecimal totalWan = total.divide(WAN, 2, RoundingMode.HALF_UP);
+            if (total.abs().compareTo(WAN) > 0) {
+                findings.add(String.format(
+                        "按交易分类六类净额口径（收入类 %s 万、理财类 %s 万、贷款类 %s 万、资金往来 %s 万、消费类 %s 万、待核实 %s 万），差额为%s %.2f 万元",
+                        IncomeGapAnalyzer.wan(storedCategorySummary.netOf(
+                                com.bankflow.analysis.TransactionCategoryAnalyzer.MAJOR_INCOME)),
+                        IncomeGapAnalyzer.wan(storedCategorySummary.netOf(
+                                com.bankflow.analysis.TransactionCategoryAnalyzer.MAJOR_WEALTH)),
+                        IncomeGapAnalyzer.wan(storedCategorySummary.netOf(
+                                com.bankflow.analysis.TransactionCategoryAnalyzer.MAJOR_LOAN)),
+                        IncomeGapAnalyzer.wan(storedCategorySummary.netOf(
+                                com.bankflow.analysis.TransactionCategoryAnalyzer.MAJOR_TRANSFER)),
+                        IncomeGapAnalyzer.wan(storedCategorySummary.netOf(
+                                com.bankflow.analysis.TransactionCategoryAnalyzer.MAJOR_CONSUME)),
+                        IncomeGapAnalyzer.wan(storedCategorySummary.netOf(
+                                com.bankflow.analysis.TransactionCategoryAnalyzer.MAJOR_PENDING)),
+                        total.signum() > 0 ? "净流入" : "净流出",
+                        totalWan.abs().doubleValue()));
+            }
+            // 待核实净额与五类构成：替代旧「不明流入」口径
+            PendingBreakdown pending = pendingBreakdown();
+            if (pending.total.signum() != 0) {
+                findings.add("待核实净额 " + wan(pending.total) + " 万元（"
+                        + pending.detailText() + "）");
             }
         }
 

@@ -215,7 +215,7 @@ public final class UIComponents {
         JLabel bar = new JLabel();
         bar.setOpaque(true);
         bar.setBackground(UIConstants.PRIMARY_COLOR);
-        bar.setPreferredSize(new Dimension(3, 14));
+        bar.setPreferredSize(new Dimension(UIConstants.SECTION_BAR_W, UIConstants.SECTION_BAR_H));
 
         JLabel label = new JLabel(title);
         label.setFont(UIConstants.SUBTITLE_FONT);

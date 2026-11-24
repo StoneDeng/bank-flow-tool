@@ -112,7 +112,7 @@ public abstract class ResultDrivenEvaluator extends RiskFactorEvaluator {
         private BigDecimal cashAnomalyTotal;
         private BigDecimal withdrawAnomalyTotal;
         // ===== 现金脱管分母（分方向） =====
-        /** 本人总流入（存现率分母） */
+        /** 账户原始总进账（含本人互转，存现率分母；与分类 totalIncome 不是同一概念） */
         private BigDecimal totalInflow = BigDecimal.ZERO;
         /** 本人总流出（取现率分母） */
         private BigDecimal totalOutflow = BigDecimal.ZERO;
@@ -143,10 +143,10 @@ public abstract class ResultDrivenEvaluator extends RiskFactorEvaluator {
         private int vehicleCount;
         private int collisionChainCount;
         // ===== 收入申报倍数 =====
-        /** 净流入 ÷ 同期申报收入；-1 表示无法计算（无申报或净流入非正） */
+        /** 分类「其他转入」÷ 同期个税申报收入；-1 表示无法计算（无申报） */
         private double incomeMultiple = -1;
         private boolean hasTaxData;
-        /** 申报覆盖年份内，扣除工资代发、理财申赎、本人互转、保险后的其他流入 */
+        /** 申报覆盖年份内，分类全部转入扣除工资、理财、保险、证券后的其他转入 */
         private BigDecimal periodOtherInflow = BigDecimal.ZERO;
         private BigDecimal periodTaxIncome = BigDecimal.ZERO;
         /** 申报覆盖年份的逐年明细，用于描述“哪几年在比、每年差多少” */

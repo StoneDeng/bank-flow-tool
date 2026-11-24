@@ -79,8 +79,10 @@ Write-Host "      logs: $root\logs"
 Write-Host ""
 
 $watch = [System.Diagnostics.Stopwatch]::StartNew()
-# 堆设置：8GB 内存机器建议 6g，机器更小按实际下调
-& $java '-Dfile.encoding=UTF-8' '-Dsun.jnu.encoding=UTF-8' '-Xmx6g' '-cp' "$classesDir;$deps" 'com.bankflow.ui.BankFlowUI'
+# 堆设置：实测 8GB 机器上 40 万行分析常驻堆约 0.5~0.7GB，6g 会让 JVM 申请超过
+# 可用物理内存/页面文件的提交量，直接以 native OOM（Failed to commit area）崩溃。
+# 这里固定 2g，留够分析余量又不会超出机器可提交内存。
+& $java '-Dfile.encoding=UTF-8' '-Dsun.jnu.encoding=UTF-8' '-Xmx2g' '-cp' "$classesDir;$deps" 'com.bankflow.ui.BankFlowUI'
 $exitCode = $LASTEXITCODE
 $watch.Stop()
 

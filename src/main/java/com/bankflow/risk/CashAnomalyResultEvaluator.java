@@ -71,7 +71,7 @@ public class CashAnomalyResultEvaluator extends ResultDrivenEvaluator {
         BigDecimal inflow = nz(statistics.getTotalInflow());
         BigDecimal outflow = nz(statistics.getTotalOutflow());
         if (inflow.signum() <= 0 && outflow.signum() <= 0) {
-            return new RiskFactorResult(name, 0, "缺少总流入/总流出，现金占比无法判断");
+            return new RiskFactorResult(name, 0, "缺少账户原始总进账/总支出，现金占比无法判断");
         }
 
         double depositRate = inflow.signum() > 0
@@ -99,7 +99,7 @@ public class CashAnomalyResultEvaluator extends ResultDrivenEvaluator {
         String largestCash = largestCashText(statistics);
         if (total <= 0) {
             return new RiskFactorResult(name, 0,
-                    "现金存入" + formatAmount(deposit) + "元，占全部进账的" + percent(depositRate)
+                    "现金存入" + formatAmount(deposit) + "元，占账户原始总进账（含本人互转）的" + percent(depositRate)
                             + "；现金取出" + formatAmount(withdraw) + "元，占全部支出的" + percent(withdrawRate)
                             + "。" + largestCash
                             + "领工资、做生意收款都走转账，正常进账里几乎不会出现成笔的现金，这些金额和占比都不突出，未达到关注门槛。");
@@ -107,7 +107,7 @@ public class CashAnomalyResultEvaluator extends ResultDrivenEvaluator {
 
         StringBuilder numbers = new StringBuilder();
         if (deposit.signum() > 0) {
-            numbers.append("现金存入 ").append(formatAmount(deposit)).append("元，占全部进账的")
+            numbers.append("现金存入 ").append(formatAmount(deposit)).append("元，占账户原始总进账（含本人互转）的")
                     .append(percent(depositRate));
         }
         if (withdraw.signum() > 0) {

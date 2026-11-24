@@ -324,25 +324,6 @@ public class IncomeExpenseAnalyzer implements Analyzer {
     }
 
     /**
-     * 获取收入来源TOP N（简化版，用于UI饼图）
-     * @param n TOP数量
-     * @param targetName 目标人员姓名，用于过滤掉目标人员本人
-     */
-    public Map<String, BigDecimal> getIncomeSourceMapForChart(int n, String targetName) {
-        Map<String, BigDecimal> map = new java.util.LinkedHashMap<>();
-        Map<String, IncomeExpenseResult.CounterpartyStats> topN = getTopNIncomeSources(n);
-        for (Map.Entry<String, IncomeExpenseResult.CounterpartyStats> entry : topN.entrySet()) {
-            String counterparty = entry.getKey();
-            // 过滤掉目标人员本人
-            if (sameName(targetName, counterparty)) {
-                continue;
-            }
-            map.put(counterparty, entry.getValue().getAmount());
-        }
-        return map;
-    }
-
-    /**
      * 获取支出去向TOP N（简化版，用于UI饼图）
      * @param n TOP数量
      * @param targetName 目标人员姓名，用于过滤掉目标人员本人

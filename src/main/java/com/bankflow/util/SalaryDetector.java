@@ -48,6 +48,36 @@ public final class SalaryDetector {
                name.contains("快钱") || name.contains("拉卡拉");
     }
 
+    // ==================== 薪资文本词表（唯一出口） ====================
+
+    /**
+     * 薪资语义文本词。名称预筛、公积金旁路、空对手方的备注/摘要/交易类型/商户判定
+     * 全部走 {@link #matchSalaryText(String)}，不再各自维护一份常量。
+     */
+    private static final String[] SALARY_TEXT_WORDS = {
+            "工资", "薪酬", "退休", "离休", "养老金", "社保",
+            "公积金", "住房资金", "国管中心", "归集资金"};
+
+    /** 本人缴费类文本：命中即不算工资（个人养老金缴存/充值是自己缴费，不是收入）。 */
+    private static final String[] SALARY_TEXT_EXCLUDES = {"缴存", "充值"};
+
+    /**
+     * 薪资文本命中：全仓唯一判定出口。
+     * <p>命中排除词（缴存/充值）时直接返回 false；否则任一薪资词命中即为 true。</p>
+     */
+    public static boolean matchSalaryText(String text) {
+        if (text == null) return false;
+        String value = text.trim();
+        if (value.isEmpty()) return false;
+        for (String exclude : SALARY_TEXT_EXCLUDES) {
+            if (value.contains(exclude)) return false;
+        }
+        for (String word : SALARY_TEXT_WORDS) {
+            if (value.contains(word)) return true;
+        }
+        return false;
+    }
+
     // ==================== 名称预筛 ====================
 
     /**
@@ -60,11 +90,8 @@ public final class SalaryDetector {
                          name.contains("农行") || name.contains("中行") ||
                          name.contains("交行") || name.contains("邮储") ||
                          name.contains("银行");
-        boolean isPension = name.contains("养老金") || name.contains("社保") ||
-                            name.contains("公积金") || name.contains("退休") ||
-                            name.contains("薪酬") || name.contains("工资") ||
-                            name.contains("住房公积金") || name.contains("住房资金") ||
-                            name.contains("国管中心") || name.contains("归集资金");
+        // 薪资语义词统一走 matchSalaryText（原养老金/社保/公积金/退休/薪酬/工资等）
+        boolean isPension = matchSalaryText(name);
         boolean isGov = name.contains("局") || name.contains("委") ||
                         name.contains("办") || name.contains("厅") ||
                         name.contains("部") || name.contains("中心") ||

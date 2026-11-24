@@ -6,6 +6,7 @@ import com.bankflow.analysis.CollisionAnalyzer.CollisionEntry;
 import com.bankflow.model.CounterpartyRelation;
 import com.bankflow.model.TransactionRecord;
 import com.bankflow.ui.UIConstants;
+import com.bankflow.ui.theme.Colors;
 import com.bankflow.ui.theme.DialogStyle;
 import com.bankflow.ui.theme.RoundedLineBorder;
 
@@ -1008,7 +1009,7 @@ public class CollisionAnalysisTab extends JPanel {
                     String to = escapeHtml(dir.substring(idx + 1));
                     if (from.equals(focusSubject)) from = "<b>" + from + "</b>";
                     if (to.equals(focusSubject)) to = "<b>" + to + "</b>";
-                    text = "<html>" + from + " <font color='#FA8C16'><b>→</b></font> " + to + "</html>";
+                    text = "<html>" + from + " <font color='" + Colors.toHex(UIConstants.COLLISION_ARROW_FG) + "'><b>→</b></font> " + to + "</html>";
                 }
                 Component c = super.getTableCellRendererComponent(t, text, isSelected, hasFocus, row, column);
                 setHorizontalAlignment(SwingConstants.LEFT);
@@ -1196,8 +1197,8 @@ public class CollisionAnalysisTab extends JPanel {
         descLabel.setAlignmentX(Component.LEFT_ALIGNMENT);
         card.add(descLabel);
 
-        JLabel flowLabel = new JLabel("总流入 " + formatAmount(totalIn.doubleValue())
-                + " / 总流出 " + formatAmount(totalOut.doubleValue()));
+        JLabel flowLabel = new JLabel("组内转入 " + formatAmount(totalIn.doubleValue())
+                + " / 组内转出 " + formatAmount(totalOut.doubleValue()));
         flowLabel.setFont(UIConstants.LABEL_FONT);
         flowLabel.setForeground(UIConstants.TEXT_SECONDARY);
         flowLabel.setAlignmentX(Component.LEFT_ALIGNMENT);

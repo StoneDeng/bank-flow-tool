@@ -21,6 +21,7 @@ import com.bankflow.model.TenureProfile.Stats;
 import com.bankflow.model.TenureProfile.WatchlistHit;
 import com.bankflow.model.TransactionRecord;
 import com.bankflow.ui.UIConstants;
+import com.bankflow.ui.theme.Colors;
 import com.bankflow.ui.theme.DialogStyle;
 import com.bankflow.ui.theme.UIComponents;
 import com.bankflow.ui.util.TableFiller;
@@ -73,6 +74,8 @@ public class ResumeTimelineTab extends JPanel {
     private List<AnomalyDetector.AnomalyTransaction> currentAnomalies = new ArrayList<>();
     private List<TransactionRecord> transactions = new ArrayList<>();
     private TenureProfile tenureProfile;
+    /** 分类结果：工资收入 KPI / 占比 / 下钻优先读 SUB_SALARY，null 时回退对手方名字口径 */
+    private com.bankflow.analysis.TransactionCategoryAnalyzer.Summary categorySummary;
     private Map<String, List<BankAccountInfo>> bankAccountInfoMap;
     private List<String> watchlist = new ArrayList<>();
     private ResumeEntry soloEntry;   // "只看这一段"筛选；null 表示全部任期
@@ -210,7 +213,8 @@ public class ResumeTimelineTab extends JPanel {
         // 未加载档案时的提示页：GridBagLayout 让内容在页面正中（水平+垂直）
         emptyHintPanel = new JPanel(new GridBagLayout());
         emptyHintPanel.setBackground(UIConstants.PAGE_BG);
-        JLabel hint = new JLabel("<html><div style='text-align:center;color:#999;'>"
+        JLabel hint = new JLabel("<html><div style='text-align:center;color:"
+                + com.bankflow.ui.theme.Colors.toHex(UIConstants.TEXT_PLACEHOLDER) + ";'>"
                 + "<h2>履历时间轴</h2><p>点击左上角「上传人事档案表」，查看职业履历、任期资金画像与叠加明细</p>"
                 + "<p style='font-size:11px;'>解析结果会按案件缓存，切换人员或重启后自动恢复</p></div></html>");
         emptyHintPanel.add(hint);
@@ -435,6 +439,14 @@ public class ResumeTimelineTab extends JPanel {
         if (currentRecord != null) render();
     }
 
+    /** 由 FamilyAssetTab 透传分类结果：工资收入改读分类 SUB_SALARY（含无对手方的备注型工资） */
+    public void setCategorySummary(com.bankflow.analysis.TransactionCategoryAnalyzer.Summary summary) {
+        if (summary == this.categorySummary) return;
+        this.categorySummary = summary;
+        tenureProfile = null;
+        if (currentRecord != null) render();
+    }
+
     public void clearAll() {
         parseVersion++; // 丢弃仍在后台解析的结果
         renderVersion++; // 丢弃仍在后台分析的结果
@@ -445,8 +457,8 @@ public class ResumeTimelineTab extends JPanel {
         currentAnomalies = new ArrayList<>();
         transactions = new ArrayList<>();
         tenureProfile = null;
+        categorySummary = null;
         soloEntry = null;
-        watchlist = new ArrayList<>();
         updateWatchlistButton();
         sourceFileName = "";
         updateEditButton();
@@ -992,6 +1004,7 @@ public class ResumeTimelineTab extends JPanel {
         final String keyword = overlayInput != null ? overlayInput.getText() : "";
         final boolean highOnly = highRiskOnly;
         final TenureProfile cachedProfile = tenureProfile;
+        final com.bankflow.analysis.TransactionCategoryAnalyzer.Summary classification = categorySummary;
         final List<BankAccountInfo> accounts = accountsForTarget();
         final BigDecimal threshold = largeThreshold();
 
@@ -1004,6 +1017,7 @@ public class ResumeTimelineTab extends JPanel {
             protected RenderResult doInBackground() {
                 TenureProfile profile = cachedProfile != null ? cachedProfile
                         : computeProfile(record, records, person, accounts, threshold);
+                TenureAnalyzer.applyClassifiedSalary(profile, person, classification);
                 Map<ResumeEntry, SegmentRisk> risks =
                         tenureAnalyzer.assessSegmentRisks(profile, anomalies);
                 Map<ResumeEntry, WatchlistHit> watchHits =
@@ -1371,14 +1385,14 @@ public class ResumeTimelineTab extends JPanel {
     private JLabel buildNodeTitleLabel(ResumeEntry e) {
         StringBuilder main = new StringBuilder("<html>");
         if (!e.unit.isEmpty()) {
-            main.append("<span style='font-weight:bold;color:#141414;'>")
+            main.append("<span style='font-weight:bold;color:" + Colors.toHex(UIConstants.TEXT_PRIMARY) + ";'>")
                     .append(escapeHtml(e.unit)).append("</span>");
         }
         if (!e.position.isEmpty()) {
-            main.append("<span style='color:#1677ff;'>　").append(escapeHtml(e.position)).append("</span>");
+            main.append("<span style='color:" + Colors.toHex(UIConstants.PRIMARY_COLOR) + ";'>　").append(escapeHtml(e.position)).append("</span>");
         }
         if (e.unit.isEmpty() && e.position.isEmpty() && !e.rawText.isEmpty()) {
-            main.append("<span style='color:#141414;'>").append(escapeHtml(e.rawText)).append("</span>");
+            main.append("<span style='color:" + Colors.toHex(UIConstants.TEXT_PRIMARY) + ";'>").append(escapeHtml(e.rawText)).append("</span>");
         }
         main.append("</html>");
         JLabel label = new JLabel(main.toString());
@@ -2648,10 +2662,10 @@ public class ResumeTimelineTab extends JPanel {
     }
 
     private String itemColor(OverlayItem item) {
-        if (TenureAnalyzer.isHighRisk(item.riskLevel)) return "#c62828";
-        if (overlayMode == OverlayMode.ANOMALY) return "#e6a23c";
-        if (overlayMode == OverlayMode.LARGE) return "#c62828";
-        return "#1677ff";
+        if (TenureAnalyzer.isHighRisk(item.riskLevel)) return Colors.toHex(UIConstants.DANGER_COLOR);
+        if (overlayMode == OverlayMode.ANOMALY) return Colors.toHex(UIConstants.STATE_WARN_FG);
+        if (overlayMode == OverlayMode.LARGE) return Colors.toHex(UIConstants.DANGER_COLOR);
+        return Colors.toHex(UIConstants.PRIMARY_COLOR);
     }
 
     /** 家庭成员卡片 + 流水碰撞 */
@@ -2704,7 +2718,7 @@ public class ResumeTimelineTab extends JPanel {
             meta.append(escapeHtml(fm.unitAndPosition.replace("\n", " ")));
         }
         if (meta.length() > 0) {
-            JLabel metaL = new JLabel("<html><div style='width:280px;font-size:11px;color:#595959;'>"
+            JLabel metaL = new JLabel("<html><div style='width:280px;font-size:11px;color:" + Colors.toHex(UIConstants.TEXT_SECONDARY) + ";'>"
                     + meta + "</div></html>");
             metaL.setFont(UIConstants.CAPTION_FONT);
             metaL.setAlignmentX(Component.LEFT_ALIGNMENT);

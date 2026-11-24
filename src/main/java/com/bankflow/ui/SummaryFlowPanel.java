@@ -7,6 +7,7 @@ import com.bankflow.config.ColumnNameConfig;
 import com.bankflow.model.BankAccountInfo;
 import com.bankflow.risk.RiskLevel;
 import com.bankflow.ui.UIConstants;
+import com.bankflow.ui.theme.Colors;
 import com.bankflow.ui.theme.DialogStyle;
 import com.bankflow.util.ColumnIndexFinder;
 import com.bankflow.util.ColumnIndices;
@@ -114,6 +115,7 @@ public class SummaryFlowPanel extends JPanel {
     private int summaryHighlightNavIndex = -1; // 高亮定位当前命中序号（-1未定位）
     private String summaryHighlightCondKey = null; // 上次高亮条件指纹（条件不变时再次触发=跳下一处）
     private String summaryFilterCondKey = null;    // 上次列筛选条件指纹（全空/未变时跳过重装 RowFilter）
+    private Set<Integer> summarySourceRowFilter = null; // 关系行穿透：只显示这些原始行号（null=不启用）
     // 汇总流水操作按钮（回调由外部设置）
     private JButton summaryGenerateBtn;
     private JButton summaryOpenDirBtn;
@@ -400,9 +402,21 @@ public class SummaryFlowPanel extends JPanel {
         if (summarySorter == null) return;
 
         String condKey = summaryFilterCondKey(summaryColumnFilterComponents, tracePathRows);
-        installSummaryFilter(summarySorter, summaryColumnFilterComponents, tracePathRows,
-                condKey, summaryFilterCondKey);
-        summaryFilterCondKey = condKey;
+        boolean bySourceRows = summarySourceRowFilter != null && !summarySourceRowFilter.isEmpty();
+        if (bySourceRows) {
+            List<Integer> rows = new ArrayList<>(summarySourceRowFilter);
+            Collections.sort(rows);
+            condKey = (condKey.isEmpty() ? "" : condKey + "|") + "src:" + rows;
+            if (!condKey.equals(summaryFilterCondKey) || summarySorter.getRowFilter() == null) {
+                summarySorter.setRowFilter(buildSummaryRowFilter(summaryColumnFilterComponents,
+                        tracePathRows, summarySourceRowFilter));
+            }
+            summaryFilterCondKey = condKey;
+        } else {
+            installSummaryFilter(summarySorter, summaryColumnFilterComponents, tracePathRows,
+                    condKey, summaryFilterCondKey);
+            summaryFilterCondKey = condKey;
+        }
 
         updateSummaryCountLabel();
         // 追踪激活时不执行 scrollToSummaryTargetRow，由 scrollToCurrentTraceStep 处理焦点
@@ -465,11 +479,23 @@ public class SummaryFlowPanel extends JPanel {
     /** 按当前列筛选值与追踪路径构造 RowFilter（逻辑与原匿名类完全一致） */
     static RowFilter<DefaultTableModel, Integer> buildSummaryRowFilter(List<JComponent> components,
                                                                       Set<Integer> traceRows) {
+        return buildSummaryRowFilter(components, traceRows, null);
+    }
+
+    /** 同上，额外按原始明细行号集合过滤（关系行穿透用，名称不参与匹配） */
+    static RowFilter<DefaultTableModel, Integer> buildSummaryRowFilter(List<JComponent> components,
+                                                                      Set<Integer> traceRows,
+                                                                      Set<Integer> sourceRows) {
         return new RowFilter<DefaultTableModel, Integer>() {
             @Override
             public boolean include(Entry<? extends DefaultTableModel, ? extends Integer> entry) {
                 int modelRow = entry.getIdentifier();
                 DefaultTableModel model = entry.getModel();
+
+                // 关系行穿透：只显示该对手方对应的原始明细行
+                if (sourceRows != null && !sourceRows.isEmpty() && !sourceRows.contains(modelRow)) {
+                    return false;
+                }
 
                 // 追踪路径过滤：追踪激活时只显示路径中的行
                 if (traceRows != null && !traceRows.isEmpty() && !traceRows.contains(modelRow)) {
@@ -1866,6 +1892,7 @@ public class SummaryFlowPanel extends JPanel {
         summaryHighlightActive = false;
         summaryHighlightNavIndex = -1;
         summaryHighlightCondKey = null;
+        summarySourceRowFilter = null;
         clearTraceState();
         // 清除列筛选行
         for (JComponent comp : summaryColumnFilterComponents) {
@@ -2598,7 +2625,7 @@ public class SummaryFlowPanel extends JPanel {
             if (cpColIdx >= 0) cpName = getCellValue(r, cpColIdx);
             // 曾用账号匹配的步骤显示⚠标识
             if (previousAccountMatchedRows.contains(r)) {
-                sb.append("<font color='#f57f17'>⚠</font>");
+                sb.append("<font color='" + Colors.toHex(UIConstants.WARNING_ICON_FG) + "'>⚠</font>");
             }
             sb.append(step++).append(".");
             if (!cpName.isEmpty()) {
@@ -2837,6 +2864,7 @@ public class SummaryFlowPanel extends JPanel {
             summaryHighlightActive = false;
             summaryHighlightNavIndex = -1;
             summaryHighlightCondKey = null;
+            summarySourceRowFilter = null;
             clearTraceState();
             for (JComponent comp : summaryColumnFilterComponents) {
                 if (comp instanceof JTextField) {
@@ -2867,6 +2895,34 @@ public class SummaryFlowPanel extends JPanel {
             applySummaryHighlight();
             summaryHighlightNavIndex = -1;
             summaryHighlightCondKey = null;
+            updateSummaryCountLabel();
+            summaryFlowTable.requestFocusInWindow();
+        });
+    }
+
+    /**
+     * 打开汇总流水弹窗并按「主体 + 原始明细行号集合」筛选（交易类型统计的关系行双击穿透）。
+     * 不依赖对手方文本精确匹配：名称被合并、改名或为空时，也能落到对应明细。
+     */
+    public void showFilteredBySourceRows(String targetPerson, String counterparty,
+                                         Collection<Integer> sourceRowIndexes) {
+        if (sourceRowIndexes == null || sourceRowIndexes.isEmpty()) {
+            showFiltered(targetPerson, counterparty);
+            return;
+        }
+        Set<Integer> rows = new TreeSet<>(sourceRowIndexes);
+        showDialog();
+        SwingUtilities.invokeLater(() -> {
+            clearSummaryFilters();
+            summarySourceRowFilter = rows;
+            if (targetPerson != null && summaryNameColIndex >= 0
+                    && summaryNameColIndex < summaryColumnFilterComponents.size()) {
+                JComponent comp = summaryColumnFilterComponents.get(summaryNameColIndex);
+                if (comp instanceof JTextField) ((JTextField) comp).setText(targetPerson);
+            }
+            summaryLastClickedModelRow = rows.iterator().next();
+            summaryHighlightRow = -1;
+            applySummaryFilter();
             updateSummaryCountLabel();
             summaryFlowTable.requestFocusInWindow();
         });

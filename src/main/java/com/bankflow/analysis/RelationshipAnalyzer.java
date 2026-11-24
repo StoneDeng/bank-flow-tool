@@ -52,7 +52,8 @@ public class RelationshipAnalyzer implements Analyzer {
     private int timeIndex = -1;
     private int remarkIndex = -1;  // 备注列
     private int tradeSummaryIndex = -1;  // 交易摘要列
-    
+    private int merchantIndex = -1;  // 商户名称列（空对手方时用于补全真实消费对手方）
+
     @Override
     public void clear() {
         nameIndex = -1;
@@ -62,6 +63,7 @@ public class RelationshipAnalyzer implements Analyzer {
         timeIndex = -1;
         remarkIndex = -1;
         tradeSummaryIndex = -1;
+        merchantIndex = -1;
     }
     
     /**
@@ -76,6 +78,7 @@ public class RelationshipAnalyzer implements Analyzer {
         this.timeIndex = cols.timeIndex;
         this.remarkIndex = cols.remarkIndex;
         this.tradeSummaryIndex = cols.tradeSummaryIndex;
+        this.merchantIndex = cols.merchantIndex;
         
         logger.info("关联人分析器初始化完成");
         logger.debug("列索引: name=" + nameIndex + ", counterparty=" + counterpartyIndex + 
@@ -100,45 +103,25 @@ public class RelationshipAnalyzer implements Analyzer {
                 String timeStr = getValue(row, timeIndex);
                 String remark = remarkIndex >= 0 ? getValue(row, remarkIndex) : "";
                 String tradeSummary = tradeSummaryIndex >= 0 ? getValue(row, tradeSummaryIndex) : "";
-                
-                // 跳过空的名称或交易对方
-                if (name.isEmpty() || counterparty.isEmpty()) {
-                    // 信用卡还款且对手方为空时，尝试从整行数据中提取银行名称
-                    if ("出".equals(debitCredit) && isCreditCardRepayment(row) && counterparty.isEmpty()) {
-                        String bankName = extractBankNameFromRow(row);
-                        counterparty = (bankName != null && !bankName.isEmpty()) ? bankName : "未知银行";
-                    } else {
-                        continue;
-                    }
-                }
-                
+                String merchant = merchantIndex >= 0 ? getValue(row, merchantIndex) : "";
+
+                // 关联对手方解析（空对手方/信用卡还款兜底/自身划转跳过）统一走同一规则
+                String relatedParty = resolveRelatedParty(name, counterparty, debitCredit,
+                        tradeSummary, remark, merchant, targetName);
+                if (relatedParty == null) continue;
+
                 // 安全解析金额
                 BigDecimal amount = parseAmount(amountStr);
                 if (amount == null) {
                     continue;
                 }
-                
+
                 LocalDateTime time = parseTime(timeStr);
-                
-                // 只处理与目标人员相关的交易
-                if (targetName.equals(name) || targetName.equals(counterparty)) {
-                    String relatedParty = targetName.equals(name) ? counterparty : name;
-                    
-                    // 跳过目标人员自己（自转账户不应出现在关联人中）
-                    // 但信用卡/贷款还款等摘要含特定关键词的交易，对手方虽是本人也应归类为贷款还款
-                    if (relatedParty.equals(targetName)) {
-                        if (isLoanRepaymentSummary(tradeSummary)) {
-                            relatedParty = "信用卡还款";
-                        } else {
-                            continue;
-                        }
-                    }
-                    
-                    RelationshipInfo info = relationshipMap.computeIfAbsent(relatedParty, 
-                        k -> new RelationshipInfo(k));
-                    
-                    info.addTransaction(amount, debitCredit, time, remark);
-                }
+
+                RelationshipInfo info = relationshipMap.computeIfAbsent(relatedParty,
+                    k -> new RelationshipInfo(k));
+
+                info.addTransaction(amount, debitCredit, time, remark);
             } catch (Exception e) {
                 logger.debug("交易解析失败: " + e.getMessage());
             }
@@ -178,41 +161,20 @@ public class RelationshipAnalyzer implements Analyzer {
                 String remark = r.remark != null ? r.remark.trim() : "";
                 String tradeSummary = r.summary != null ? r.summary.trim() : "";
 
-                // 跳过空的名称或交易对方
-                if (name.isEmpty() || counterparty.isEmpty()) {
-                    // 信用卡还款且对手方为空时，尝试从整行数据中提取银行名称
-                    if ("出".equals(debitCredit) && isCreditCardRepayment(r.originalRow) && counterparty.isEmpty()) {
-                        String bankName = extractBankNameFromRow(r.originalRow);
-                        counterparty = (bankName != null && !bankName.isEmpty()) ? bankName : "未知银行";
-                    } else {
-                        continue;
-                    }
-                }
+                // 关联对手方解析（空对手方/信用卡还款/商户补全/自身划转跳过）统一走同一规则
+                String relatedParty = resolveRelatedParty(name, counterparty, debitCredit,
+                        tradeSummary, remark, r.merchant, targetName);
+                if (relatedParty == null) continue;
 
                 BigDecimal amount = r.amount;
                 if (amount == null) {
                     continue;
                 }
-                LocalDateTime time = r.time;
 
-                // 只处理与目标人员相关的交易
-                if (targetName.equals(name) || targetName.equals(counterparty)) {
-                    String relatedParty = targetName.equals(name) ? counterparty : name;
+                RelationshipInfo info = relationshipMap.computeIfAbsent(relatedParty,
+                    k -> new RelationshipInfo(k));
 
-                    // 跳过目标人员自己（自转账户不应出现在关联人中）
-                    if (relatedParty.equals(targetName)) {
-                        if (isLoanRepaymentSummary(tradeSummary)) {
-                            relatedParty = "信用卡还款";
-                        } else {
-                            continue;
-                        }
-                    }
-
-                    RelationshipInfo info = relationshipMap.computeIfAbsent(relatedParty,
-                        k -> new RelationshipInfo(k));
-
-                    info.addTransaction(amount, debitCredit, time, remark);
-                }
+                info.addTransaction(amount, debitCredit, r.time, remark);
             } catch (Exception e) {
                 logger.debug("交易记录处理失败: " + e.getMessage());
             }
@@ -363,11 +325,10 @@ public class RelationshipAnalyzer implements Analyzer {
         if (isSuspectedSalary(name, info)) {
             return "工资收入";
         }
-        // 2b. 公积金相关：直接关键词匹配（公积金是工资的组成部分，不需要行为特征）
-        // 注意：此处不委托 SalaryDetector，因为公积金交易可能只有1-2笔，过不了行为判定
-        if (name.contains("住房公积金") || name.contains("住房资金") ||
-            name.contains("公积金管理") || name.contains("国管中心") ||
-            name.contains("归集资金")) {
+        // 2b. 公积金相关：直接文本匹配（公积金是工资的组成部分，不需要行为特征）
+        // 词表与分类空对手方分支共用 SalaryDetector.matchSalaryText，不再另抄一份常量；
+        // 仍不委托 isSuspectedSalary，因为公积金交易可能只有1-2笔，过不了行为判定。
+        if (SalaryDetector.matchSalaryText(name)) {
             return "工资收入";
         }
 
@@ -491,23 +452,38 @@ public class RelationshipAnalyzer implements Analyzer {
         return false;
     }
     
+    /** 信用卡还款类关键词：只认备注/交易摘要里的明确还款标记，避免把卡消费误当还款 */
+    private static final String[] CREDIT_REPAY_WORDS = {
+            "信用卡还款", "预约还款", "一键还款", "自动还款"};
+
+    /** 商户名称里的记账标记词：不是真实商户，视为没有可用对手方 */
+    private static final String[] MERCHANT_MARKERS = {"贷记卡代发代扣"};
+
     /**
-     * 判断是否为信用卡还款交易（用于自转/空对手方场景识别）
-     * 只要整行数据中任意字段含"信用卡"或"贷记卡"即判定
+     * 判断是否为信用卡还款交易：备注或交易摘要命中明确还款标记才算。
      */
-    private boolean isCreditCardRepayment(List<String> row) {
-        for (String cell : row) {
-            if (cell != null && (cell.contains("信用卡") || cell.contains("贷记卡"))) {
-                return true;
-            }
+    private static boolean isCreditCardRepayment(String remark, String tradeSummary) {
+        String text = (remark == null ? "" : remark) + " " + (tradeSummary == null ? "" : tradeSummary);
+        for (String word : CREDIT_REPAY_WORDS) {
+            if (text.contains(word)) return true;
         }
         return false;
+    }
+
+    /** 商户名称可用于补全对手方时返回其值；空值或记账标记词返回 null */
+    private static String usableMerchant(String merchant) {
+        String m = merchant == null ? "" : merchant.trim();
+        if (m.isEmpty()) return null;
+        for (String marker : MERCHANT_MARKERS) {
+            if (m.contains(marker)) return null;
+        }
+        return m;
     }
 
     /**
      * 判断交易摘要是否属于贷款还款类（用于自转场景下识别信用卡自动还款等）
      */
-    private boolean isLoanRepaymentSummary(String tradeSummary) {
+    private static boolean isLoanRepaymentSummary(String tradeSummary) {
         if (tradeSummary == null || tradeSummary.isEmpty()) return false;
         return tradeSummary.contains("信用卡") || tradeSummary.contains("贷记卡") ||
                tradeSummary.contains("贷款") || tradeSummary.contains("借呗") ||
@@ -516,30 +492,46 @@ public class RelationshipAnalyzer implements Analyzer {
     }
     
     /**
-     * 从整行数据中提取银行名称（用于信用卡还款对手方为空时）
-     * 扫描所有字段，查找包含银行名称关键词的内容
-     * @return 银行名称，未找到返回null
+     * 解析一笔流水在目标人员视角下的关联对手方（统一供关系汇总与分类期间汇总使用）。
+     * <p>
+     * 对手方为空时不再用银行名兜底：信用卡还款归「信用卡还款」，其余卡消费用商户名称补全；
+     * 商户名称本身是记账标记词时视为没有可用对手方。
+     *
+     * @return 关联对手方名称；null 表示该笔不参与关联统计（自身划转、与目标无关等）
      */
-    private String extractBankNameFromRow(List<String> row) {
-        String[] bankKeywords = {
-            "工商银行", "建设银行", "农业银行", "中国银行", "交通银行",
-            "招商银行", "浦发银行", "中信银行", "光大银行", "民生银行",
-            "兴业银行", "华夏银行", "平安银行", "广发银行",
-            "邮储银行", "邮政储蓄", "北京银行", "上海银行",
-            "农商银行", "农村商业", "信用社", "村镇银行",
-            "汇丰银行", "渣打银行", "东亚银行", "星展银行"
-        };
-        for (String cell : row) {
-            if (cell == null || cell.isEmpty()) continue;
-            for (String bankName : bankKeywords) {
-                if (cell.contains(bankName)) {
-                    return bankName;
-                }
+    public static String resolveRelatedParty(String name, String counterparty, String debitCredit,
+                                             String tradeSummary, String remark, String merchant,
+                                             String targetName) {
+        String n = name == null ? "" : name.trim();
+        String cp = counterparty == null ? "" : counterparty.trim();
+        String dc = debitCredit == null ? "" : debitCredit.trim();
+
+        if (n.isEmpty()) return null;
+        if (cp.isEmpty()) {
+            if (!"出".equals(dc)) return null;
+            if (isCreditCardRepayment(remark, tradeSummary)) {
+                // 还自己的卡，没有对家；归信用卡还款
+                cp = "信用卡还款";
+            } else {
+                // 卡消费：优先用商户名称补全；记账标记词视为无可用对手方
+                String merchantName = usableMerchant(merchant);
+                if (merchantName == null) return null;
+                cp = merchantName;
             }
+        }
+        if (targetName == null) return cp;
+        if (targetName.equals(n) || targetName.equals(cp)) {
+            String relatedParty = targetName.equals(n) ? cp : n;
+            // 目标人员自己（自转账户）不进入关联人；信用卡/贷款还款等摘要例外
+            if (relatedParty.equals(targetName)) {
+                return (isLoanRepaymentSummary(tradeSummary) || isCreditCardRepayment(remark, tradeSummary))
+                        ? "信用卡还款" : null;
+            }
+            return relatedParty;
         }
         return null;
     }
-    
+
     /**
      * 判断核心类型
      */

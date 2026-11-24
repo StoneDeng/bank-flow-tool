@@ -674,7 +674,7 @@ public class CompanyOperationPanel extends JPanel {
         JLabel decorator = new JLabel();
         decorator.setOpaque(true);
         decorator.setBackground(UIConstants.PRIMARY_COLOR);
-        decorator.setPreferredSize(new Dimension(3, 14));
+        decorator.setPreferredSize(new Dimension(UIConstants.SECTION_BAR_W, UIConstants.SECTION_BAR_H));
         JLabel t = new JLabel(title);
         t.setFont(UIConstants.SUBTITLE_FONT);
         t.setForeground(UIConstants.TEXT_PRIMARY);

@@ -41,7 +41,7 @@ public class IncomeDeclarationEvaluator extends ResultDrivenEvaluator {
 
         if (otherInflow == null || otherInflow.signum() <= 0) {
             return new RiskFactorResult(name, 0,
-                    "申报覆盖年份内没有申报之外的其他流入，不需要与申报收入对比，未达到关注门槛，本项计 0 分。");
+                    "申报覆盖年份内没有申报之外的其他转入，不需要与申报收入对比，未达到关注门槛，本项计 0 分。");
         }
 
         List<AnalysisStatistics.IncomeYear> years = statistics.getIncomeYears();
@@ -50,7 +50,7 @@ public class IncomeDeclarationEvaluator extends ResultDrivenEvaluator {
         // 分子、分母、倍数、差额：一句话说清在比什么
         BigDecimal excess = otherInflow.subtract(taxIncome);
         StringBuilder base = new StringBuilder();
-        base.append(range).append("合计，工资代发、理财赎回、本人账户互转和保险理赔以外的其他流入")
+        base.append(range).append("合计，工资代发、理财赎回、本人账户互转和保险理赔以外的其他转入")
                 .append(formatAmount(otherInflow)).append("元，同期申报的个人所得税收入")
                 .append(formatAmount(taxIncome)).append("元，前者是后者的")
                 .append(String.format("%.2f", multiple)).append(" 倍");

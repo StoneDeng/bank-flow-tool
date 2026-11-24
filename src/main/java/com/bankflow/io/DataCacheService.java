@@ -21,6 +21,10 @@ public class DataCacheService {
     private static final BankFlowLogger log = BankFlowLogger.getLogger(DataCacheService.class);
     private static final String CACHE_DIR_NAME = ".bankflow_cache";
     private static final String CACHE_FILE_PREFIX = "parsed_";
+    /** V1 缓存文件名：V2 起不再命中，写入成功后直接清掉 */
+    private static final String LEGACY_CACHE_FILE = "parsed_data.bin";
+    /** 每个缓存目录最多保留的解析缓存数（含本次刚写入的那个） */
+    private static final int MAX_CACHE_FILES = 2;
     private static final int MAGIC = 0x42464C43; // "BFLC" (BankFlowCache)
     private static final int VERSION = 2;         // V2: 缓存 key 含全路径 hash，不同批次组合互不冲突
 
@@ -85,8 +89,57 @@ public class DataCacheService {
             long elapsed = System.currentTimeMillis() - start;
             log.info("[Cache] 缓存已写入: " + cacheFile.getAbsolutePath()
                     + " (" + (data.size() - 1) + "行, " + elapsed + "ms)");
+
+            // 有界化：同一目录只留最近 MAX_CACHE_FILES 个，写失败/删失败都不影响本次保存
+            evictOldCaches(cacheDir, cacheFile);
         } catch (Exception e) {
             log.warning("[Cache] 缓存写入失败（不影响正常流程）: " + e.getMessage());
+        }
+    }
+
+    /**
+     * 缓存淘汰：同一目录内只保留最近写入的 {@link #MAX_CACHE_FILES} 个解析缓存，
+     * 本次刚写入的 {@code current} 始终保留；V1 遗留的 parsed_data.bin 直接删除
+     * （V2 的 key 已不会指向该文件名，留着永远不会命中）。
+     * 删除失败只记日志，不让缓存保存失败。
+     */
+    private void evictOldCaches(File cacheDir, File current) {
+        File[] files = cacheDir.listFiles();
+        if (files == null) return;
+
+        List<File> others = new ArrayList<>();
+        for (File f : files) {
+            if (!f.isFile()) continue;
+            // 刚写入的文件永远不参与淘汰
+            if (current != null && f.getAbsoluteFile().equals(current.getAbsoluteFile())) continue;
+
+            String name = f.getName();
+            if (LEGACY_CACHE_FILE.equals(name)) {
+                deleteQuietly(f);
+            } else if (name.startsWith(CACHE_FILE_PREFIX) && name.endsWith(".bin")) {
+                others.add(f);
+            }
+        }
+
+        // 其余缓存按修改时间从新到旧，只补足到上限（当前文件已占 1 个）
+        others.sort((a, b) -> Long.compare(b.lastModified(), a.lastModified()));
+        int keepOthers = Math.max(0, MAX_CACHE_FILES - 1);
+        for (int i = keepOthers; i < others.size(); i++) {
+            deleteQuietly(others.get(i));
+        }
+    }
+
+    /** 淘汰单个文件：失败（占用/权限）只记日志，不抛出 */
+    private void deleteQuietly(File file) {
+        try {
+            if (file.delete()) {
+                log.info("[Cache] 已淘汰旧缓存: " + file.getAbsolutePath());
+            } else {
+                log.warning("[Cache] 旧缓存删除失败（占用或权限，不影响本次缓存）: " + file.getAbsolutePath());
+            }
+        } catch (Exception e) {
+            log.warning("[Cache] 旧缓存删除异常（不影响本次缓存）: " + file.getAbsolutePath()
+                    + " - " + e.getMessage());
         }
     }
 

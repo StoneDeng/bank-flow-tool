@@ -10,7 +10,6 @@ import com.bankflow.model.TransactionRecord;
 import com.bankflow.analysis.AddressAnalyzer;
 import com.bankflow.analysis.IncomeGapAnalyzer;
 import com.bankflow.ui.UIConstants;
-import com.bankflow.util.SalaryDetector;
 
 import javax.swing.*;
 import javax.swing.border.EmptyBorder;
@@ -40,23 +39,22 @@ public class FamilyAssetTab extends JPanel {
     /** 各数据源采集状态；用于把“未采集/解析失败”与“确实没有”区分开 */
     private Map<String, DataSourceStatus> dataSourceStatuses = new HashMap<>();
     private Map<String, RelationshipInfo> familyRelationMap;
-    private Map<String, List<String[]>> personSalaryMap;
-    private Map<String, Set<String>> personSalaryCounterparties; // 每人的已判定薪资对手方名称（用于投资检测排除）
-    /** 每人的薪资对手方归桶明细：人名 → (对手方 → [进账, 出账])。收支缺口复用同一份数据，保证口径一致 */
-    private Map<String, Map<String, BigDecimal[]>> personSalaryCpFlows;
-    /** 每人的理财对手方归桶明细：人名 → (对手方 → [赎回进账, 申购出账])。收支缺口复用同一份数据 */
-    private Map<String, Map<String, BigDecimal[]>> personInvestCpFlows;
-    private Map<String, BigDecimal> personInvestmentMap; // 每人的理财净流出
-    private Map<String, List<String[]>> personInvestmentDetailMap; // 每人的理财明细：[对手方, 收入(赎回), 支出(申购), 笔数]
     private List<String> familySelectedSubjects;
 
-    // 流水数据（用于薪资/理财扫描）
+    /** 分类结果：本人姓名匹配时，工资 KPI/明细表改读 SUB_SALARY，并补「无对手方的备注型工资」行 */
+    private com.bankflow.analysis.TransactionCategoryAnalyzer.Summary categorySummary;
+    /** 各分析主体已留存的分类结果（键为姓名归一化后），非主体成员工资直接读其本人那份 */
+    private Map<String, com.bankflow.analysis.TransactionCategoryAnalyzer.Summary> personCategorySummaries
+            = new LinkedHashMap<>();
+    /** 工资明细行双击穿透：按（目标人员, 原始明细行号集合）在汇总流水定位 */
+    private java.util.function.BiConsumer<String, List<Integer>> salaryPenetrateCallback;
+    /** 无对手方但按备注/摘要等识别出的工资行显示名 */
+    private static final String NO_COUNTERPARTY_SALARY_LABEL = "无对手方的备注型工资";
+    /** 无对手方但按备注等识别出的理财行显示名 */
+    private static final String NO_COUNTERPARTY_FINANCE_LABEL = "无对手方的备注型理财";
+
+    /** 全案流水：透传给履历时间轴，并用于收支缺口日志 */
     private List<TransactionRecord> transactions;
-    /** 本方名称(清洗后) → 该主体的流水，按流水列表对象同一性懒建、跨主体复用 */
-    private Map<String, List<TransactionRecord>> nameIndex;
-    private List<TransactionRecord> nameIndexSource;
-    /** 名称清洗：去掉空格/全角空格/零宽字符，与 TransactionRecord 的 nameClean 口径一致 */
-    private static final java.util.regex.Pattern NAME_WS = java.util.regex.Pattern.compile("[\\s　​]");
 
     // 子页签
     private JTabbedPane subTabbedPane;
@@ -79,7 +77,7 @@ public class FamilyAssetTab extends JPanel {
         // 子页签面板（下划线风格）
         subTabbedPane = new JTabbedPane(JTabbedPane.TOP);
         subTabbedPane.setFont(UIConstants.LABEL_FONT);
-        com.bankflow.ui.theme.UnderlineTabbedPaneUI.apply(subTabbedPane);
+        com.bankflow.ui.theme.UnderlineTabbedPaneUI.applySub(subTabbedPane);
 
         // Tab 1: 家庭资产（现有内容）
         JPanel familyAssetPanel = createPagePanel(new BorderLayout(0, 8));
@@ -217,6 +215,11 @@ public class FamilyAssetTab extends JPanel {
         if (incomeGapPanel != null) incomeGapPanel.setPenetrateCallback(callback);
     }
 
+    /** 透传资产付款明细穿透回调：双击对撞明细行按原始明细行号定位汇总流水 */
+    public void setAssetPenetrateCallback(IncomeGapPanel.AssetPenetrateCallback callback) {
+        if (incomeGapPanel != null) incomeGapPanel.setAssetPenetrateCallback(callback);
+    }
+
     /** 透传按对手方+时间范围筛选回调：双击可疑对手方时在汇总流水按 (目标人员, 对手方, 起始月, 结束月) 筛选 */
     public void setFilterByCounterpartyCallback(ResumeTimelineTab.QuadFilter callback) {
         if (resumeTimelineTab != null) resumeTimelineTab.setFilterByCounterpartyCallback(callback);
@@ -237,9 +240,7 @@ public class FamilyAssetTab extends JPanel {
             }
         }
 
-        // 工资与理财共用一次全量扫描（94 万行的两次遍历合并为一次）
-        detectFamilyAssets();
-
+        // 非主体成员的工资直接读其本人留存的分类结果（与主体同一出口），不再按姓名扫流水
         familyPersonListModel.clear();
         Set<String> addedNames = new LinkedHashSet<>();
         Set<String> subjectSet = new HashSet<>(familySelectedSubjects);
@@ -264,9 +265,7 @@ public class FamilyAssetTab extends JPanel {
         if (incomeGapPanel != null) {
             try {
                 long gapT0 = System.nanoTime();
-                incomeGapPanel.setData(getTransactionNameIndex(),
-                        personSalaryCpFlows, personInvestCpFlows, taxIncomeRecords,
-                        this.familyProperties, this.familyVehicles);
+                incomeGapPanel.setData(this.familyProperties, this.familyVehicles);
                 // 数据就绪后按左侧目标人员重渲染（该页签不随下方成员列表选择变化）
                 incomeGapPanel.showPerson(analysisSubject);
                 com.bankflow.util.TimingLogger.record("click.familyAsset.incomeGap",
@@ -296,6 +295,53 @@ public class FamilyAssetTab extends JPanel {
         if (incomeGapPanel != null) incomeGapPanel.setAuthoritativeResult(person, result);
     }
 
+    /** 交易类型分类结果（分析层落 store）：收支缺口台账与工资 KPI/明细的数据源，界面只读 */
+    public void setCategorySummary(com.bankflow.analysis.TransactionCategoryAnalyzer.Summary summary) {
+        this.categorySummary = summary;
+        if (resumeTimelineTab != null) resumeTimelineTab.setCategorySummary(summary);
+        if (incomeGapPanel != null) incomeGapPanel.setCategorySummary(summary);
+        // 分类结果晚于资产数据到达时，重绘工资卡与明细
+        if (familyPersonList != null && familyPersonList.getSelectedIndices().length > 0) {
+            refreshFamilyAssetDetail();
+        }
+    }
+
+    /**
+     * 各分析主体留存的分类结果（store.personAnalysisMap 的 categorySummary）。
+     * 非主体成员工资直接取本人这份，与主体共用 SUB_SALARY 出口；没有留存结果的人不显示工资。
+     */
+    public void setPersonCategorySummaries(
+            Map<String, com.bankflow.analysis.TransactionCategoryAnalyzer.Summary> summaries) {
+        Map<String, com.bankflow.analysis.TransactionCategoryAnalyzer.Summary> normalized = new LinkedHashMap<>();
+        if (summaries != null) {
+            for (Map.Entry<String, com.bankflow.analysis.TransactionCategoryAnalyzer.Summary> e : summaries.entrySet()) {
+                String key = com.bankflow.util.DataFilterUtil.normalizePersonName(e.getKey());
+                if (!key.isEmpty() && e.getValue() != null) normalized.put(key, e.getValue());
+            }
+        }
+        this.personCategorySummaries = normalized;
+        if (familyPersonList != null && familyPersonList.getSelectedIndices().length > 0) {
+            refreshFamilyAssetDetail();
+        }
+    }
+
+    /** 指定人员的分类结果：当前主体优先，其次用左侧分析留存的结果（按姓名归一匹配） */
+    private com.bankflow.analysis.TransactionCategoryAnalyzer.Summary categorySummaryFor(String personName) {
+        if (personName == null) return null;
+        String key = com.bankflow.util.DataFilterUtil.normalizePersonName(personName);
+        if (key.isEmpty()) return null;
+        if (categorySummary != null && categorySummary.person != null
+                && key.equals(com.bankflow.util.DataFilterUtil.normalizePersonName(categorySummary.person))) {
+            return categorySummary;
+        }
+        return personCategorySummaries.get(key);
+    }
+
+    /** 工资明细行双击穿透：按原始明细行号集合在汇总流水定位 */
+    public void setSalaryPenetrateCallback(java.util.function.BiConsumer<String, List<Integer>> callback) {
+        this.salaryPenetrateCallback = callback;
+    }
+
     /** 左侧目标人员切换时同步收支缺口的分析主体（该页签始终分析左侧目标人员） */
     public void setAnalysisSubject(String person) {
         analysisSubject = person;
@@ -319,6 +365,7 @@ public class FamilyAssetTab extends JPanel {
         if (affiliationPanel != null) affiliationPanel.clearAll();
         if (incomeGapPanel != null) incomeGapPanel.clearAll();
         transactions = null; // 清掉旧的流水，避免切案件后仍用上一案件数据做碰撞
+        personCategorySummaries = new LinkedHashMap<>();
         showFamilyAssetEmptyHint();
     }
 
@@ -337,7 +384,8 @@ public class FamilyAssetTab extends JPanel {
 
     private void showFamilyAssetEmptyHint() {
         familyContentPanel.removeAll();
-        JLabel hint = new JLabel("<html><div style='padding:40px;text-align:center;color:#999;'>"
+        JLabel hint = new JLabel("<html><div style='padding:40px;text-align:center;color:"
+            + com.bankflow.ui.theme.Colors.toHex(UIConstants.TEXT_PLACEHOLDER) + ";'>"
             + "<h2>家庭资产</h2><p>左侧选择人员（支持多选），查看其资产详情</p>"
             + "<p style='font-size:12px;'>数据来源：自然资源部（房产）、公安部（车辆）、银行流水、国税（家庭关系）、征信（配偶/职业）</p></div></html>");
         hint.setAlignmentX(Component.CENTER_ALIGNMENT);
@@ -439,23 +487,110 @@ public class FamilyAssetTab extends JPanel {
     }
 
     private JTable createSalaryTable(String personName) {
-        List<String[]> salaries = personSalaryMap.get(personName);
-        if (salaries == null || salaries.isEmpty()) return null;
-        String[] columnNames = {"发薪单位", "净流入(万元)", "交易笔数"};
-        Object[][] data = new Object[salaries.size()][3];
-        for (int i = 0; i < salaries.size(); i++) {
-            data[i][0] = salaries.get(i)[0];
-            try {
-                double netYuan = Double.parseDouble(salaries.get(i)[1]);
-                data[i][1] = String.format("%.2f", netYuan / 10000.0);
-            } catch (Exception e) {
-                data[i][1] = salaries.get(i)[1];
-            }
-            data[i][2] = salaries.get(i)[2] + " 笔";
+        // 工资明细统一读分类出口 SUB_SALARY（转入），主体与家庭成员的取数路径完全相同
+        List<SalaryGroup> groups = classifiedSalaryGroups(personName);
+        if (groups == null || groups.isEmpty()) return null;
+        String[] columnNames = {"发薪单位", "转入(万元)", "交易笔数"};
+        Object[][] data = new Object[groups.size()][3];
+        for (int i = 0; i < groups.size(); i++) {
+            SalaryGroup g = groups.get(i);
+            data[i][0] = g.label;
+            data[i][1] = String.format("%.2f", g.amount.doubleValue() / 10000.0);
+            data[i][2] = g.count + " 笔";
         }
         JTable table = createStyledTable(data, columnNames);
         table.getColumnModel().getColumn(0).setPreferredWidth(200); table.getColumnModel().getColumn(1).setPreferredWidth(120); table.getColumnModel().getColumn(2).setPreferredWidth(80);
+        if (salaryPenetrateCallback != null) {
+            final List<SalaryGroup> clickGroups = groups;
+            table.addMouseListener(new java.awt.event.MouseAdapter() {
+                @Override
+                public void mouseClicked(java.awt.event.MouseEvent e) {
+                    if (e.getClickCount() < 2) return;
+                    int row = table.rowAtPoint(e.getPoint());
+                    if (row < 0 || row >= clickGroups.size()) return;
+                    List<Integer> rows = clickGroups.get(row).sourceRows;
+                    if (!rows.isEmpty()) salaryPenetrateCallback.accept(personName, rows);
+                }
+            });
+        }
         applyTablePreferredSize(table); return table;
+    }
+
+    /** 分类口径的工资行：有对手方的按对手方聚合，无对手方的备注型工资单独一行并置末。 */
+    private List<SalaryGroup> classifiedSalaryGroups(String personName) {
+        com.bankflow.analysis.TransactionCategoryAnalyzer.Summary summary = categorySummaryFor(personName);
+        if (summary == null) return null;
+        Map<String, SalaryGroup> byKey = new LinkedHashMap<>();
+        for (com.bankflow.analysis.TransactionCategoryAnalyzer.PeriodRecord pr : summary.periodRecords) {
+            if (!com.bankflow.analysis.TransactionCategoryAnalyzer.SUB_SALARY.equals(pr.sub) || !pr.income) continue;
+            if (pr.record == null) continue;
+            String key = pr.counterparty == null ? "" : pr.counterparty.trim();
+            SalaryGroup g = byKey.get(key);
+            if (g == null) {
+                g = new SalaryGroup(key.isEmpty() ? NO_COUNTERPARTY_SALARY_LABEL : key);
+                byKey.put(key, g);
+            }
+            g.amount = g.amount.add(pr.amount != null ? pr.amount : BigDecimal.ZERO);
+            g.count++;
+            if (pr.record.sourceRowIndex >= 0) g.sourceRows.add(pr.record.sourceRowIndex);
+        }
+        if (byKey.isEmpty()) return null;
+        List<SalaryGroup> result = new ArrayList<>();
+        SalaryGroup empty = byKey.remove("");
+        result.addAll(byKey.values());
+        result.sort((a, b) -> b.amount.compareTo(a.amount));
+        if (empty != null) result.add(empty);
+        return result;
+    }
+
+    /** 分类口径工资行：标签、金额（元，转入）、笔数、可穿透的原始明细行号 */
+    private static final class SalaryGroup {
+        final String label;
+        final List<Integer> sourceRows = new ArrayList<>();
+        BigDecimal amount = BigDecimal.ZERO;
+        int count;
+        SalaryGroup(String label) { this.label = label; }
+    }
+
+    /** 分类口径的理财行：有对手方的按对手方聚合，无对手方的备注型理财单独一行并置末。 */
+    private List<FinanceGroup> classifiedFinanceGroups(String personName) {
+        if (categorySummary == null || personName == null) return null;
+        String summaryPerson = categorySummary.person;
+        if (summaryPerson != null && !summaryPerson.trim().isEmpty()
+                && !summaryPerson.trim().equals(personName.trim())) {
+            return null;
+        }
+        Map<String, FinanceGroup> byKey = new LinkedHashMap<>();
+        for (com.bankflow.analysis.TransactionCategoryAnalyzer.PeriodRecord pr : categorySummary.periodRecords) {
+            if (!com.bankflow.analysis.TransactionCategoryAnalyzer.SUB_FINANCE.equals(pr.sub)) continue;
+            if (pr.amount == null) continue;
+            String key = pr.counterparty == null ? "" : pr.counterparty.trim();
+            FinanceGroup g = byKey.get(key);
+            if (g == null) {
+                g = new FinanceGroup(key.isEmpty() ? NO_COUNTERPARTY_FINANCE_LABEL : key);
+                byKey.put(key, g);
+            }
+            if (pr.income) g.redemption = g.redemption.add(pr.amount);
+            else g.purchase = g.purchase.add(pr.amount);
+            g.count++;
+        }
+        if (byKey.isEmpty()) return null;
+        List<FinanceGroup> result = new ArrayList<>();
+        FinanceGroup empty = byKey.remove("");
+        result.addAll(byKey.values());
+        result.sort((a, b) -> b.netOutflow().compareTo(a.netOutflow()));
+        if (empty != null) result.add(empty);
+        return result;
+    }
+
+    /** 分类口径理财行：标签、申购（转出）、赎回（转入）、笔数 */
+    private static final class FinanceGroup {
+        final String label;
+        BigDecimal purchase = BigDecimal.ZERO;
+        BigDecimal redemption = BigDecimal.ZERO;
+        int count;
+        FinanceGroup(String label) { this.label = label; }
+        BigDecimal netOutflow() { return purchase.subtract(redemption); }
     }
 
     private JTable createPropertyTable(String personName) {
@@ -492,23 +627,20 @@ public class FamilyAssetTab extends JPanel {
     }
 
     /**
-     * 理财明细表：按对手方展示申购/赎回/净流出（净赎回标红提示）
+     * 理财明细表：统一读分类 SUB_FINANCE（信托理财），按对手方展示申购/赎回/净流出。
      */
     private JTable createInvestmentTable(String personName) {
-        List<String[]> details = personInvestmentDetailMap != null ? personInvestmentDetailMap.get(personName) : null;
-        if (details == null || details.isEmpty()) return null;
-        // 按净流出降序（净流出的排前面，净赎回的排后面）
-        List<String[]> sorted = new ArrayList<>(details);
-        sorted.sort((a, b) -> new BigDecimal(b[3]).compareTo(new BigDecimal(a[3])));
+        List<FinanceGroup> groups = classifiedFinanceGroups(personName);
+        if (groups == null || groups.isEmpty()) return null;
         String[] columnNames = {"理财机构", "申购(万元)", "赎回(万元)", "净流出(万元)", "交易笔数"};
-        Object[][] data = new Object[sorted.size()][5];
-        for (int i = 0; i < sorted.size(); i++) {
-            String[] d = sorted.get(i);
-            data[i][0] = d[0];
-            data[i][1] = String.format("%.2f", new BigDecimal(d[2]).doubleValue() / 10000.0);
-            data[i][2] = String.format("%.2f", new BigDecimal(d[1]).doubleValue() / 10000.0);
-            data[i][3] = String.format("%.2f", new BigDecimal(d[3]).doubleValue() / 10000.0);
-            data[i][4] = d[4] + " 笔";
+        Object[][] data = new Object[groups.size()][5];
+        for (int i = 0; i < groups.size(); i++) {
+            FinanceGroup g = groups.get(i);
+            data[i][0] = g.label;
+            data[i][1] = String.format("%.2f", g.purchase.doubleValue() / 10000.0);
+            data[i][2] = String.format("%.2f", g.redemption.doubleValue() / 10000.0);
+            data[i][3] = String.format("%.2f", g.netOutflow().doubleValue() / 10000.0);
+            data[i][4] = g.count + " 笔";
         }
         JTable table = createStyledTable(data, columnNames);
         // 净流出列：负值（净赎回）标红
@@ -540,18 +672,27 @@ public class FamilyAssetTab extends JPanel {
                 }
             }
             for (VehicleRecord v : familyVehicles) if (name.equals(v.getOwnerName())) totalVehs++;
-            List<String[]> salaries = personSalaryMap.get(name);
-            if (salaries != null) for (String[] s : salaries) { try { totalSalary += Double.parseDouble(s[1]); hasSalary = true; } catch (Exception ignored) {} }
-            BigDecimal personInvest = personInvestmentMap != null ? personInvestmentMap.get(name) : null;
-            if (personInvest != null) {
+            List<SalaryGroup> salaryGroups = classifiedSalaryGroups(name);
+            if (salaryGroups != null && !salaryGroups.isEmpty()) {
+                BigDecimal personSalary = BigDecimal.ZERO;
+                for (SalaryGroup g : salaryGroups) personSalary = personSalary.add(g.amount);
+                totalSalary += personSalary.doubleValue();
+                hasSalary = true;
+            }
+            List<FinanceGroup> financeGroups = classifiedFinanceGroups(name);
+            if (financeGroups != null && !financeGroups.isEmpty()) {
                 hasInvestRecord = true;
+                hasInvestDetail = true;
+                BigDecimal personPurchase = BigDecimal.ZERO, personRedemption = BigDecimal.ZERO;
+                for (FinanceGroup g : financeGroups) {
+                    personPurchase = personPurchase.add(g.purchase);
+                    personRedemption = personRedemption.add(g.redemption);
+                }
+                BigDecimal personInvest = personPurchase.subtract(personRedemption);
                 if (personInvest.compareTo(BigDecimal.ZERO) > 0) {
                     investNetOutflow = investNetOutflow.add(personInvest);
                     hasInvest = true;
                 }
-            }
-            if (!hasInvestDetail && personInvestmentDetailMap != null && personInvestmentDetailMap.containsKey(name)) {
-                hasInvestDetail = true;
             }
         }
         // KPI 卡顺序：工资收入 → 理财 → 房产 → 车辆（与下方详情区顺序一致，点击卡定位到对应 section）
@@ -600,183 +741,35 @@ public class FamilyAssetTab extends JPanel {
     }
 
     /**
-     * 一次性检测家庭成员的疑似工资与投资理财。
-     * 两者共用同一份「本方名称 → 对手方」归桶结果，全量流水只扫一遍
-     * （原先是两个方法各自扫一遍，94 万行 × 2）。
-     */
-    private void detectFamilyAssets() {
-        this.personSalaryMap = new LinkedHashMap<>();
-        this.personSalaryCounterparties = new LinkedHashMap<>();
-        this.personSalaryCpFlows = new LinkedHashMap<>();
-        this.personInvestCpFlows = new LinkedHashMap<>();
-        this.personInvestmentMap = new LinkedHashMap<>();
-        this.personInvestmentDetailMap = new LinkedHashMap<>();
-        if (transactions == null || transactions.isEmpty()) return;
-        Set<String> allPersons = collectFamilyPersons();
-        if (allPersons.isEmpty()) return;
-
-        // 只扫家庭成员自己的流水：按本方名称建一次索引（94 万行只建一次，跨主体复用），
-        // 之后每次切换主体只需遍历这几千条记录，而不是全量 94 万行 × 逐条 trim。
-        Map<String, List<TransactionRecord>> index = getTransactionNameIndex();
-        Map<String, Map<String, BigDecimal[]>> personCpAmount = new LinkedHashMap<>();
-        Map<String, Map<String, Set<String>>> personCpMonths = new LinkedHashMap<>();
-        for (String person : allPersons) {
-            List<TransactionRecord> personRecords = index.get(cleanName(person));
-            if (personRecords == null || personRecords.isEmpty()) continue;
-            for (TransactionRecord record : personRecords) {
-                try {
-                    String counterparty = record.counterpartyClean != null
-                            ? record.counterpartyClean
-                            : (record.counterparty != null ? record.counterparty.trim() : "");
-                    if (counterparty.isEmpty()) continue;
-                    BigDecimal amount = record.amount;
-                    if (amount == null || amount.compareTo(BigDecimal.ZERO) == 0) continue;
-                    boolean isIncome = com.bankflow.util.TransactionClassifier.isInflow(record);
-                    BigDecimal[] flow = personCpAmount
-                            .computeIfAbsent(person, k -> new LinkedHashMap<>())
-                            .computeIfAbsent(counterparty, k -> new BigDecimal[]{BigDecimal.ZERO, BigDecimal.ZERO, BigDecimal.ZERO});
-                    if (isIncome) flow[0] = flow[0].add(amount); else flow[1] = flow[1].add(amount);
-                    flow[2] = flow[2].add(BigDecimal.ONE);
-                    if (record.time != null) {
-                        personCpMonths.computeIfAbsent(person, k -> new LinkedHashMap<>())
-                                .computeIfAbsent(counterparty, k -> new LinkedHashSet<>())
-                                .add(record.time.getYear() + "-" + record.time.getMonthValue());
-                    }
-                } catch (Exception ignored) {}
-            }
-        }
-
-        for (Map.Entry<String, Map<String, BigDecimal[]>> personEntry : personCpAmount.entrySet()) {
-            String personName = personEntry.getKey();
-            Map<String, Set<String>> cpMonthsMap = personCpMonths.get(personName);
-            List<String[]> salaries = new ArrayList<>();
-            for (Map.Entry<String, BigDecimal[]> entry : personEntry.getValue().entrySet()) {
-                String cpName = entry.getKey(); BigDecimal[] flow = entry.getValue();
-                BigDecimal income = flow[0], expense = flow[1]; int txCount = flow[2].intValue();
-                Set<String> months = cpMonthsMap != null ? cpMonthsMap.get(cpName) : null;
-                // 委托给统一薪资判定工具类
-                if (!SalaryDetector.isSuspectedSalary(cpName, txCount, income, expense, months)) continue;
-                double netIncome = income.subtract(expense).doubleValue();
-                salaries.add(new String[]{cpName, String.format("%.2f", netIncome), String.valueOf(txCount)});
-            }
-            if (!salaries.isEmpty()) {
-                personSalaryMap.put(personName, salaries);
-                // 收集薪资对手方名称，用于投资检测排除
-                Set<String> cpNames = new LinkedHashSet<>();
-                Map<String, BigDecimal[]> cpFlows = new LinkedHashMap<>();
-                for (String[] s : salaries) {
-                    cpNames.add(s[0]);
-                    BigDecimal[] flow = personEntry.getValue().get(s[0]);
-                    if (flow != null) cpFlows.put(s[0], new BigDecimal[]{flow[0], flow[1]});
-                }
-                personSalaryCounterparties.put(personName, cpNames);
-                personSalaryCpFlows.put(personName, cpFlows);
-            }
-
-            // 理财：同一份归桶结果里筛出投资类对手方（排除已判定为工资的对手方）
-            // 留存明细：[对手方, 收入(赎回), 支出(申购), 净流出, 笔数]
-            List<String[]> details = new ArrayList<>();
-            Map<String, BigDecimal[]> investCpFlows = new LinkedHashMap<>();
-            BigDecimal totalPurchase = BigDecimal.ZERO;   // 申购总额（所有对手方）
-            BigDecimal totalRedemption = BigDecimal.ZERO; // 赎回总额（所有对手方）
-            Set<String> salaryCps = personSalaryCounterparties.get(personName);
-            for (Map.Entry<String, BigDecimal[]> cpEntry : personEntry.getValue().entrySet()) {
-                String cpName = cpEntry.getKey();
-                if (salaryCps != null && salaryCps.contains(cpName)) continue;
-                if (!isInvestmentCounterparty(cpName)) continue;
-                BigDecimal[] flow = cpEntry.getValue();
-                BigDecimal cpNet = flow[1].subtract(flow[0]); // 支出(申购) - 收入(赎回)
-                details.add(new String[]{cpName, flow[0].toPlainString(), flow[1].toPlainString(),
-                        cpNet.toPlainString(), String.valueOf(flow[2].intValue())});
-                investCpFlows.put(cpName, new BigDecimal[]{flow[0], flow[1]});
-                totalPurchase = totalPurchase.add(flow[1]);
-                totalRedemption = totalRedemption.add(flow[0]);
-            }
-            if (!details.isEmpty()) {
-                personInvestmentDetailMap.put(personName, details);
-                personInvestCpFlows.put(personName, investCpFlows);
-                // 按人汇总净流出：申购总额 - 赎回总额，仅当 > 0 时计入理财资产
-                BigDecimal netOutflow = totalPurchase.subtract(totalRedemption);
-                if (netOutflow.compareTo(BigDecimal.ZERO) > 0) {
-                    personInvestmentMap.put(personName, netOutflow);
-                }
-            }
-        }
-    }
-
-    /** 本方名称（清洗后）→ 流水列表。按流水列表对象同一性懒建，一次案件只建一次 */
-    private Map<String, List<TransactionRecord>> getTransactionNameIndex() {
-        int rows = transactions == null ? 0 : transactions.size();
-        if (nameIndex != null && nameIndexSource == transactions) {
-            com.bankflow.util.TimingLogger.record("click.index.name", 0,
-                    "hit=true rows=" + rows + " keys=" + nameIndex.size());
-            return nameIndex;
-        }
-        long t0 = System.nanoTime();
-        Map<String, List<TransactionRecord>> index = new java.util.HashMap<>();
-        if (transactions != null) {
-            for (TransactionRecord r : transactions) {
-                String key = r.nameClean != null ? r.nameClean : cleanName(r.name);
-                if (key.isEmpty()) continue;
-                index.computeIfAbsent(key, k -> new ArrayList<>()).add(r);
-            }
-        }
-        nameIndex = index;
-        nameIndexSource = transactions;
-        com.bankflow.util.TimingLogger.record("click.index.name",
-                (System.nanoTime() - t0) / 1_000_000,
-                "hit=false rows=" + rows + " keys=" + index.size());
-        return index;
-    }
-
-    private static String cleanName(String raw) {
-        return raw == null ? "" : NAME_WS.matcher(raw).replaceAll("");
-    }
-
-    /** 投资理财类对手方判定：统一委托 FamilyFlowClassifier，收支缺口复用同一判定 */
-    private static boolean isInvestmentCounterparty(String counterparty) {
-        return com.bankflow.util.FamilyFlowClassifier.isInvestmentCounterparty(counterparty);
-    }
-
-    /** 家庭成员集合：本人 + 房产/车辆持有人 + 家庭关系对象（去空） */
-    private Set<String> collectFamilyPersons() {
-        Set<String> allPersons = new LinkedHashSet<>();
-        if (familySelectedSubjects != null) allPersons.addAll(familySelectedSubjects);
-        for (PropertyRecord p : familyProperties) allPersons.add(p.getOwnerName());
-        for (VehicleRecord v : familyVehicles) allPersons.add(v.getOwnerName());
-        allPersons.addAll(familyRelationMap.keySet());
-        allPersons.remove(null);
-        return allPersons;
-    }
-
-    /**
-     * 获取指定人员的疑似薪资总额
+     * 获取指定人员的工资总额（分类口径：SUB_SALARY 转入）
      */
     public java.math.BigDecimal getPersonSalaryTotal(String personName) {
-        if (personSalaryMap == null) return java.math.BigDecimal.ZERO;
-        List<String[]> salaries = personSalaryMap.get(personName);
-        if (salaries == null || salaries.isEmpty()) return java.math.BigDecimal.ZERO;
+        List<SalaryGroup> groups = classifiedSalaryGroups(personName);
+        if (groups == null || groups.isEmpty()) return java.math.BigDecimal.ZERO;
         java.math.BigDecimal total = java.math.BigDecimal.ZERO;
-        for (String[] s : salaries) {
-            try { total = total.add(new java.math.BigDecimal(s[1])); } catch (Exception ignored) {}
-        }
+        for (SalaryGroup g : groups) total = total.add(g.amount);
         return total;
     }
 
     /**
-     * 获取指定人员的理财净流出总额
+     * 获取指定人员的理财净流出总额（分类口径：SUB_FINANCE 申购 - 赎回，仅正数计入）
      */
     public BigDecimal getPersonInvestmentTotal(String personName) {
-        if (personInvestmentMap == null) return BigDecimal.ZERO;
-        BigDecimal val = personInvestmentMap.get(personName);
-        return val != null ? val : BigDecimal.ZERO;
+        List<FinanceGroup> groups = classifiedFinanceGroups(personName);
+        if (groups == null || groups.isEmpty()) return BigDecimal.ZERO;
+        BigDecimal purchase = BigDecimal.ZERO, redemption = BigDecimal.ZERO;
+        for (FinanceGroup g : groups) {
+            purchase = purchase.add(g.purchase);
+            redemption = redemption.add(g.redemption);
+        }
+        BigDecimal net = purchase.subtract(redemption);
+        return net.signum() > 0 ? net : BigDecimal.ZERO;
     }
 
-    /** 判断指定人员是否有理财交易记录（无论净流出是否为0） */
+    /** 判断指定人员是否有理财交易记录（不论净流出是否为0） */
     public boolean hasPersonInvestmentRecord(String personName) {
-        if (personInvestmentMap != null && personInvestmentMap.containsKey(personName)) return true;
-        if (personInvestmentDetailMap != null && personInvestmentDetailMap.containsKey(personName)) return true;
-        return false;
+        List<FinanceGroup> groups = classifiedFinanceGroups(personName);
+        return groups != null && !groups.isEmpty();
     }
 
     /**

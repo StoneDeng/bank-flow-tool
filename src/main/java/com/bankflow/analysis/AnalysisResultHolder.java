@@ -22,7 +22,6 @@ public class AnalysisResultHolder {
     private List<List<String>> incomeSourceSheet;
     private List<List<String>> expenseSheet;
     private List<List<String>> incomeExpenseCombinedSheet;
-    private Map<String, BigDecimal> incomeSourceMap;
     private Map<String, BigDecimal> expenseMap;
     private Map<String, IncomeExpenseResult.CounterpartyStats> incomeStatsMap;
     private Map<String, IncomeExpenseResult.CounterpartyStats> expenseStatsMap;
@@ -92,14 +91,6 @@ public class AnalysisResultHolder {
         this.incomeExpenseCombinedSheet = incomeExpenseCombinedSheet;
     }
 
-    public Map<String, BigDecimal> getIncomeSourceMap() {
-        return incomeSourceMap;
-    }
-
-    public void setIncomeSourceMap(Map<String, BigDecimal> incomeSourceMap) {
-        this.incomeSourceMap = incomeSourceMap;
-    }
-
     public Map<String, BigDecimal> getExpenseMap() {
         return expenseMap;
     }
@@ -161,7 +152,6 @@ public class AnalysisResultHolder {
         incomeSourceSheet = null;
         expenseSheet = null;
         incomeExpenseCombinedSheet = null;
-        incomeSourceMap = null;
         expenseMap = null;
         incomeStatsMap = null;
         expenseStatsMap = null;

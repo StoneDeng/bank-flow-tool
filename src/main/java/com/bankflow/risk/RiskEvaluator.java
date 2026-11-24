@@ -6,6 +6,7 @@ import com.bankflow.analysis.FundBurstAnalyzer;
 import com.bankflow.analysis.FundFlowAnalyzer;
 import com.bankflow.analysis.IncomeGapAnalyzer;
 import com.bankflow.analysis.InternalTransferAnalyzer;
+import com.bankflow.analysis.TransactionCategoryAnalyzer;
 import com.bankflow.config.ConfigUtils;
 import com.bankflow.model.AnalysisResultStore;
 import com.bankflow.model.BurstPeriod;
@@ -43,9 +44,9 @@ public class RiskEvaluator {
 
     private static final BankFlowLogger log = BankFlowLogger.getLogger(RiskEvaluator.class);
 
-    /** 规模跃升判定：年流入 ≥ 前三年均值 × 该倍数 */
+    /** 规模跃升判定：年转入 ≥ 前三年均值 × 该倍数 */
     private static final BigDecimal JUMP_MULTIPLE = new BigDecimal("2");
-    /** 规模跃升判定：单年流入下限（元） */
+    /** 规模跃升判定：单年转入下限（元） */
     private static final BigDecimal JUMP_MIN_INFLOW = new BigDecimal("5000000");
     /** 收尾大额事件判定：同日单笔转入/转出下限（元） */
     private static final BigDecimal TAIL_EVENT_MIN_AMOUNT = new BigDecimal("1000000");
@@ -75,13 +76,20 @@ public class RiskEvaluator {
      * 分期规则说明：阈值全部取自本类常量，界面直接展示，避免文案与判定逻辑各写一套。
      */
     public static String phaseRuleDescription() {
-        return "分期依据：首笔交易年、年流入跃升点（≥ 前三年均值 " + JUMP_MULTIPLE.toPlainString()
+        return "分期依据：首笔交易年、年转入跃升点（≥ 前三年均值 " + JUMP_MULTIPLE.toPlainString()
                 + " 倍且单年 ≥ " + wan(JUMP_MIN_INFLOW) + "）、首个申报年度；末段取最近一次同日 "
                 + wan(TAIL_EVENT_MIN_AMOUNT) + "级一进一出。";
     }
 
     private static String wan(BigDecimal amount) {
         return amount.divide(new BigDecimal("10000"), 0, RoundingMode.HALF_UP).toPlainString() + " 万元";
+    }
+
+    /** 分类年度转入（已剔除本人互转）：风险按期陈述与跃升判定统一取此口径 */
+    private static BigDecimal categoryYearInflow(TransactionCategoryAnalyzer.Summary category, int year) {
+        if (category == null) return BigDecimal.ZERO;
+        TransactionCategoryAnalyzer.PeriodStat stat = category.yearStat(year);
+        return stat != null ? stat.totalIncome() : BigDecimal.ZERO;
     }
     
     /**
@@ -457,38 +465,32 @@ public class RiskEvaluator {
         statistics.setTop3ConcentrationRate(store.getConcentrationRate());
         statistics.setTop1CounterpartyRate(store.getTop1CounterpartyRate());
 
-        // 点名前三对手方：复用主体集中度的同一口径（只看出、剔除对划/理财申购/无对手方/本人），
-        // 分母与 top3 比例完全一致，保证描述里的名字和占比能对上评分数字。
-        String subject = store.getTargetPerson();
-        List<TransactionRecord> records = store.getSubjectTransactions();
-        IncomeGapAnalyzer.Result gap = store.getIncomeGapResult();
-        if (subject == null || subject.trim().isEmpty() || records == null || records.isEmpty()
-                || gap == null || gap.transfers == null) {
-            return;
+        // 点名前三对手方：与集中度评分同读分类落库的对手方汇总（Summary.partyStats），
+        // 不再从流水或五桶拆分重建；分母、分子与 AccountProfileService 完全一致。
+        TransactionCategoryAnalyzer.Summary category = store.getCategorySummary();
+        if (category == null || category.partyStats.isEmpty()) return;
+
+        BigDecimal totalOutflow = BigDecimal.ZERO;
+        List<TransactionCategoryAnalyzer.PartyStat> named = new ArrayList<>();
+        for (TransactionCategoryAnalyzer.PartyStat party : category.partyStats.values()) {
+            // 对手方缺失不进分子也不进分母，与集中度评分口径一致
+            if (party.missing()) continue;
+            totalOutflow = totalOutflow.add(party.expense);
+            if (party.receiverExpense().signum() > 0) named.add(party);
         }
-        // 直接复用分析层五桶拆分的「有名有姓收款方」，不再自行遍历流水
-        IncomeGapAnalyzer.OutflowSplit split = gap.outflowSplit;
-        Map<String, BigDecimal> outflowByCounterparty = new LinkedHashMap<>(split.receiverOut);
-        BigDecimal placeholder = outflowByCounterparty.remove("-");
-        // 分母与集中度评分一致：有名有姓的对外支出（收款方 + 理财申购 + 保费），不含对划与无对方
-        BigDecimal totalOutflow = split.receiver.add(split.insurance).add(split.wealth);
-        if (placeholder != null) totalOutflow = totalOutflow.subtract(placeholder);
         if (totalOutflow.signum() <= 0) return;
 
-        List<Map.Entry<String, BigDecimal>> sorted = new ArrayList<>(outflowByCounterparty.entrySet());
-        sorted.sort((a, b) -> b.getValue().compareTo(a.getValue()));
+        named.sort((a, b) -> b.receiverExpense().compareTo(a.receiverExpense()));
         List<ResultDrivenEvaluator.AnalysisStatistics.CounterpartyBrief> top = new ArrayList<>();
-        for (int i = 0; i < Math.min(3, sorted.size()); i++) {
-            Map.Entry<String, BigDecimal> entry = sorted.get(i);
-            double share = entry.getValue()
+        for (int i = 0; i < Math.min(3, named.size()); i++) {
+            TransactionCategoryAnalyzer.PartyStat party = named.get(i);
+            BigDecimal outflow = party.receiverExpense();
+            double share = outflow
                     .multiply(BigDecimal.valueOf(100))
                     .divide(totalOutflow, 2, RoundingMode.HALF_UP)
                     .doubleValue();
-            IncomeGapAnalyzer.CounterpartyFlow flow = gap.counterparty(entry.getKey());
-            BigDecimal inflow = flow != null ? flow.inflow : BigDecimal.ZERO;
-            boolean investment = flow != null && flow.investment;
             top.add(new ResultDrivenEvaluator.AnalysisStatistics.CounterpartyBrief(
-                    entry.getKey(), entry.getValue(), inflow, share, investment));
+                    party.displayName, outflow, party.income, share, false));
         }
         statistics.setTopCounterparties(top);
     }
@@ -642,14 +644,16 @@ public class RiskEvaluator {
             java.util.regex.Pattern.compile("[\\s　​]");
 
     /**
-     * 收入申报倍数：分子取收支缺口「其他流入」净额（已扣工资代发、理财申赎、本人互转、保险），
-     * 分母为同期申报收入；年份跟随申报数据实际覆盖区间，不再写死起始年。
-     * 结果全部来自 store 中已算好的收支缺口，评分侧只读。
+     * 收入申报倍数：分子取分类落库的「其他流入」（各子类转入扣除工资薪酬、信托理财、
+     * 家庭保险、证券基金四项），分母为同期申报收入；年份跟随申报数据实际覆盖区间。
+     * 分子只读 {@link com.bankflow.analysis.TransactionCategoryAnalyzer.PeriodStat}，
+     * 评分侧不再扫流水、不再保留旧聚合口径。
      */
     private void fillIncomeDeclaration(AnalysisResultStore store,
                                        ResultDrivenEvaluator.AnalysisStatistics statistics) {
         IncomeGapAnalyzer.Result gap = store.getIncomeGapResult();
-        if (gap == null || !gap.hasTaxData) {
+        com.bankflow.analysis.TransactionCategoryAnalyzer.Summary category = store.getCategorySummary();
+        if (gap == null || !gap.hasTaxData || category == null) {
             statistics.setHasTaxData(false);
             statistics.setPeriodOtherInflow(BigDecimal.ZERO);
             statistics.setPeriodTaxIncome(BigDecimal.ZERO);
@@ -681,7 +685,8 @@ public class RiskEvaluator {
         List<ResultDrivenEvaluator.AnalysisStatistics.IncomeYear> years = new ArrayList<>();
         for (IncomeGapAnalyzer.GapRow row : gap.years) {
             if (row == null || row.year < startYear || row.year > endYear) continue;
-            BigDecimal other = row.otherInflowNet();
+            com.bankflow.analysis.TransactionCategoryAnalyzer.PeriodStat stat = category.yearStat(row.year);
+            BigDecimal other = stat != null ? stat.otherInflow() : BigDecimal.ZERO;
             BigDecimal taxIncome = row.taxIncome != null ? row.taxIncome : BigDecimal.ZERO;
             otherInflow = otherInflow.add(other);
             tax = tax.add(taxIncome);
@@ -786,44 +791,60 @@ public class RiskEvaluator {
         allYears.sort(Comparator.comparingInt(row -> row.year));
         if (allYears.isEmpty()) return;
 
-        // 申报覆盖期：取实际有申报收入的年度区间；无申报数据时按全期（0 / MAX 表示不设边界）
+        // 申报覆盖期与申报收入统一取收支缺口结果：与收入申报评分、概览「待核实」倍数同源
         int taxStartYear = -1;
         int taxEndYear = -1;
-        for (AnnualAlignmentAnalyzer.YearRow row : allYears) {
-            if (row.taxIncome == null || row.taxIncome.signum() <= 0) continue;
-            if (taxStartYear < 0) taxStartYear = row.year;
-            taxEndYear = row.year;
+        BigDecimal periodTax = BigDecimal.ZERO;
+        BigDecimal periodOtherInflow = BigDecimal.ZERO;
+        int taxYearCount = 0;
+        if (gapResult != null && gapResult.years != null) {
+            for (IncomeGapAnalyzer.GapRow row : gapResult.years) {
+                if (row == null || row.taxIncome == null || row.taxIncome.signum() <= 0) continue;
+                taxYearCount++;
+                if (taxStartYear < 0 || row.year < taxStartYear) taxStartYear = row.year;
+                if (row.year > taxEndYear) taxEndYear = row.year;
+                periodTax = periodTax.add(row.taxIncome);
+            }
         }
         boolean hasTaxRange = taxStartYear > 0;
         int periodStartYear = hasTaxRange ? taxStartYear : 0;
         int periodEndYear = hasTaxRange ? taxEndYear : Integer.MAX_VALUE;
 
-        // 区间累计（从按年结果自行汇总，避免无申报数据时取不到累计行）
+        // 区间转入读分类落库（totalIncome 已剔除本人互转）
+        TransactionCategoryAnalyzer.Summary category = store.getCategorySummary();
         BigDecimal periodInflow = BigDecimal.ZERO;
-        BigDecimal periodTax = BigDecimal.ZERO;
         int periodYearCount = 0;
         for (AnnualAlignmentAnalyzer.YearRow row : allYears) {
             if (row.year < periodStartYear || row.year > periodEndYear) continue;
             periodYearCount++;
-            periodInflow = periodInflow.add(nz(row.inflow));
-            periodTax = periodTax.add(nz(row.taxIncome));
+            periodInflow = periodInflow.add(categoryYearInflow(category, row.year));
         }
         if (periodYearCount == 0) return;
 
-        BigDecimal deducted = deductedInflow(transfer, periodStartYear, periodEndYear);
-        BigDecimal netInflow = periodInflow.subtract(deducted);
-        BigDecimal diff = netInflow.subtract(periodTax);
-        assessment.setPeriodInflow(netInflow);
+        // 其他转入同样按申报年份区间汇总分类「其他转入」，保证三处倍数完全一致
+        if (hasTaxRange) {
+            for (IncomeGapAnalyzer.GapRow row : gapResult.years) {
+                if (row == null || row.year < periodStartYear || row.year > periodEndYear) continue;
+                if (row.taxIncome == null || row.taxIncome.signum() <= 0) continue;
+                TransactionCategoryAnalyzer.PeriodStat stat = category != null ? category.yearStat(row.year) : null;
+                periodOtherInflow = periodOtherInflow.add(stat != null ? stat.otherInflow() : BigDecimal.ZERO);
+            }
+        }
+        boolean hasTaxData = taxYearCount > 0;
+
+        BigDecimal diff = periodInflow.subtract(periodTax);
+        assessment.setPeriodInflow(periodInflow);
         assessment.setPeriodTax(periodTax);
-        assessment.setHasTaxData(alignment.hasTaxData);
-        BigDecimal multiple = periodTax.signum() > 0
-                ? netInflow.divide(periodTax, 2, RoundingMode.HALF_UP) : null;
+        assessment.setHasTaxData(hasTaxData);
+        // 收入倍数统一口径：分子=分类「其他转入」（已扣除工资/理财/保险/证券），分母=同期个税申报收入
+        BigDecimal multiple = hasTaxData && periodTax.signum() > 0
+                ? periodOtherInflow.divide(periodTax, 2, RoundingMode.HALF_UP) : null;
 
         // ---------- 首屏一句话判断：只留申报对比结论，不写起算年份 ----------
-        if (alignment.hasTaxData && multiple != null) {
-            assessment.setHeadline("同期个税申报收入 " + yuan(periodTax) + " 元，本人账户流入为其 "
+        if (hasTaxData && multiple != null) {
+            assessment.setHeadline("同期个税申报收入 " + yuan(periodTax) + " 元，申报之外的其他转入为其 "
                     + multiple.toPlainString() + " 倍，差额 " + yuan(diff) + " 元。");
-        } else if (alignment.hasTaxData) {
+        } else if (hasTaxData) {
             assessment.setHeadline("同期个税申报收入 " + yuan(periodTax) + " 元，差额 " + yuan(diff) + " 元。");
         } else {
             assessment.setHeadline("同期未采集到个人所得税申报收入，差额与倍数暂不计算。");
@@ -843,24 +864,25 @@ public class RiskEvaluator {
         }
         if (firstDate == null) return;
 
-        // 规模跃升点：年流入 ≥ 前三年均值 2 倍且 ≥ 500 万元（首个满足的年份）
+        // 规模跃升点：年转入 ≥ 前三年均值 2 倍且 ≥ 500 万元（首个满足的年份；年转入读分类年度转入）
         int jumpYear = -1;
         BigDecimal jumpRatio = null;
         List<AnnualAlignmentAnalyzer.YearRow> priorActive = new ArrayList<>();
         for (AnnualAlignmentAnalyzer.YearRow row : allYears) {
-            if (row.inflow.signum() <= 0) continue;
+            BigDecimal curIn = categoryYearInflow(category, row.year);
+            if (curIn.signum() <= 0) continue;
             if (priorActive.size() >= 2) {
                 int n = Math.min(3, priorActive.size());
                 BigDecimal sum = BigDecimal.ZERO;
                 for (int i = priorActive.size() - n; i < priorActive.size(); i++) {
-                    sum = sum.add(priorActive.get(i).inflow);
+                    sum = sum.add(categoryYearInflow(category, priorActive.get(i).year));
                 }
                 BigDecimal avg = sum.divide(new BigDecimal(n), 2, RoundingMode.HALF_UP);
                 if (avg.signum() > 0
-                        && row.inflow.compareTo(avg.multiply(JUMP_MULTIPLE)) >= 0
-                        && row.inflow.compareTo(JUMP_MIN_INFLOW) >= 0) {
+                        && curIn.compareTo(avg.multiply(JUMP_MULTIPLE)) >= 0
+                        && curIn.compareTo(JUMP_MIN_INFLOW) >= 0) {
                     jumpYear = row.year;
-                    jumpRatio = row.inflow.divide(avg, 2, RoundingMode.HALF_UP);
+                    jumpRatio = curIn.divide(avg, 2, RoundingMode.HALF_UP);
                     break;
                 }
             }
@@ -891,11 +913,11 @@ public class RiskEvaluator {
                 reason = "自 " + startYear + " 年起有个税申报记录，可与流水逐年比对";
             } else if (startYear == jumpYear) {
                 name = "规模跃升期";
-                reason = startYear + " 年流入达到前三年均值的 " + jumpRatio.toPlainString()
-                        + " 倍，且单年流入不少于 " + wan(JUMP_MIN_INFLOW);
+                reason = startYear + " 年转入达到前三年均值的 " + jumpRatio.toPlainString()
+                        + " 倍，且单年转入不少于 " + wan(JUMP_MIN_INFLOW);
             } else if (i == 0) {
                 name = "起步期";
-                reason = "首笔交易起至下一分界年前一年；期间未出现「年流入 ≥ 前三年均值 "
+                reason = "首笔交易起至下一分界年前一年；期间未出现「年转入 ≥ 前三年均值 "
                         + JUMP_MULTIPLE.toPlainString() + " 倍且单年 ≥ " + wan(JUMP_MIN_INFLOW) + "」的跃升点";
             } else {
                 name = "数据覆盖期";
@@ -922,7 +944,7 @@ public class RiskEvaluator {
             BigDecimal outflow = BigDecimal.ZERO;
             int inflowCount = 0;
             int outflowCount = 0;
-            // 阶段内按年归集：与「期间流入」同一遍循环、同一剔除口径，
+            // 阶段内按年归集：与「区间内转入」同一遍循环、同一剔除口径，
             // 避免年度序列/峰值改用全局按年数据后出现「峰值大于整期流入」的口径混用
             TreeMap<Integer, BigDecimal> phaseInByYear = new TreeMap<>();
             TreeMap<Integer, Integer> phaseInCountByYear = new TreeMap<>();
@@ -947,8 +969,8 @@ public class RiskEvaluator {
             StringBuilder statement = new StringBuilder();
             statement.append("这一期从 ").append(dateStr(phase.start)).append(" 至 ").append(dateStr(phase.end))
                     .append("，").append(phase.reason).append("。");
-            statement.append("期间流入 ").append(yuan(inflow)).append(" 元（").append(inflowCount)
-                    .append(" 笔），流出 ").append(yuan(outflow)).append(" 元（").append(outflowCount).append(" 笔）");
+            statement.append("区间内转入 ").append(yuan(inflow)).append(" 元（").append(inflowCount)
+                    .append(" 笔），区间内转出 ").append(yuan(outflow)).append(" 元（").append(outflowCount).append(" 笔）");
             Integer peakYear = null;
             BigDecimal peakInflow = BigDecimal.ZERO;
             for (Map.Entry<Integer, BigDecimal> e : phaseInByYear.entrySet()) {
@@ -1000,11 +1022,11 @@ public class RiskEvaluator {
                     if ("代发户".equals(cpType)) {
                         statement.append("；该户为代发/代付通道，转入为工资等代发入账，本人对其无转出。");
                     } else {
-                        statement.append("；本人对其转出 0.00 元，资金单向流入。");
+                        statement.append("；本人对其转出 0.00 元，资金单向转入。");
                     }
                 } else {
                     statement.append("；本人对其转出 ").append(yuan(stat.outflow)).append(" 元，方向为净")
-                            .append(stat.inflow.compareTo(stat.outflow) >= 0 ? "流入" : "流出").append("。");
+                            .append(stat.inflow.compareTo(stat.outflow) >= 0 ? "转入" : "转出").append("。");
                 }
                 metrics.add(stat.name + " 转入 " + yuan(stat.inflow) + " 元 / " + stat.inCount + " 笔");
             }
@@ -1039,7 +1061,7 @@ public class RiskEvaluator {
                 "不动产按权利人 + 不动产单元号去重；登记交易价取自权属登记，非评估价。"));
 
         // ---------- 主要问题：来源 / 去向 / 时间（固定三条，互不重叠） ----------
-        buildMainIssues(subject, records, transfer, store, assessment, netInflow,
+        buildMainIssues(subject, records, transfer, store, assessment, periodInflow,
                 periodStartYear, periodEndYear, lastDate);
     }
 
@@ -1112,7 +1134,7 @@ public class RiskEvaluator {
         }
         if (nonNatural.isEmpty()) {
             assessment.addMainIssue(new MainIssue("来源",
-                    "本人账户流入中非自然人对手方 0 个。",
+                    "本人账户转入中非自然人对手方 0 个。",
                     BigDecimal.ZERO, Collections.emptyList()));
             return;
         }
@@ -1121,7 +1143,7 @@ public class RiskEvaluator {
         int shown = Math.min(3, nonNatural.size());
         StringBuilder sb = new StringBuilder();
         sb.append("非自然人对手方 ").append(nonNatural.size())
-                .append(" 个，累计转入 ").append(yuan(total)).append(" 元，占区间流入 ")
+                .append(" 个，累计转入 ").append(yuan(total)).append(" 元，占区间内转入 ")
                 .append(percent(total, periodInflow))
                 .append("；其中本人对其无转出的 ").append(oneWay).append(" 个。例证：");
         List<TransactionRecord> rows = new ArrayList<>();
@@ -1218,21 +1240,26 @@ public class RiskEvaluator {
 
         BigDecimal wealthInsuranceTotal = BigDecimal.ZERO;
         int wealthInsuranceCount = 0;
-        Set<TransactionRecord> wealthInsurance = new LinkedHashSet<>();
-        wealthInsurance.addAll(transfer.wealthOutflowSet());
-        wealthInsurance.addAll(transfer.insuranceOutflowSet());
-        for (TransactionRecord r : wealthInsurance) {
-            if (r == null || r.time == null) continue;
-            int year = r.time.getYear();
-            if (year < periodStartYear || year > periodEndYear) continue;
-            wealthInsuranceTotal = wealthInsuranceTotal.add(amountOf(r));
-            wealthInsuranceCount++;
+        // 理财与保险转出取分类落库的年度子类单元格，与交易类型统计、收支缺口同一个数；
+        // 分类缺失时保持 0，不再退回 InternalTransferAnalyzer 的关键词识别集合
+        com.bankflow.analysis.TransactionCategoryAnalyzer.Summary category = store.getCategorySummary();
+        if (category != null) {
+            for (com.bankflow.analysis.TransactionCategoryAnalyzer.PeriodStat stat : category.yearStats) {
+                if (stat.year < periodStartYear || stat.year > periodEndYear) continue;
+                for (String sub : new String[]{com.bankflow.analysis.TransactionCategoryAnalyzer.SUB_FINANCE,
+                        com.bankflow.analysis.TransactionCategoryAnalyzer.SUB_INSURANCE}) {
+                    com.bankflow.analysis.TransactionCategoryAnalyzer.CellStat cell = stat.subCells.get(sub);
+                    if (cell == null) continue;
+                    wealthInsuranceTotal = wealthInsuranceTotal.add(cell.expense);
+                    wealthInsuranceCount += cell.expenseCount;
+                }
+            }
         }
 
         StringBuilder sb = new StringBuilder();
-        sb.append("本人账户流入 ").append(yuan(periodInflow)).append(" 元");
+        sb.append("本人账户转入 ").append(yuan(periodInflow)).append(" 元");
         if (assetTotal.signum() > 0) {
-            sb.append("；名下不动产登记价合计 ").append(yuan(assetTotal)).append(" 元，占区间流入 ")
+            sb.append("；名下不动产登记价合计 ").append(yuan(assetTotal)).append(" 元，占区间内转入 ")
                     .append(percent(assetTotal, periodInflow));
         }
         if (vehicleCount > 0) {
@@ -1274,14 +1301,14 @@ public class RiskEvaluator {
         }
         if (byYear.isEmpty()) {
             assessment.addMainIssue(new MainIssue("时间",
-                    "未发现本人账户流入记录。",
+                    "未发现本人账户转入记录。",
                     BigDecimal.ZERO, Collections.emptyList()));
             return;
         }
 
         int lastYear = byYear.lastKey();
         boolean lastIncomplete = lastYear == LocalDate.now().getYear();
-        StringBuilder sb = new StringBuilder("逐年流入：");
+        StringBuilder sb = new StringBuilder("逐年转入：");
         boolean first = true;
         for (Map.Entry<Integer, BigDecimal> e : byYear.entrySet()) {
             if (!first) sb.append("；");
@@ -1331,7 +1358,7 @@ public class RiskEvaluator {
         if (bestStart > 0) {
             sb.append("；连续 3 年合计最高的一组为 ").append(bestStart).append("–")
                     .append(bestStart + 2).append(" 年，合计 ").append(yuan(bestSum))
-                    .append(" 元，占区间流入 ").append(percent(bestSum, periodInflow));
+                    .append(" 元，占区间内转入 ").append(percent(bestSum, periodInflow));
         }
         sb.append("。");
 
@@ -1512,7 +1539,7 @@ public class RiskEvaluator {
                 .append(counterpartyOf(eventOut)).append(" 转出 ").append(yuan(amountOf(eventOut)))
                 .append(" 元（").append(eventOut.time.format(DateTimeFormatter.ofPattern("HH:mm"))).append("），")
                 .append("间隔 ").append(minutes / 60).append(" 小时 ").append(minutes % 60).append(" 分。");
-        statement.append("此后至 ").append(dateStr(lastDate)).append("，流入 ").append(yuan(postIn))
+        statement.append("此后至 ").append(dateStr(lastDate)).append("，转入 ").append(yuan(postIn))
                 .append(" 元（").append(postCount).append(" 笔），按覆盖 ").append(postDays)
                 .append(" 天折算月均 ").append(yuan(postMonthly)).append(" 元，")
                 .append(postMonthly.compareTo(preMonthly) < 0 ? "低于" : "高于")
@@ -1525,7 +1552,7 @@ public class RiskEvaluator {
             if (row.year == lastDataYear - 1) prevRow = row;
         }
         if (lastRow != null) {
-            statement.append(lastDataYear).append(" 年（截至 ").append(dateStr(lastDate)).append("）流入 ")
+            statement.append(lastDataYear).append(" 年（截至 ").append(dateStr(lastDate)).append("）转入 ")
                     .append(yuan(netInByYear.getOrDefault(lastDataYear, BigDecimal.ZERO)))
                     .append(" 元（").append(netInCountByYear.getOrDefault(lastDataYear, 0)).append(" 笔）");
             if (prevRow != null) {
@@ -1552,8 +1579,8 @@ public class RiskEvaluator {
 
     /**
      * 阶段内持续型大额对手方：累计转入 ≥ 100 万、≥2 笔且跨自然年，按流入降序取前 2。
-     * 必须与「期间流入」同一剔除口径：本人账户间划转、理财申赎均不计入，
-     * 否则对手方累计转入会大于整期流入（理财赎回尤其明显）；对手方为本人时也不作为对手方陈述。
+     * 必须与「区间内转入」同一剔除口径：本人账户间划转、理财申赎均不计入，
+     * 否则对手方累计转入会大于整期转入（理财赎回尤其明显）；对手方为本人时也不作为对手方陈述。
      */
     private List<CpStat> topCounterparties(String subject, List<TransactionRecord> records,
                                            InternalTransferAnalyzer.Result transfer) {
@@ -1601,25 +1628,6 @@ public class RiskEvaluator {
     /** 流出侧剔除口径：本人账户对划 + 理财申赎（保险单列，不剔除） */
     private static boolean isDeductedOutflow(TransactionRecord r, InternalTransferAnalyzer.Result transfer) {
         return transfer.internalOutflowSet().contains(r) || transfer.wealthOutflowSet().contains(r);
-    }
-
-    /** 区间内本人账户对划 + 理财赎回流入合计（含端点；0 / MAX 表示不设边界） */
-    private static BigDecimal deductedInflow(InternalTransferAnalyzer.Result transfer,
-                                             int fromYear, int toYear) {
-        BigDecimal sum = BigDecimal.ZERO;
-        for (InternalTransferAnalyzer.TransferPair p : transfer.getPairs()) {
-            if (p.in == null || p.in.time == null) continue;
-            int year = p.in.time.getYear();
-            if (year < fromYear || year > toYear) continue;
-            sum = sum.add(p.amount());
-        }
-        for (InternalTransferAnalyzer.WealthFlow w : transfer.getWealthFlows()) {
-            if (!w.inflow || w.insurance || w.record == null || w.record.time == null) continue;
-            int year = w.record.time.getYear();
-            if (year < fromYear || year > toYear) continue;
-            sum = sum.add(w.amount());
-        }
-        return sum;
     }
 
     /** 支撑事实的明细标记：让读者不必自行猜测该行是否已被剔除口径 */
@@ -1857,7 +1865,7 @@ public class RiskEvaluator {
     private String generateSuggestion(String name, String description) {
         switch (name) {
             case "收入申报倍数":
-                return "核实工资、理财、互转之外的其他流入与申报收入的差额来源，判断是否存在未申报收入";
+                return "核实工资、理财、互转之外的其他转入与申报收入的差额来源，判断是否存在未申报收入";
             case "对手方集中度":
                 return "核查主要对手方的身份与业务背景，判断资金来源是否单一、是否存在通道特征";
             case "资金形态异常":

@@ -55,7 +55,6 @@ public class AnalysisResultStore {
     private BigDecimal originalTotalTransactionAmount = BigDecimal.ZERO;
     private int originalTotalTransactionCount = 0;
     
-    private Map<String, BigDecimal> incomeSourceMap = new LinkedHashMap<>();
     private Map<String, BigDecimal> expenseMap = new LinkedHashMap<>();
     private Map<String, IncomeExpenseResult.CounterpartyStats> incomeStatsMap = new LinkedHashMap<>();
     private Map<String, IncomeExpenseResult.CounterpartyStats> expenseStatsMap = new LinkedHashMap<>();
@@ -75,6 +74,8 @@ public class AnalysisResultStore {
     
     private List<FundPath> fundPaths = new ArrayList<>();
     private List<Relationship> relationships = new ArrayList<>();
+    /** 当前人员的交易类型大类汇总（分析层算好，界面只读） */
+    private com.bankflow.analysis.TransactionCategoryAnalyzer.Summary categorySummary;
     private List<AnomalyTransaction> anomalyTransactions = new ArrayList<>();
     private List<RelationshipInfo> multiSourceRelationships = new ArrayList<>();  // 多源数据关系（同车违章等）
     private List<PersonInfo> allPersons = new ArrayList<>();  // 全量目标人员（多源数据汇总）
@@ -103,6 +104,12 @@ public class AnalysisResultStore {
     private RiskAssessment riskAssessment;
     /** 收支缺口分析结果（评分侧只读，由分析流程统一计算一次后落入此处） */
     private com.bankflow.analysis.IncomeGapAnalyzer.Result incomeGapResult;
+    /** 保险支出（全期毛额，随收支缺口结果一并落库，界面只读） */
+    private BigDecimal insuranceExpense = BigDecimal.ZERO;
+    /** 保险流入（全期毛额：理赔/退保到账，随收支缺口结果一并落库） */
+    private BigDecimal insuranceInflow = BigDecimal.ZERO;
+    /** 保险净投入 = 保险支出 − 保险流入（分析层算好，界面不再现做减法） */
+    private BigDecimal insuranceNet = BigDecimal.ZERO;
     
     private int highRiskPathCount = 0;
     private int criticalRiskPathCount = 0;
@@ -134,6 +141,8 @@ public class AnalysisResultStore {
         // 关联关系
         private List<List<String>> relationshipResult;
         private List<Relationship> relationships;
+        /** 交易类型统计大类口径（分析层产出，界面只读） */
+        private com.bankflow.analysis.TransactionCategoryAnalyzer.Summary categorySummary;
         
         // 异常交易
         private List<List<String>> anomalyResult;
@@ -158,7 +167,6 @@ public class AnalysisResultStore {
         private RiskAssessment riskAssessment;
         
         // 收支来源（用于概览图表）
-        private Map<String, BigDecimal> incomeSourceMap;
         private Map<String, BigDecimal> expenseMap;
         
         // 账户画像
@@ -188,6 +196,9 @@ public class AnalysisResultStore {
         public void setRelationshipResult(List<List<String>> relationshipResult) { this.relationshipResult = relationshipResult; }
         public List<Relationship> getRelationships() { return relationships; }
         public void setRelationships(List<Relationship> relationships) { this.relationships = relationships; }
+        /** 交易类型统计（大类卡/对手方性质/未计入项），分析层算好随人员还原 */
+        public com.bankflow.analysis.TransactionCategoryAnalyzer.Summary getCategorySummary() { return categorySummary; }
+        public void setCategorySummary(com.bankflow.analysis.TransactionCategoryAnalyzer.Summary v) { this.categorySummary = v; }
         public List<List<String>> getAnomalyResult() { return anomalyResult; }
         public void setAnomalyResult(List<List<String>> anomalyResult) { this.anomalyResult = anomalyResult; }
         public List<AnomalyTransaction> getAnomalyTransactions() { return anomalyTransactions; }
@@ -218,8 +229,6 @@ public class AnalysisResultStore {
         public void setExpenseStatsMap(Map<String, IncomeExpenseResult.CounterpartyStats> expenseStatsMap) { this.expenseStatsMap = expenseStatsMap; }
         public RiskAssessment getRiskAssessment() { return riskAssessment; }
         public void setRiskAssessment(RiskAssessment riskAssessment) { this.riskAssessment = riskAssessment; }
-        public Map<String, BigDecimal> getIncomeSourceMap() { return incomeSourceMap; }
-        public void setIncomeSourceMap(Map<String, BigDecimal> incomeSourceMap) { this.incomeSourceMap = incomeSourceMap; }
         public Map<String, BigDecimal> getExpenseMap() { return expenseMap; }
         public void setExpenseMap(Map<String, BigDecimal> expenseMap) { this.expenseMap = expenseMap; }
         public List<Map<String, Object>> getAccountProfileDataList() { return accountProfileDataList; }
@@ -250,11 +259,13 @@ public class AnalysisResultStore {
         totalIncome = BigDecimal.ZERO;
         totalExpense = BigDecimal.ZERO;
         incomeGapResult = null;
+        insuranceExpense = BigDecimal.ZERO;
+        insuranceInflow = BigDecimal.ZERO;
+        insuranceNet = BigDecimal.ZERO;
         totalTransactionAmount = BigDecimal.ZERO;
         totalTransactionCount = 0;
         originalTotalTransactionAmount = BigDecimal.ZERO;
         originalTotalTransactionCount = 0;
-        incomeSourceMap.clear();
         expenseMap.clear();
         incomeStatsMap.clear();
         expenseStatsMap.clear();
@@ -431,14 +442,6 @@ public class AnalysisResultStore {
     
     public synchronized void setOriginalTotalTransactionCount(int originalTotalTransactionCount) {
         this.originalTotalTransactionCount = originalTotalTransactionCount;
-    }
-    
-    public synchronized Map<String, BigDecimal> getIncomeSourceMap() {
-        return incomeSourceMap;
-    }
-    
-    public synchronized void setIncomeSourceMap(Map<String, BigDecimal> incomeSourceMap) {
-        this.incomeSourceMap = incomeSourceMap;
     }
     
     public synchronized Map<String, BigDecimal> getExpenseMap() {
@@ -635,6 +638,14 @@ public class AnalysisResultStore {
     
     public synchronized void setRelationships(List<Relationship> relationships) {
         this.relationships = relationships;
+    }
+
+    public synchronized com.bankflow.analysis.TransactionCategoryAnalyzer.Summary getCategorySummary() {
+        return categorySummary;
+    }
+
+    public synchronized void setCategorySummary(com.bankflow.analysis.TransactionCategoryAnalyzer.Summary categorySummary) {
+        this.categorySummary = categorySummary;
     }
     
     public synchronized List<RelationshipInfo> getMultiSourceRelationships() {
@@ -862,6 +873,38 @@ public class AnalysisResultStore {
 
     public synchronized void setIncomeGapResult(com.bankflow.analysis.IncomeGapAnalyzer.Result incomeGapResult) {
         this.incomeGapResult = incomeGapResult;
+        syncInsuranceTotals();
+    }
+
+    /**
+     * 保险三个数随收支缺口结果同步：支出/流入取分析层全期合计，净投入在此一次相减。
+     * 分析落库与人员切换都走这一处，保证界面拿到的永远是同一套数。
+     */
+    private void syncInsuranceTotals() {
+        if (incomeGapResult == null) {
+            insuranceExpense = BigDecimal.ZERO;
+            insuranceInflow = BigDecimal.ZERO;
+            insuranceNet = BigDecimal.ZERO;
+            return;
+        }
+        insuranceExpense = incomeGapResult.totalInsuranceBuy();
+        insuranceInflow = incomeGapResult.totalInsuranceRedeem();
+        insuranceNet = insuranceExpense.subtract(insuranceInflow);
+    }
+
+    /** 保险支出（全期毛额） */
+    public synchronized BigDecimal getInsuranceExpense() {
+        return insuranceExpense;
+    }
+
+    /** 保险流入（全期毛额：理赔/退保到账） */
+    public synchronized BigDecimal getInsuranceInflow() {
+        return insuranceInflow;
+    }
+
+    /** 保险净投入 = 保险支出 − 保险流入 */
+    public synchronized BigDecimal getInsuranceNet() {
+        return insuranceNet;
     }
     
     public synchronized int getHighRiskPathCount() {
@@ -1012,6 +1055,7 @@ public class AnalysisResultStore {
         this.fundPaths = pa.getFundPaths() != null ? new ArrayList<>(pa.getFundPaths()) : new ArrayList<>();
         this.relationshipResult = pa.getRelationshipResult();
         this.relationships = pa.getRelationships() != null ? new ArrayList<>(pa.getRelationships()) : new ArrayList<>();
+        this.categorySummary = pa.getCategorySummary();
         this.anomalyResult = pa.getAnomalyResult();
         this.anomalyTransactions = pa.getAnomalyTransactions() != null ? new ArrayList<>(pa.getAnomalyTransactions()) : new ArrayList<>();
         this.anomalyTypeCountMap = pa.getAnomalyTypeCountMap();
@@ -1022,12 +1066,11 @@ public class AnalysisResultStore {
         this.totalIncome = pa.getTotalIncome();
         this.totalExpense = pa.getTotalExpense();
         // 收支缺口随人员还原：否则切换主体后仍沿用上一人的结果，概览卡片小字会读错
-        this.incomeGapResult = pa.getIncomeGapResult();
+        setIncomeGapResult(pa.getIncomeGapResult());
         this.totalTransactionAmount = pa.getTotalTransactionAmount();
         this.totalTransactionCount = pa.getTotalTransactionCount();
         this.incomeStatsMap = pa.getIncomeStatsMap() != null ? new LinkedHashMap<>(pa.getIncomeStatsMap()) : new LinkedHashMap<>();
         this.expenseStatsMap = pa.getExpenseStatsMap() != null ? new LinkedHashMap<>(pa.getExpenseStatsMap()) : new LinkedHashMap<>();
-        this.incomeSourceMap = pa.getIncomeSourceMap() != null ? new LinkedHashMap<>(pa.getIncomeSourceMap()) : new LinkedHashMap<>();
         this.expenseMap = pa.getExpenseMap() != null ? new LinkedHashMap<>(pa.getExpenseMap()) : new LinkedHashMap<>();
         this.anomalyTypeCountMap = pa.getAnomalyTypeCountMap() != null ? new LinkedHashMap<>(pa.getAnomalyTypeCountMap()) : new LinkedHashMap<>();
         this.riskAssessment = pa.getRiskAssessment();

@@ -113,6 +113,7 @@ public class DataPreprocessingPipeline {
                 .time(time)
                 .summary(summary)
                 .remark(get(row, cols.remarkIndex))
+                .merchant(get(row, cols.merchantIndex))
                 .tradeType(tradeType)
                 .cashFlag(get(row, cols.cashFlagIndex))
                 .tradeBranch(get(row, cols.tradeBranchIndex))

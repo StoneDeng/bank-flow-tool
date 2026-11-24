@@ -400,6 +400,15 @@ public class FullAnalysisTask {
                 pa.setFundPaths(ffResult.getFundPaths());
                 pa.setRelationshipResult(relResult.getExportData());
                 pa.setRelationships(relResult.getRelationships());
+                // 交易类型统计：大类汇总 + 对手方性质在分析层算好，界面只读（家庭往来并入资金往来大类）；
+                // 同时逐笔归年/归月，收支缺口新口径（消费类 / 金融理财）直接取这份结果。
+                // 传入本人互转结果，把「对划 / 同名本人划转」与「空对手方」区分开：前者明示剔除，后者落对手方缺失
+                List<TransactionRecord> personAll = personAllRecords.get(person);
+                InternalTransferAnalyzer.Result ownTransfers =
+                        InternalTransferAnalyzer.analyze(person, personAll);
+                pa.setCategorySummary(com.bankflow.analysis.TransactionCategoryAnalyzer.analyze(
+                        relResult.getRelationships(), collectFamilyCounterparties(person, resultStore),
+                        personAll, person, ownTransfers));
 
                 List<List<String>> personAnomalyExport = anomalyResult.getExportData();
                 List<AnomalyTransaction> personAnomalyTxns = anomalyResult.getAnomalyTransactions();
@@ -412,6 +421,8 @@ public class FullAnalysisTask {
 
                 // 设置到store以便StatisticsCalculator使用
                 resultStore.setAnomalyResult(personAnomalyExport);
+                // 分类结果必须先于收支缺口落库：缺口新口径直接读 store 的 categorySummary
+                resultStore.setCategorySummary(pa.getCategorySummary());
                 // 拆分等异常的分组明细必须先于评分写入，否则评分只能拿到组数、拿不到组内笔数
                 resultStore.setAnomalyTransactions(new ArrayList<>(personAnomalyTxns));
                 resultStore.setFundPaths(ffResult.getFundPaths());
@@ -452,7 +463,6 @@ public class FullAnalysisTask {
                 pa.setCircularPathCount(resultStore.getCircularPathCount());
                 pa.setIncomeStatsMap(new LinkedHashMap<>(resultStore.getIncomeStatsMap()));
                 pa.setExpenseStatsMap(new LinkedHashMap<>(resultStore.getExpenseStatsMap()));
-                pa.setIncomeSourceMap(new LinkedHashMap<>(resultStore.getIncomeSourceMap()));
                 pa.setExpenseMap(new LinkedHashMap<>(resultStore.getExpenseMap()));
                 pa.setAccountProfileDataList(resultStore.getAccountProfileDataList());
                 pa.setFundPaths(ffResult.getFundPaths() != null ? new ArrayList<>(ffResult.getFundPaths()) : new ArrayList<>());
@@ -482,6 +492,25 @@ public class FullAnalysisTask {
 
         resultStore.setPersonAnalysisMap(personMap);
         view.appendLog("所有人员分析完成，共 " + personMap.size() + " 人\n");
+    }
+
+    /**
+     * 取某个人的家庭成员对手方姓名（作为「家庭往来」子类的归类依据，优先于其他子类判定）。
+     * 多源关系在全局分析阶段已写入 store，此处只读，不额外扫流水。
+     */
+    private java.util.Set<String> collectFamilyCounterparties(String person, AnalysisResultStore resultStore) {
+        java.util.Set<String> names = new java.util.LinkedHashSet<>();
+        String target = person == null ? "" : person.trim();
+        java.util.List<com.bankflow.model.RelationshipInfo> rels = resultStore.getMultiSourceRelationships();
+        if (rels == null) return names;
+        for (com.bankflow.model.RelationshipInfo rel : rels) {
+            if (rel == null || !"家庭关系".equals(rel.getRelationshipType())) continue;
+            String from = rel.getFromPerson() == null ? "" : rel.getFromPerson().trim();
+            if (!target.equals(from)) continue;
+            String to = rel.getToPerson() == null ? "" : rel.getToPerson().trim();
+            if (!to.isEmpty()) names.add(to);
+        }
+        return names;
     }
 
     /** 人员并行分析任务的结果容器 */

@@ -1,7 +1,9 @@
 package com.bankflow.ui.visualization;
 
 import com.bankflow.analysis.RelationshipAnalyzer.Relationship;
+import com.bankflow.analysis.TransactionCategoryAnalyzer;
 import com.bankflow.ui.UIConstants;
+import com.bankflow.ui.theme.Colors;
 import com.bankflow.ui.theme.RoundedLineBorder;
 
 import javax.swing.*;
@@ -12,46 +14,69 @@ import java.awt.*;
 import java.awt.event.MouseAdapter;
 import java.awt.event.MouseEvent;
 import java.math.BigDecimal;
+import java.time.LocalDateTime;
 import java.time.format.DateTimeFormatter;
 import java.util.*;
 import java.util.List;
-import java.util.function.BiConsumer;
 
 import static com.bankflow.ui.visualization.TabUIHelper.*;
 
 /**
  * 关联账号分析面板
- * 职责：关联人交易统计展示、筛选、详情弹窗
+ * 职责：大类卡片 / 对手方概览 / 子类胶囊 / 关联人明细展示、筛选、详情弹窗。
+ * <p>
+ * 所有聚合数字（大类金额、占比、笔数、对手方个数、对手方性质、未计入项）
+ * 均由分析层计算并写入 AnalysisResultStore，本面板只读展示，不重扫流水。
  */
 public class RelationshipAnalysisPanel extends JPanel {
 
-    /** 8 种交易类型与对应卡片主题色（顺序即卡片展示顺序） */
-    private static final String[] REL_TYPES = {"工资收入", "金融理财", "贷款还款", "生活缴费", "日常消费", "医疗教育", "第三方支付", "其他交易"};
-    private static final Color[] REL_TYPE_COLORS = {
-            SUCCESS_COLOR, UIConstants.TAG_PURPLE_FG, WARNING_COLOR, INFO_COLOR,
-            UIConstants.RELATION_ORANGE, UIConstants.RELATION_PINK, UIConstants.RELATION_TEAL, TEXT_SECONDARY};
+    /** 六个大类与对应卡片主题色（顺序即卡片展示顺序，映射关系由分析层给出） */
+    private static final String[] MAJOR_TYPES = TransactionCategoryAnalyzer.MAJOR_ORDER;
+    private static final Color[] MAJOR_COLORS = {
+            SUCCESS_COLOR, INFO_COLOR, UIConstants.RELATION_ORANGE,
+            UIConstants.RELATION_TEAL, TEXT_SECONDARY, WARNING_COLOR};
 
-    /** KPI 卡点击筛选：null = 全部，否则为 REL_TYPES 之一 */
-    private String typeFilter;
-    private final Map<String, JPanel> typeCardPanels = new LinkedHashMap<>();
-    private final Map<String, Color> typeCardColors = new LinkedHashMap<>();
+    /** 大类卡点击筛选：null = 全部 */
+    private String majorFilter;
+    /** 子类胶囊筛选：null = 当前大类下的全部子类 */
+    private String subTypeFilter;
+    /** 分析层算好的大类口径，界面只读 */
+    private TransactionCategoryAnalyzer.Summary categorySummary;
 
-    private JPanel relationshipStatsPanel;
+    private final Map<String, JPanel> majorCardPanels = new LinkedHashMap<>();
+    private final Map<String, Color> majorCardColors = new LinkedHashMap<>();
+
+    private JPanel majorCardsPanel;
+    private JLabel counterpartyMainLabel;
+    private JLabel counterpartyWarnLabel;
+    private JPanel subChipPanel;
+
     private JCheckBox[] suspicionLevelCheckBoxes;
     private JTable relationshipTable;
     private DefaultTableModel relationshipTableModel;
     private List<Relationship> currentRelationships;
+    /** 与表格模型行一一对应的亲密标记，渲染器按模型行索引读取 */
+    private final List<Boolean> rowIntimate = new ArrayList<>();
+    /** 与表格模型行一一对应的对手方比对键（分类层 nameKey），子类视图下可能是分类有、关系列表没有的对手方 */
+    private final List<String> rowPartyKeys = new ArrayList<>();
+    /** 与表格模型行一一对应的关联档案，关系列表没有该对手方时为 null */
+    private final List<Relationship> rowRelationships = new ArrayList<>();
     private String currentRelationshipTargetPerson;
     private Map<String, String> familyMemberMap = new LinkedHashMap<>();
-    /** 双击穿透回调：(目标人员, 对手方姓名) → 打开汇总流水并按双方筛选 */
-    private BiConsumer<String, String> penetrateCallback;
+    /** 双击穿透回调：(目标人员, 对手方姓名, 原始明细行号集合) → 打开汇总流水并按记录定位 */
+    @FunctionalInterface
+    public interface PenetrateCallback {
+        void accept(String targetPerson, String counterparty, List<Integer> sourceRowIndexes);
+    }
+
+    private PenetrateCallback penetrateCallback;
 
     public RelationshipAnalysisPanel() {
         setLayout(new BorderLayout());
         add(createRelationshipAnalysisPanel(), BorderLayout.CENTER);
     }
 
-    public void setPenetrateCallback(BiConsumer<String, String> callback) {
+    public void setPenetrateCallback(PenetrateCallback callback) {
         this.penetrateCallback = callback;
     }
 
@@ -59,10 +84,19 @@ public class RelationshipAnalysisPanel extends JPanel {
         this.familyMemberMap = (map != null) ? new LinkedHashMap<>(map) : new LinkedHashMap<>();
     }
 
-    public void update(List<Relationship> relationships, String targetPerson) {
+    /**
+     * @param summary 分析层算好的大类口径（六张卡 + 对手方性质 + 未计入项），可为 null
+     */
+    public void update(List<Relationship> relationships, String targetPerson,
+                       TransactionCategoryAnalyzer.Summary summary) {
         this.currentRelationships = relationships;
         this.currentRelationshipTargetPerson = targetPerson;
-        updateRelationshipStats(relationships);
+        this.categorySummary = summary;
+        this.majorFilter = null;
+        this.subTypeFilter = null;
+        refreshMajorCards();
+        refreshCounterpartyOverview();
+        refreshSubChips();
         populateRelationshipTable();
         setupRelationshipTableSorting();
     }
@@ -70,11 +104,17 @@ public class RelationshipAnalysisPanel extends JPanel {
     public void clearAll() {
         currentRelationships = null;
         currentRelationshipTargetPerson = null;
-        typeFilter = null;
-        typeCardPanels.clear();
-        typeCardColors.clear();
+        categorySummary = null;
+        majorFilter = null;
+        subTypeFilter = null;
+        majorCardPanels.clear();
+        majorCardColors.clear();
+        rowIntimate.clear();
         if (relationshipTableModel != null) relationshipTableModel.setRowCount(0);
-        if (relationshipStatsPanel != null) { relationshipStatsPanel.removeAll(); relationshipStatsPanel.revalidate(); relationshipStatsPanel.repaint(); }
+        if (majorCardsPanel != null) { majorCardsPanel.removeAll(); majorCardsPanel.revalidate(); majorCardsPanel.repaint(); }
+        if (subChipPanel != null) { subChipPanel.removeAll(); subChipPanel.revalidate(); subChipPanel.repaint(); }
+        if (counterpartyMainLabel != null) counterpartyMainLabel.setText(" ");
+        if (counterpartyWarnLabel != null) counterpartyWarnLabel.setText(" ");
     }
 
     private String getFamilyRelation(String name) {
@@ -86,18 +126,41 @@ public class RelationshipAnalysisPanel extends JPanel {
         return getFamilyRelation(name) != null;
     }
 
-    // ==================== 以下为原文搬出的代码 ====================
+    // ==================== 页面骨架 ====================
 
     private JPanel createRelationshipAnalysisPanel() {
         JPanel panel = createPagePanel();
 
-        relationshipStatsPanel = createStatCardsPanel(8);
-        panel.add(relationshipStatsPanel, BorderLayout.NORTH);
+        // 第一行：六个大类卡片排成一排（规格与异常交易检测页 KPI 卡一致）
+        majorCardsPanel = createStatCardsPanel(MAJOR_TYPES.length);
+        panel.add(majorCardsPanel, BorderLayout.NORTH);
 
         JPanel centerPanel = new JPanel(new BorderLayout(0, UIConstants.SPACING_SM));
         centerPanel.setOpaque(false);
 
-        // 可疑度筛选（交易类型筛选已改为顶部 KPI 卡片点击）
+        // 子类胶囊 / 概览条 / 可疑度筛选各占一行：概览条跟随层级，放在胶囊下方
+        JPanel header = new JPanel(new GridBagLayout());
+        header.setOpaque(false);
+        GridBagConstraints headerGbc = new GridBagConstraints();
+        headerGbc.gridx = 0;
+        headerGbc.weightx = 1;
+        headerGbc.fill = GridBagConstraints.HORIZONTAL;
+        headerGbc.insets = new Insets(0, 0, UIConstants.SPACING_SM, 0);
+
+        // 子类胶囊独占一行，左对齐
+        subChipPanel = new JPanel(new FlowLayout(FlowLayout.LEFT, 6, 0));
+        subChipPanel.setOpaque(false);
+        JPanel subChipRow = new JPanel(new BorderLayout(0, 0));
+        subChipRow.setOpaque(false);
+        subChipRow.add(subChipPanel, BorderLayout.WEST);
+        headerGbc.gridy = 0;
+        header.add(subChipRow, headerGbc);
+
+        // 对手方概览：随选中大类/子类动态变化，置于胶囊下方
+        headerGbc.gridy = 1;
+        header.add(createCounterpartyOverviewBar(), headerGbc);
+
+        // 可疑度筛选独占一行，与异常交易检测页的筛选条同一套 createFilterGroup 样式
         JPanel suspicionFilter = createFilterGroup("可疑度筛选",
                 new FlowLayout(FlowLayout.LEFT, 12, 0));
         JPanel suspicionContent = (JPanel) suspicionFilter.getClientProperty("filterContent");
@@ -118,22 +181,26 @@ public class RelationshipAnalysisPanel extends JPanel {
         deselAll.setFont(SMALL_FONT);
         deselAll.addActionListener(e -> resetRelationshipFilter());
         suspicionContent.add(deselAll);
-        centerPanel.add(suspicionFilter, BorderLayout.NORTH);
+        headerGbc.gridy = 2;
+        headerGbc.insets = new Insets(0, 0, 0, 0);
+        header.add(suspicionFilter, headerGbc);
 
-        // 表格
-        String[] cols = {"对手方姓名", "交易类型", "交易笔数", "交易金额", "净流入", "可疑度", "时间范围", "亲密标记"};
+        centerPanel.add(header, BorderLayout.NORTH);
+
+        // 明细表：八列（亲密标记改为整行样式，不再单独成列）
+        String[] cols = {"对手方姓名", "交易类型", "交易笔数", "转入", "转出", "净流入", "可疑度", "时间范围"};
         relationshipTableModel = new DefaultTableModel(cols, 0) { @Override public boolean isCellEditable(int r, int c) { return false; } };
         relationshipTable = new JTable(relationshipTableModel);
         relationshipTable.setAutoResizeMode(JTable.AUTO_RESIZE_ALL_COLUMNS);
         styleDataTable(relationshipTable);
-        relationshipTable.getColumnModel().getColumn(0).setPreferredWidth(100);
+        relationshipTable.getColumnModel().getColumn(0).setPreferredWidth(190);
         relationshipTable.getColumnModel().getColumn(1).setPreferredWidth(100);
         relationshipTable.getColumnModel().getColumn(2).setPreferredWidth(70);
-        relationshipTable.getColumnModel().getColumn(3).setPreferredWidth(100);
-        relationshipTable.getColumnModel().getColumn(4).setPreferredWidth(100);
-        relationshipTable.getColumnModel().getColumn(5).setPreferredWidth(60);
-        relationshipTable.getColumnModel().getColumn(6).setPreferredWidth(170);
-        relationshipTable.getColumnModel().getColumn(7).setPreferredWidth(90);
+        relationshipTable.getColumnModel().getColumn(3).setPreferredWidth(105);
+        relationshipTable.getColumnModel().getColumn(4).setPreferredWidth(105);
+        relationshipTable.getColumnModel().getColumn(5).setPreferredWidth(105);
+        relationshipTable.getColumnModel().getColumn(6).setPreferredWidth(65);
+        relationshipTable.getColumnModel().getColumn(7).setPreferredWidth(170);
 
         relationshipTable.addMouseListener(new java.awt.event.MouseAdapter() {
             public void mouseClicked(java.awt.event.MouseEvent e) {
@@ -141,11 +208,13 @@ public class RelationshipAnalysisPanel extends JPanel {
                     int row = relationshipTable.getSelectedRow();
                     if (row < 0) return;
                     int modelRow = relationshipTable.convertRowIndexToModel(row);
-                    List<Relationship> filtered = filterRelationshipData();
-                    if (modelRow < 0 || modelRow >= filtered.size()) return;
-                    Relationship rel = filtered.get(modelRow);
-                    if (penetrateCallback != null && rel.getName() != null && !rel.getName().isEmpty()) {
-                        penetrateCallback.accept(currentRelationshipTargetPerson, rel.getName());
+                    if (modelRow < 0 || modelRow >= rowPartyKeys.size()) return;
+                    String partyKey = rowPartyKeys.get(modelRow);
+                    Object shownName = relationshipTableModel.getValueAt(modelRow, 0);
+                    List<Integer> sourceRows = collectSourceRows(partyKey);
+                    if (penetrateCallback != null && (!sourceRows.isEmpty() || !partyKey.isEmpty())) {
+                        penetrateCallback.accept(currentRelationshipTargetPerson,
+                                shownName == null ? partyKey : shownName.toString(), sourceRows);
                     }
                 }
             }
@@ -166,19 +235,56 @@ public class RelationshipAnalysisPanel extends JPanel {
 
         // 渲染器只初始化一次（性能：避免每次 populate 都新建匿名类）
         relationshipTable.setDefaultRenderer(Object.class, new DefaultTableCellRenderer() {
+            /** 当前渲染的单元格是否是需要绘制 ♥ 的姓名格 */
+            private boolean intimateCell;
+
             @Override public Component getTableCellRendererComponent(JTable table, Object value, boolean isSelected, boolean hasFocus, int row, int column) {
                 super.getTableCellRendererComponent(table, value, isSelected, hasFocus, row, column);
-                String susp = (String) table.getValueAt(row, 5);
-                TabUIHelper.applyRiskRowStyle(this, susp, isSelected);
-                // 亲密标记行：粉红底（在纯白底之上额外覆盖）
-                if (!isSelected) {
-                    String im = (String) table.getValueAt(row, 7);
-                    if (im != null && !im.isEmpty()) setBackground(UIConstants.RELATION_MARK_BG);
+                int modelRow = table.convertRowIndexToModel(row);
+                boolean intimate = modelRow >= 0 && modelRow < rowIntimate.size()
+                        && Boolean.TRUE.equals(rowIntimate.get(modelRow));
+                intimateCell = intimate && column == 0;
+                String susp = String.valueOf(table.getValueAt(row, 6));
+                applyRiskRowStyle(this, susp, isSelected);
+                // 亲密行：整行浅粉底（选中时保留统一选中色，避免盖住选中态）
+                if (!isSelected && intimate) setBackground(UIConstants.RELATION_ROW_BG);
+                // 净流入列：负数红字、正数绿字
+                if (column == 5) {
+                    double nf = parseAmountString(String.valueOf(value));
+                    if (nf < 0) setForeground(DANGER_COLOR);
+                    else if (nf > 0) setForeground(SUCCESS_COLOR);
                 }
-                // 特定列覆盖
-                if (column == 4) { String nf = (String) value; if (nf != null && nf.contains("-")) setForeground(DANGER_COLOR); else if (nf != null && !"¥0".equals(nf)) setForeground(SUCCESS_COLOR); }
-                if (column == 7) { String m = (String) value; if (m != null && !m.isEmpty()) { setForeground(UIConstants.RELATION_PINK); setFont(UIConstants.TABLE_BOLD_FONT); } }
-                setBorder(BorderFactory.createEmptyBorder(5, 12, 5, 12)); return this;
+                // 亲密行：姓名左侧 2px 红条；♥ 用矢量图形绘制，避免字体缺字形显示成方块
+                if (intimateCell) {
+                    setText(value == null ? "" : value.toString());
+                    setBorder(BorderFactory.createCompoundBorder(
+                            BorderFactory.createMatteBorder(0, 2, 0, 0, DANGER_COLOR),
+                            BorderFactory.createEmptyBorder(5, 20, 5, 12)));
+                } else {
+                    setBorder(BorderFactory.createEmptyBorder(5, 12, 5, 12));
+                }
+                return this;
+            }
+
+            @Override protected void paintComponent(Graphics g) {
+                super.paintComponent(g);
+                if (!intimateCell) return;
+                Graphics2D g2 = (Graphics2D) g.create();
+                g2.setRenderingHint(RenderingHints.KEY_ANTIALIASING, RenderingHints.VALUE_ANTIALIAS_ON);
+                int size = 9;
+                int x = 9;
+                int y = (getHeight() - size) / 2;
+                java.awt.geom.Path2D.Double heart = new java.awt.geom.Path2D.Double();
+                double w = size, h = size;
+                heart.moveTo(w * 0.5, h * 0.96);
+                heart.curveTo(w * 0.06, h * 0.62, 0, h * 0.28, w * 0.19, h * 0.12);
+                heart.curveTo(w * 0.34, 0, w * 0.5, h * 0.06, w * 0.5, h * 0.26);
+                heart.curveTo(w * 0.5, h * 0.06, w * 0.66, 0, w * 0.81, h * 0.12);
+                heart.curveTo(w, h * 0.28, w * 0.94, h * 0.62, w * 0.5, h * 0.96);
+                heart.closePath();
+                g2.setColor(DANGER_COLOR);
+                g2.fill(java.awt.geom.AffineTransform.getTranslateInstance(x, y).createTransformedShape(heart));
+                g2.dispose();
             }
         });
 
@@ -188,139 +294,489 @@ public class RelationshipAnalysisPanel extends JPanel {
         return panel;
     }
 
-    /**
-     * 刷新 KPI 卡片：8 种交易类型，值为该类型关联人的交易金额合计。
-     * 金额与人数都在这同一次遍历中数出，与下方明细共用一份数据，口径天然一致。
-     * 家庭成员行显示为「家庭往来」，不计入任何类型卡（与点击卡片后明细隐藏家庭行一致）。
-     */
-    private void updateRelationshipStats(List<Relationship> relationships) {
-        typeFilter = null;
-        typeCardPanels.clear();
-        typeCardColors.clear();
-        relationshipStatsPanel.removeAll();
+    // ==================== 六张大类卡 ====================
 
-        Map<String, BigDecimal> typeAmounts = new LinkedHashMap<>();
-        Map<String, Integer> typeCounts = new LinkedHashMap<>();
-        if (relationships != null) {
-            for (Relationship r : relationships) {
-                if (isFamilyMember(r.getName())) continue; // 家庭往来单列，不进类型卡
-                String type = displayTypeOf(r);
-                typeAmounts.merge(type, r.getTotalAmount() != null ? r.getTotalAmount() : BigDecimal.ZERO, BigDecimal::add);
-                typeCounts.merge(type, 1, Integer::sum);
-            }
+    private void refreshMajorCards() {
+        majorCardsPanel.removeAll();
+        majorCardPanels.clear();
+        majorCardColors.clear();
+        for (int i = 0; i < MAJOR_TYPES.length; i++) {
+            String major = MAJOR_TYPES[i];
+            Color color = MAJOR_COLORS[i % MAJOR_COLORS.length];
+            TransactionCategoryAnalyzer.MajorStat stat = categorySummary != null ? categorySummary.get(major) : null;
+            JPanel card = buildMajorCard(major, stat, color);
+            majorCardsPanel.add(card);
+            majorCardPanels.put(major, card);
+            majorCardColors.put(major, color);
         }
-        for (int i = 0; i < REL_TYPES.length; i++) {
-            String type = REL_TYPES[i];
-            BigDecimal amount = typeAmounts.getOrDefault(type, BigDecimal.ZERO);
-            int count = typeCounts.getOrDefault(type, 0);
-            relationshipStatsPanel.add(buildTypeCard(type, formatAmount(amount), REL_TYPE_COLORS[i],
-                    count + " 人 · 点击仅看此类"));
-        }
-        relationshipStatsPanel.revalidate(); relationshipStatsPanel.repaint();
+        majorCardsPanel.revalidate();
+        majorCardsPanel.repaint();
     }
 
-    /** 创建可点击的类型卡：点击 = 单选过滤该类型明细，再点同一张取消 */
-    private JPanel buildTypeCard(String type, String value, Color color, String tooltip) {
-        JPanel card = createAnomalyStatCard(type, value, color);
-        card.setToolTipText(tooltip);
-        styleStatCard(card, type.equals(typeFilter), color);
-        card.addMouseListener(new MouseAdapter() {
+    /** 大类卡：与异常交易检测页 KPI 卡同一套规格（标题 + 主数字 + 口径副标题），点击筛选 */
+    private JPanel buildMajorCard(String major, TransactionCategoryAnalyzer.MajorStat stat, Color color) {
+        BigDecimal income = stat != null ? stat.income : BigDecimal.ZERO;
+        BigDecimal expense = stat != null ? stat.expense : BigDecimal.ZERO;
+        BigDecimal net = stat != null ? stat.net : BigDecimal.ZERO;
+        BigDecimal percent = stat != null ? stat.percent : BigDecimal.ZERO;
+        int txns = stat != null ? stat.transactionCount : 0;
+        int parties = stat != null ? stat.counterpartyCount : 0;
+
+        // 复用异常交易检测页的 KPI 卡：标题 CAPTION_FONT / 数值 PAGE_TITLE_FONT / 左侧 3px 竖条
+        JPanel card = createAnomalyStatCard(major, formatNetAmount(net),
+                net.signum() < 0 ? DANGER_COLOR : color);
+        card.setToolTipText(String.format("点击只看「%s」，再次点击取消；占比 %.1f%%，转入 %s / 转出 %s · %,d 笔 · %,d 个对手方",
+                major, percent.doubleValue(), formatAmount(income), formatAmount(expense), txns, parties));
+        styleMajorCard(card, major.equals(majorFilter), color);
+        MouseAdapter clickHandler = new MouseAdapter() {
             @Override public void mouseClicked(MouseEvent e) {
-                applyTypeFilter(type.equals(typeFilter) ? null : type);
+                applyMajorFilter(major);
             }
-        });
-        typeCardPanels.put(type, card);
-        typeCardColors.put(type, color);
+        };
+        bindClickRecursively(card, clickHandler);
         return card;
     }
 
-    /** 切换类型过滤：仅更新卡片描边与明细，不重新统计数值 */
-    private void applyTypeFilter(String type) {
-        typeFilter = type;
-        for (Map.Entry<String, JPanel> entry : typeCardPanels.entrySet()) {
-            styleStatCard(entry.getValue(), entry.getKey().equals(type), typeCardColors.get(entry.getKey()));
+    /** 鼠标事件只投递给命中的最深层组件，卡片内的标签也要绑定同一响应，整卡才真正可点 */
+    private static void bindClickRecursively(Component component, MouseAdapter listener) {
+        component.addMouseListener(listener);
+        component.setCursor(Cursor.getPredefinedCursor(Cursor.HAND_CURSOR));
+        if (component instanceof Container) {
+            for (Component child : ((Container) component).getComponents()) {
+                bindClickRecursively(child, listener);
+            }
         }
-        populateRelationshipTable();
     }
 
-    /** 卡片可点击化：手型光标 + 激活态主题色描边（与异常交易检测 KPI 卡一致） */
-    private void styleStatCard(JPanel card, boolean active, Color color) {
+    /** 大类卡状态：可点击 + 激活态主题色描边（内边距与异常页 KPI 卡一致：上下 6px、左右 16px） */
+    private void styleMajorCard(JPanel card, boolean active, Color color) {
         card.setCursor(Cursor.getPredefinedCursor(Cursor.HAND_CURSOR));
+        card.setBackground(UIConstants.CARD_BG);
         javax.swing.border.Border inner = BorderFactory.createCompoundBorder(
                 BorderFactory.createMatteBorder(0, 3, 0, 0, color),
                 BorderFactory.createEmptyBorder(6, UIConstants.SPACING_MD, 6, UIConstants.SPACING_MD));
         Color outline = active ? color : BORDER_LIGHT;
         card.setBorder(BorderFactory.createCompoundBorder(new RoundedLineBorder(outline, UIConstants.RADIUS_MD), inner));
+        card.repaint();
     }
 
-    /** 关联人的展示类型：空类型归「其他交易」，与筛选/统计共用同一口径 */
-    private static String displayTypeOf(Relationship r) {
-        String rt = r.getRelationshipType();
-        return (rt != null && !rt.isEmpty()) ? rt : "其他交易";
+    /** 切换大类筛选：子类胶囊随之重建，明细只做过滤不重新统计 */
+    private void applyMajorFilter(String major) {
+        majorFilter = major.equals(majorFilter) ? null : major;
+        subTypeFilter = null;
+        for (Map.Entry<String, JPanel> entry : majorCardPanels.entrySet()) {
+            styleMajorCard(entry.getValue(), entry.getKey().equals(majorFilter), majorCardColors.get(entry.getKey()));
+        }
+        refreshSubChips();
+        refreshCounterpartyOverview();
+        populateRelationshipTable();
+    }
+
+    // ==================== 对手方概览条 ====================
+
+    private JPanel createCounterpartyOverviewBar() {
+        JPanel bar = new JPanel(new BorderLayout(16, 0));
+        bar.setOpaque(true);
+        bar.setBackground(UIConstants.SECTION_BG);
+        bar.setBorder(BorderFactory.createCompoundBorder(
+                new RoundedLineBorder(UIConstants.BORDER_LIGHT, UIConstants.RADIUS_SM),
+                BorderFactory.createEmptyBorder(6, 10, 6, 10)));
+
+        counterpartyMainLabel = new JLabel(" ");
+        counterpartyMainLabel.setFont(LABEL_FONT);
+        counterpartyMainLabel.setForeground(UIConstants.TEXT_PRIMARY);
+
+        counterpartyWarnLabel = new JLabel(" ");
+        counterpartyWarnLabel.setFont(SMALL_FONT);
+        counterpartyWarnLabel.setForeground(UIConstants.WARNING_COLOR);
+
+        JPanel warnWrap = new JPanel(new FlowLayout(FlowLayout.RIGHT, 0, 0));
+        warnWrap.setOpaque(false);
+        warnWrap.add(counterpartyWarnLabel);
+
+        bar.add(counterpartyMainLabel, BorderLayout.WEST);
+        bar.add(warnWrap, BorderLayout.EAST);
+        return bar;
+    }
+
+    /** 概览数字全部取自分析层 Summary，界面不重算；范围标签随选中大类/子类变化 */
+    private void refreshCounterpartyOverview() {
+        if (counterpartyMainLabel == null || counterpartyWarnLabel == null) return;
+        if (categorySummary == null) {
+            counterpartyMainLabel.setText("对手方 —");
+            counterpartyWarnLabel.setText(" ");
+            return;
+        }
+        // 子类层：范围标签 + 该子类对手方性质 + 笔数 + 转入/转出规模
+        if (subTypeFilter != null) {
+            TransactionCategoryAnalyzer.SubStat st = findSubStat(subTypeFilter);
+            if (st != null) {
+                counterpartyMainLabel.setText(buildScopeOverview(st.subType,
+                        st.counterpartyCount, st.naturalCount, st.orgCount,
+                        st.channelCount, st.missingCount, st.transactionCount,
+                        st.income, st.expense));
+                counterpartyWarnLabel.setText("");
+                return;
+            }
+        }
+        // 大类层
+        if (majorFilter != null) {
+            TransactionCategoryAnalyzer.MajorStat st = categorySummary.get(majorFilter);
+            if (st != null) {
+                counterpartyMainLabel.setText(buildScopeOverview(st.major,
+                        st.counterpartyCount, st.naturalCount, st.orgCount,
+                        st.channelCount, st.missingCount, st.transactionCount,
+                        st.income, st.expense));
+                counterpartyWarnLabel.setText("");
+                return;
+            }
+        }
+        // 未选层级：全量概览
+        counterpartyMainLabel.setText("<html><b>全部</b> · 对手方 <b>" + fmtInt(categorySummary.counterpartyTotal)
+                + "</b> · 自然人 <b>" + fmtInt(categorySummary.naturalCount) + "</b>"
+                + " · 机构 <b>" + fmtInt(categorySummary.orgCount) + "</b>"
+                + " · 通道 <b>" + fmtInt(categorySummary.channelCount) + "</b>"
+                + " · 缺失 <b>" + fmtInt(categorySummary.missingCount) + "</b></html>");
+
+        if (categorySummary.excludedOutflow.signum() <= 0
+                && categorySummary.excludedInflow.signum() <= 0) {
+            counterpartyWarnLabel.setText("");
+            counterpartyWarnLabel.setToolTipText(null);
+        } else {
+            BigDecimal total = categorySummary.excludedOutflow.add(categorySummary.excludedInflow);
+            int count = categorySummary.excludedOutflowCount + categorySummary.excludedInflowCount;
+            counterpartyWarnLabel.setForeground(UIConstants.TEXT_SECONDARY);
+            counterpartyWarnLabel.setText("<html>另有 <b>" + formatAmount(total)
+                    + "</b> 为本人账户互转，未计入分类</html>");
+            counterpartyWarnLabel.setToolTipText("转出 " + formatAmount(categorySummary.excludedOutflow)
+                    + "（" + fmtInt(categorySummary.excludedOutflowCount) + " 笔）/ 转入 "
+                    + formatAmount(categorySummary.excludedInflow)
+                    + "（" + fmtInt(categorySummary.excludedInflowCount) + " 笔），共 "
+                    + fmtInt(count) + " 笔");
+        }
+    }
+
+    /** 某一层级（大类/子类）的概览文案，数字均来自落库的 MajorStat / SubStat */
+    private static String buildScopeOverview(String scope, int parties, int natural, int org,
+                                             int channel, int missing, int txns,
+                                             BigDecimal income, BigDecimal expense) {
+        return "<html><b>" + scope + "</b>"
+                + " · 对手方 <b>" + fmtInt(parties) + "</b>"
+                + " · 自然人 <b>" + fmtInt(natural) + "</b>"
+                + " · 机构 <b>" + fmtInt(org) + "</b>"
+                + " · 通道 <b>" + fmtInt(channel) + "</b>"
+                + " · 缺失 <b>" + fmtInt(missing) + "</b>"
+                + " · " + fmtInt(txns) + " 笔"
+                + " · 转入 <b>" + formatScaleAmount(income) + "</b>"
+                + " · 转出 <b>" + formatScaleAmount(expense) + "</b></html>";
+    }
+
+    /** 规模金额显示：沿用卡片格式，去掉货币符号，数字与单位之间留一个空格 */
+    private static String formatScaleAmount(BigDecimal amount) {
+        String s = formatAmount(amount);
+        if (s.startsWith("¥")) s = s.substring(1);
+        if (s.endsWith("万") || s.endsWith("亿")) {
+            return s.substring(0, s.length() - 1) + " " + s.charAt(s.length() - 1);
+        }
+        return s + " 元";
+    }
+
+    private TransactionCategoryAnalyzer.SubStat findSubStat(String sub) {
+        if (categorySummary == null || sub == null) return null;
+        for (TransactionCategoryAnalyzer.SubStat st : categorySummary.subs) {
+            if (sub.equals(st.subType)) return st;
+        }
+        return null;
+    }
+
+    // ==================== 子类胶囊 ====================
+
+    /** 只显示当前选中大类下的子类；未选大类时展示全部子类，便于直接按子类筛选 */
+    private void refreshSubChips() {
+        subChipPanel.removeAll();
+        for (String sub : subTypesForChips()) {
+            subChipPanel.add(buildSubChip(sub, sub.equals(subTypeFilter)));
+        }
+        subChipPanel.revalidate();
+        subChipPanel.repaint();
+    }
+
+    /** 子类胶囊优先按 store 里落库的 categorySummary 顺序生成，保证与卡片口径一致 */
+    private String[] subTypesForChips() {
+        if (categorySummary != null && !categorySummary.subs.isEmpty()) {
+            List<String> list = new ArrayList<>();
+            for (TransactionCategoryAnalyzer.SubStat st : categorySummary.subs) {
+                if (majorFilter == null || majorFilter.equals(st.major)) list.add(st.subType);
+            }
+            if (!list.isEmpty()) return list.toArray(new String[0]);
+        }
+        return majorFilter != null
+                ? TransactionCategoryAnalyzer.subTypesOf(majorFilter)
+                : allSubTypes();
+    }
+
+    private static String[] allSubTypes() {
+        List<String> all = new ArrayList<>();
+        for (String major : MAJOR_TYPES) all.addAll(Arrays.asList(TransactionCategoryAnalyzer.subTypesOf(major)));
+        return all.toArray(new String[0]);
+    }
+
+    private JLabel buildSubChip(String text, boolean active) {
+        JLabel chip = new JLabel(text);
+        chip.setFont(SMALL_FONT.deriveFont(active ? Font.BOLD : Font.PLAIN));
+        chip.setOpaque(true);
+        chip.setBackground(active ? CHIP_ACTIVE_BG : UIConstants.CARD_BG);
+        chip.setForeground(active ? Color.WHITE : UIConstants.TEXT_SECONDARY);
+        chip.setBorder(BorderFactory.createCompoundBorder(
+                new RoundedLineBorder(active ? CHIP_ACTIVE_BG : UIConstants.BORDER_LIGHT, UIConstants.RADIUS_SM),
+                BorderFactory.createEmptyBorder(3, 10, 3, 10)));
+        chip.setCursor(Cursor.getPredefinedCursor(Cursor.HAND_CURSOR));
+        chip.setToolTipText("点击只看「" + text + "」，再次点击取消");
+        chip.addMouseListener(new MouseAdapter() {
+            @Override public void mouseClicked(MouseEvent e) {
+                applySubTypeFilter(text);
+            }
+        });
+        return chip;
+    }
+
+    private static final Color CHIP_ACTIVE_BG = new Color(0x2F, 0x34, 0x38);
+
+    private void applySubTypeFilter(String sub) {
+        subTypeFilter = sub.equals(subTypeFilter) ? null : sub;
+        refreshSubChips();
+        refreshCounterpartyOverview();
+        populateRelationshipTable();
+    }
+
+    // ==================== 明细表 ====================
+
+    /**
+     * 收集该对手方在期间明细中的原始流水行号，供汇总流水按记录定位。
+     * 不依赖对手方文本匹配，名称被合并、改名或为空时也能落到明细。
+     */
+    private List<Integer> collectSourceRows(String counterparty) {
+        if (categorySummary == null || counterparty == null) return Collections.emptyList();
+        String key = nameKey(counterparty);
+        Set<Integer> rows = new TreeSet<>();
+        for (TransactionCategoryAnalyzer.PeriodRecord pr : categorySummary.periodRecords) {
+            if (pr == null || pr.record == null || pr.record.sourceRowIndex < 0) continue;
+            // 子类视图下只穿透当前子类的记录，保证明细与行上的切片数字一致
+            if (subTypeFilter != null && !subTypeFilter.equals(pr.sub)) continue;
+            if (key.equals(nameKey(pr.counterparty))) rows.add(pr.record.sourceRowIndex);
+        }
+        return new ArrayList<>(rows);
+    }
+
+    /** 姓名比对键：与分类层一致，去掉普通空格、全角空格与零宽字符 */
+    private static String nameKey(String name) {
+        return name == null ? "" : name.replaceAll("[\\s\\u3000\\u200B]", "");
+    }
+
+    /** 全选视图的「交易类型」：直接取分类结果里的主导子类，不再按名字重算 */
+    private String dominantSubOf(String name) {
+        if (categorySummary == null) return null;
+        TransactionCategoryAnalyzer.PartyStat party = categorySummary.party(name);
+        return party != null ? party.sub : null;
+    }
+
+    /** 交易类型展示：有分类结果读主导子类，无分类数据才按名字兜底 */
+    private String displaySubOf(Relationship rel) {
+        String dominant = dominantSubOf(rel.getName());
+        return dominant != null ? dominant : displayTypeOf(rel);
+    }
+
+    /** 关联人的展示类型：子类口径，与卡片统计、胶囊筛选共用同一个判定入口 */
+    private String displayTypeOf(Relationship r) {
+        // 家庭成员沿用 FamilyFlowClassifier 的认定结果，统一归「家庭往来」
+        if (isFamilyMember(r.getName())) return TransactionCategoryAnalyzer.SUB_FAMILY;
+        BigDecimal income = r.getIncomeAmount() != null ? r.getIncomeAmount() : BigDecimal.ZERO;
+        BigDecimal expense = r.getExpenseAmount() != null ? r.getExpenseAmount() : BigDecimal.ZERO;
+        BigDecimal net = income.subtract(expense);
+        return TransactionCategoryAnalyzer.subTypeOf(r.getName(), r.getRelationshipType(), net);
     }
 
     private void populateRelationshipTable() {
         relationshipTableModel.setRowCount(0);
-        if (currentRelationships == null || currentRelationships.isEmpty()) return;
-        List<Relationship> filtered = filterRelationshipData();
-        DateTimeFormatter monthFmt = DateTimeFormatter.ofPattern("yyyy-MM-dd");
-        // 先收集所有行数据到 List<Object[]>，最后一次性填充（性能：避免 N 次 fireTableRowsInserted）
+        rowIntimate.clear();
+        rowPartyKeys.clear();
+        rowRelationships.clear();
+        if (currentRelationships == null) currentRelationships = new ArrayList<>();
+        DateTimeFormatter dateFmt = DateTimeFormatter.ofPattern("yyyy-MM-dd");
+        Set<String> selLevels = selectedSuspicionLevels();
+        boolean fLevel = suspicionLevelCheckBoxes != null
+                && !selLevels.isEmpty() && selLevels.size() < suspicionLevelCheckBoxes.length;
+
         List<Object[]> rows = new ArrayList<>();
-        for (Relationship rel : filtered) {
-            String name = rel.getName() != null ? rel.getName() : "";
-            String displayType = displayTypeOf(rel);
-            String familyRel = getFamilyRelation(name);
-            boolean isFamily = familyRel != null;
-            if (isFamily) displayType = "家庭往来";
-            String suspLevel = rel.getSuspicionLevel() != null ? rel.getSuspicionLevel() : "低";
-            if (isFamily) suspLevel = "低";
-            String intimateMark = "";
-            if (rel.getIntimateTransactionCount() > 0) {
-                int ac = rel.getIntimateAmounts() != null ? rel.getIntimateAmounts().size() : 0;
-                int rc = rel.getIntimateRemarks() != null ? rel.getIntimateRemarks().size() : 0;
-                StringBuilder mk = new StringBuilder("\u2764");
-                if (ac > 0) mk.append(" 特殊金额").append(ac).append("笔");
-                if (rc > 0) mk.append(" 亲密备注").append(rc).append("笔");
-                intimateMark = mk.toString();
-            }
-            String timeRange = "";
-            if (rel.getFirstTransactionTime() != null && rel.getLastTransactionTime() != null) {
-                timeRange = rel.getFirstTransactionTime().format(monthFmt) + " ~ " + rel.getLastTransactionTime().format(monthFmt);
-            } else if (rel.getFirstTransactionTime() != null) {
-                timeRange = rel.getFirstTransactionTime().format(monthFmt) + " ~";
-            } else if (rel.getLastTransactionTime() != null) {
-                timeRange = "~ " + rel.getLastTransactionTime().format(monthFmt);
-            }
-            rows.add(new Object[]{
-                name, displayType,
-                rel.getTransactionCount(), formatAmount(rel.getTotalAmount()), formatAmount(rel.getNetFlow()),
-                suspLevel, timeRange, intimateMark
-            });
+        List<Boolean> intimateFlags = new ArrayList<>();
+        boolean subScoped = subTypeFilter != null;
+        Set<String> subParties = subScoped && categorySummary != null
+                ? categorySummary.partiesOfSub(subTypeFilter) : null;
+
+        if (subScoped && subParties != null && !subParties.isEmpty()) {
+            // 子类视图：行直接来自分类层的对手方切片。分类里有、关联分析列表里没有
+            // （或名字对不上）的对手方也要出行，不能靠关系全量名单兜底
+            fillSubScopedRows(subTypeFilter, dateFmt, fLevel, selLevels, rows, intimateFlags);
+        } else {
+            if (currentRelationships.isEmpty()) return;
+            fillRelationshipRows(dateFmt, rows, intimateFlags);
         }
         // 批量填充（只触发 1 次 fireTableDataChanged 事件）
         @SuppressWarnings({"unchecked", "rawtypes"})
         java.util.Vector dataVector = relationshipTableModel.getDataVector();
         dataVector.clear();
         for (Object[] row : rows) dataVector.add(new Vector(java.util.Arrays.asList(row)));
+        rowIntimate.addAll(intimateFlags);
         relationshipTableModel.fireTableDataChanged();
+    }
+
+    /** 全选/无分类数据时的行：沿用关系分析列表，金额取对手方全量 */
+    private void fillRelationshipRows(DateTimeFormatter dateFmt, List<Object[]> rows, List<Boolean> intimateFlags) {
+        List<Relationship> filtered = filterRelationshipData();
+        for (Relationship rel : filtered) {
+            String name = rel.getName() != null ? rel.getName() : "";
+            // 全选：读分类出来的主导子类；无分类数据时才退回按名字判定
+            String displayType = displaySubOf(rel);
+            boolean isFamily = isFamilyMember(name);
+            String suspLevel = rel.getSuspicionLevel() != null ? rel.getSuspicionLevel() : "低";
+            if (isFamily) suspLevel = "低";
+            // 亲密标记只对自然人对手方生效（家庭往来也算自然人）；
+            // 机构、账户类、银行内部户、支付通道、对手方缺失一律不标
+            boolean naturalParty = TransactionCategoryAnalyzer.NATURE_NATURAL.equals(
+                    TransactionCategoryAnalyzer.natureOfSub(displayType));
+            String timeRange = "";
+            if (rel.getFirstTransactionTime() != null && rel.getLastTransactionTime() != null) {
+                timeRange = rel.getFirstTransactionTime().format(dateFmt) + " ~ " + rel.getLastTransactionTime().format(dateFmt);
+            } else if (rel.getFirstTransactionTime() != null) {
+                timeRange = rel.getFirstTransactionTime().format(dateFmt) + " ~";
+            } else if (rel.getLastTransactionTime() != null) {
+                timeRange = "~ " + rel.getLastTransactionTime().format(dateFmt);
+            }
+            BigDecimal income = rel.getIncomeAmount() != null ? rel.getIncomeAmount() : BigDecimal.ZERO;
+            BigDecimal expense = rel.getExpenseAmount() != null ? rel.getExpenseAmount() : BigDecimal.ZERO;
+            rows.add(new Object[]{
+                name, displayType,
+                rel.getTransactionCount(), formatAmount(income), formatAmount(expense),
+                formatNetAmount(income.subtract(expense)),
+                suspLevel, timeRange
+            });
+            intimateFlags.add(naturalParty && rel.getIntimateTransactionCount() > 0);
+            rowPartyKeys.add(nameKey(name));
+            rowRelationships.add(rel);
+        }
+    }
+
+    /**
+     * 子类视图的行：直接遍历分类出口里该子类的对手方切片（PartyStat.subCells），
+     * 与胶囊的「对手方 N / 笔数 / 转入 / 转出」同一份数据；
+     * 关联分析列表里没有该对手方（如空对手方的现金存取）时仍出行，疑似级别按低处理。
+     */
+    private void fillSubScopedRows(String sub, DateTimeFormatter dateFmt, boolean fLevel, Set<String> selLevels,
+                                   List<Object[]> rows, List<Boolean> intimateFlags) {
+        Map<String, Relationship> relByKey = new HashMap<>();
+        for (Relationship r : currentRelationships) relByKey.putIfAbsent(nameKey(r.getName()), r);
+
+        // 该子类下每个对手方的首末交易时间，一次扫描取全
+        Map<String, LocalDateTime[]> ranges = new HashMap<>();
+        for (TransactionCategoryAnalyzer.PeriodRecord pr : categorySummary.periodRecords) {
+            if (pr == null || pr.record == null || pr.record.time == null) continue;
+            if (!sub.equals(pr.sub)) continue;
+            String k = nameKey(pr.counterparty);
+            LocalDateTime[] rg = ranges.get(k);
+            if (rg == null) {
+                ranges.put(k, new LocalDateTime[]{pr.record.time, pr.record.time});
+            } else {
+                if (pr.record.time.isBefore(rg[0])) rg[0] = pr.record.time;
+                if (pr.record.time.isAfter(rg[1])) rg[1] = pr.record.time;
+            }
+        }
+
+        List<Object[]> tmpRows = new ArrayList<>();
+        List<BigDecimal> sortKeys = new ArrayList<>();
+        List<Boolean> tmpIntimate = new ArrayList<>();
+        List<String> tmpKeys = new ArrayList<>();
+        List<Relationship> tmpRels = new ArrayList<>();
+        for (String key : categorySummary.partiesOfSub(sub)) {
+            TransactionCategoryAnalyzer.PartyStat party = categorySummary.party(key);
+            if (party == null) continue;
+            TransactionCategoryAnalyzer.CellStat cell = party.subCells.get(sub);
+            if (cell == null || cell.count == 0) continue;
+            Relationship rel = relByKey.get(key);
+            String name = party.displayName != null && !party.displayName.isEmpty()
+                    ? party.displayName
+                    : (key.isEmpty() ? TransactionCategoryAnalyzer.SUB_MISSING_PARTY : key);
+            boolean family = isFamilyMember(name);
+            String suspLevel = rel != null && rel.getSuspicionLevel() != null ? rel.getSuspicionLevel() : "低";
+            if (family) suspLevel = "低";
+            if (fLevel && !selLevels.contains(suspLevel)) continue;
+            String timeRange = "";
+            LocalDateTime[] rg = ranges.get(key);
+            if (rg != null) timeRange = rg[0].format(dateFmt) + " ~ " + rg[1].format(dateFmt);
+            BigDecimal income = cell.income != null ? cell.income : BigDecimal.ZERO;
+            BigDecimal expense = cell.expense != null ? cell.expense : BigDecimal.ZERO;
+            boolean naturalParty = TransactionCategoryAnalyzer.NATURE_NATURAL.equals(
+                    TransactionCategoryAnalyzer.natureOfSub(sub));
+            tmpRows.add(new Object[]{
+                name, sub, cell.count,
+                formatAmount(income), formatAmount(expense),
+                formatNetAmount(income.subtract(expense)),
+                suspLevel, timeRange
+            });
+            sortKeys.add(income.add(expense));
+            tmpIntimate.add(naturalParty && rel != null && rel.getIntimateTransactionCount() > 0);
+            tmpKeys.add(key);
+            tmpRels.add(rel);
+        }
+        // 与全选视图一致：按发生额从大到小
+        List<Integer> order = new ArrayList<>();
+        for (int i = 0; i < tmpRows.size(); i++) order.add(i);
+        order.sort((x, y) -> sortKeys.get(y).compareTo(sortKeys.get(x)));
+        for (int i : order) {
+            rows.add(tmpRows.get(i));
+            intimateFlags.add(tmpIntimate.get(i));
+            rowPartyKeys.add(tmpKeys.get(i));
+            rowRelationships.add(tmpRels.get(i));
+        }
+    }
+
+    private Set<String> selectedSuspicionLevels() {
+        Set<String> sel = new HashSet<>();
+        if (suspicionLevelCheckBoxes == null) return sel;
+        for (JCheckBox cb : suspicionLevelCheckBoxes) if (cb.isSelected()) sel.add(cb.getText());
+        return sel;
     }
 
     private List<Relationship> filterRelationshipData() {
         if (currentRelationships == null || currentRelationships.isEmpty()) return new ArrayList<>();
         Set<String> selLevels = new HashSet<>(); for (JCheckBox cb : suspicionLevelCheckBoxes) if (cb.isSelected()) selLevels.add(cb.getText());
         boolean fLevel = !selLevels.isEmpty() && selLevels.size() < suspicionLevelCheckBoxes.length;
-        if (typeFilter == null && !fLevel) return new ArrayList<>(currentRelationships);
+        boolean fMajor = majorFilter != null;
+        boolean fSub = subTypeFilter != null;
+        if (!fMajor && !fSub && !fLevel) return new ArrayList<>(currentRelationships);
+        // 大类/子类范围直接取分析层落库的对手方集合，明细行数与概览条的对手方数逐一对齐；
+        // 无逐笔流水（集合为空）时退回按展示类型过滤
+        Set<String> scopeParties = null;
+        if (categorySummary != null) {
+            if (fSub) scopeParties = categorySummary.partiesOfSub(subTypeFilter);
+            else if (fMajor) scopeParties = categorySummary.partiesOfMajor(majorFilter);
+            if (scopeParties != null && scopeParties.isEmpty()) scopeParties = null;
+        }
         List<Relationship> filtered = new ArrayList<>();
         for (Relationship r : currentRelationships) {
-            // 类型过滤（KPI 卡单选）：家庭成员显示为「家庭往来」，选中任一类型卡时随之隐藏
-            if (typeFilter != null && !isFamilyMember(r.getName())) {
-                if (!typeFilter.equals(displayTypeOf(r))) continue;
-            } else if (typeFilter != null) {
-                continue; // 家庭往来不属于 8 种类型卡
+            boolean family = isFamilyMember(r.getName());
+            String type = displayTypeOf(r);
+            // 家庭往来留在资金往来大类，不再单列跳过
+            // 缺失/内部户已归入「待核实」，筛选该类时要能看到
+            if (scopeParties != null) {
+                if (!scopeParties.contains(nameKey(r.getName()))) continue;
+            } else if (fMajor && !majorFilter.equals(TransactionCategoryAnalyzer.majorOf(type))) {
+                continue;
+            } else if (fSub && !subTypeFilter.equals(type)) {
+                continue;
             }
             if (fLevel) {
                 String rl = r.getSuspicionLevel();
-                if (isFamilyMember(r.getName())) rl = "低";
+                if (family) rl = "低";
                 if (rl == null) rl = "低";
                 if (!selLevels.contains(rl)) continue;
             }
@@ -339,52 +795,98 @@ public class RelationshipAnalysisPanel extends JPanel {
         if (suspicionLevelCheckBoxes != null) for (JCheckBox cb : suspicionLevelCheckBoxes) cb.setSelected(false);
     }
 
+    /** 无关联档案时的详情：只展示当前子类的对手方切片，数字与表格行一致 */
+    private void showSubSliceDetail(int rowIndex) {
+        Object name = relationshipTableModel.getValueAt(rowIndex, 0);
+        Object type = relationshipTableModel.getValueAt(rowIndex, 1);
+        Object count = relationshipTableModel.getValueAt(rowIndex, 2);
+        Object in = relationshipTableModel.getValueAt(rowIndex, 3);
+        Object out = relationshipTableModel.getValueAt(rowIndex, 4);
+        Object net = relationshipTableModel.getValueAt(rowIndex, 5);
+        Object range = relationshipTableModel.getValueAt(rowIndex, 7);
+        String html = "<html><body style='font-family:" + CHINESE_FONT.getName() + ";font-size:11px;padding:8px'>"
+                + "<div style='font-weight:bold;font-size:12px;margin-bottom:6px'>" + escapeHtml(String.valueOf(name)) + "</div>"
+                + "交易类型：" + escapeHtml(String.valueOf(type)) + "<br/>"
+                + "交易笔数：" + count + " 笔<br/>"
+                + "转入：" + in + "　转出：" + out + "<br/>"
+                + "净流入：" + net + "<br/>"
+                + "时间范围：" + escapeHtml(String.valueOf(range))
+                + "</body></html>";
+        JOptionPane.showMessageDialog(this, html, "对手方明细", JOptionPane.INFORMATION_MESSAGE);
+    }
+
     private void showRelationshipDetail(int rowIndex) {
-        if (currentRelationships == null || currentRelationships.isEmpty()) return;
-        List<Relationship> filtered = filterRelationshipData();
-        if (rowIndex < 0 || rowIndex >= filtered.size()) return;
-        Relationship rel = filtered.get(rowIndex);
+        if (rowIndex < 0 || rowIndex >= rowRelationships.size()) return;
+        Relationship rel = rowRelationships.get(rowIndex);
+        if (rel == null) {
+            // 分类里有、关联分析里没有独立档案的对手方（如空对手方的现金存取），只展示子类切片
+            showSubSliceDetail(rowIndex);
+            return;
+        }
         String familyRel = getFamilyRelation(rel.getName());
         StringBuilder html = new StringBuilder("<html><head><style>");
         html.append("body { font-family: '").append(CHINESE_FONT.getName()).append("'; font-size: 11px; padding: 8px; }");
-        html.append(".section { margin-top: 10px; margin-bottom: 3px; font-weight: bold; font-size: 12px; color: #333; border-bottom: 1px solid #ddd; padding-bottom: 3px; }");
-        html.append(".label { color: #666; } .value { color: #333; } .intimate { color: #e91e63; font-weight: bold; }");
-        html.append(".intimate-box { background: #fce4ec; border: 1px solid #f48fb1; border-radius: 6px; padding: 6px; margin: 6px 0; }");
-        html.append(".high { color: #d32f2f; font-weight: bold; } .medium { color: #f57c00; font-weight: bold; } .low { color: #388e3c; font-weight: bold; }");
-        html.append(".family-box { background: #e3f2fd; border: 1px solid #90caf9; border-radius: 6px; padding: 6px; margin: 6px 0; }");
-        html.append(".expert { background: #fff8e1; border: 1px solid #ffe082; border-radius: 6px; padding: 6px; margin-top: 6px; }");
+        html.append(".section { margin-top: 10px; margin-bottom: 3px; font-weight: bold; font-size: 12px; color: ")
+                .append(Colors.toHex(UIConstants.TEXT_PRIMARY)).append("; border-bottom: 1px solid ")
+                .append(Colors.toHex(UIConstants.BORDER_COLOR)).append("; padding-bottom: 3px; }");
+        html.append(".label { color: ").append(Colors.toHex(UIConstants.TEXT_SECONDARY))
+                .append("; } .value { color: ").append(Colors.toHex(UIConstants.TEXT_PRIMARY))
+                .append("; } .intimate { color: ").append(Colors.toHex(UIConstants.RELATION_PINK))
+                .append("; font-weight: bold; }");
+        html.append(".intimate-box { background: ").append(Colors.toHex(UIConstants.RELATION_PINK_BG))
+                .append("; border: 1px solid ").append(Colors.toHex(UIConstants.RELATION_PINK_BORDER))
+                .append("; border-radius: 6px; padding: 6px; margin: 6px 0; }");
+        html.append(".high { color: ").append(Colors.toHex(UIConstants.DANGER_COLOR))
+                .append("; font-weight: bold; } .medium { color: ").append(Colors.toHex(UIConstants.WARNING_COLOR))
+                .append("; font-weight: bold; } .low { color: ").append(Colors.toHex(UIConstants.SUCCESS_COLOR))
+                .append("; font-weight: bold; }");
+        html.append(".family-box { background: ").append(Colors.toHex(UIConstants.TAG_BLUE_BG))
+                .append("; border: 1px solid ").append(Colors.toHex(UIConstants.PRIMARY_BORDER))
+                .append("; border-radius: 6px; padding: 6px; margin: 6px 0; }");
+        html.append(".expert { background: ").append(Colors.toHex(UIConstants.RISK_MID_BG))
+                .append("; border: 1px solid ").append(Colors.toHex(UIConstants.RELATION_AMBER_BORDER))
+                .append("; border-radius: 6px; padding: 6px; margin-top: 6px; }");
         html.append("</style></head><body>");
         html.append("<div class='section'>关联人基本信息</div><table cellpadding='2'>");
         html.append("<tr><td class='label'>对手方姓名：</td><td class='value'>").append(escapeHtml(rel.getName())).append("</td></tr>");
-        html.append("<tr><td class='label'>交易类型：</td><td class='value'>").append(familyRel != null ? "家庭往来(" + familyRel + ")" : escapeHtml(rel.getRelationshipType())).append("</td></tr>");
+        html.append("<tr><td class='label'>交易类型：</td><td class='value'>").append(familyRel != null ? "家庭往来(" + familyRel + ")" : escapeHtml(subTypeFilter != null ? subTypeFilter : displaySubOf(rel))).append("</td></tr>");
         html.append("<tr><td class='label'>核心类型：</td><td class='value'>").append(escapeHtml(rel.getCoreType())).append("</td></tr>");
         String sc = "高".equals(rel.getSuspicionLevel()) ? "high" : "中".equals(rel.getSuspicionLevel()) ? "medium" : "low";
         html.append("<tr><td class='label'>可疑度：</td><td class='").append(sc).append("'>").append(isFamilyMember(rel.getName()) ? "低(家庭成员)" : escapeHtml(rel.getSuspicionLevel())).append("</td></tr></table>");
         if (familyRel != null) {
-            html.append("<div class='family-box'><div style='font-weight:bold;color:#1565c0'>&#x1f468; 家庭成员确认</div>");
-            html.append("<div>该关联人为目标人员的 <span style='color:#1565c0;font-weight:bold'>").append(escapeHtml(familyRel)).append("</span></div>");
+            html.append("<div class='family-box'><div style='font-weight:bold;color:")
+                    .append(Colors.toHex(UIConstants.TAG_BLUE_FG)).append("'>&#x1f468; 家庭成员确认</div>");
+            html.append("<div>该关联人为目标人员的 <span style='color:")
+                    .append(Colors.toHex(UIConstants.TAG_BLUE_FG)).append(";font-weight:bold'>").append(escapeHtml(familyRel)).append("</span></div>");
             html.append("<div>数据来源：外部输入源（国税/征信）</div></div>");
         }
-        boolean hasIntimate = rel.getIntimateTransactionCount() > 0;
+        // 亲密关系信号同样只对自然人对手方（含家庭往来）展示
+        boolean naturalParty = TransactionCategoryAnalyzer.NATURE_NATURAL.equals(
+                TransactionCategoryAnalyzer.natureOfSub(displayTypeOf(rel)));
+        boolean hasIntimate = naturalParty && rel.getIntimateTransactionCount() > 0;
         if (hasIntimate) {
-            html.append("<div class='intimate-box'><div style='font-weight:bold;color:#c2185b'>&#x1f495; 亲密关系信号</div>");
+            html.append("<div class='intimate-box'><div style='font-weight:bold;color:")
+                    .append(Colors.toHex(UIConstants.RELATION_PINK_DEEP)).append("'>&#x1f495; 亲密关系信号</div>");
             html.append("<div>发现 <span class='intimate'>").append(rel.getIntimateTransactionCount()).append(" 笔</span> 含特殊金额或亲密备注的交易</div>");
             List<String> details = rel.getIntimateTransactionDetails();
-            if (details != null) for (int i = 0; i < details.size(); i++) html.append("<div style='color:#880e4f;margin-top:2px;padding-left:8px'>").append(i+1).append(". ").append(escapeHtml(details.get(i))).append("</div>");
+            if (details != null) for (int i = 0; i < details.size(); i++) html.append("<div style='color:")
+                    .append(Colors.toHex(UIConstants.RELATION_PINK_TEXT))
+                    .append(";margin-top:2px;padding-left:8px'>").append(i+1).append(". ").append(escapeHtml(details.get(i))).append("</div>");
             html.append("</div>");
         }
         html.append("<div class='section'>交易统计</div><table cellpadding='2'>");
         html.append("<tr><td class='label'>交易笔数：</td><td class='value'>").append(rel.getTransactionCount()).append(" 笔</td></tr>");
-        html.append("<tr><td class='label'>交易金额：</td><td class='value'>").append(formatAmount(rel.getTotalAmount())).append("</td></tr>");
-        html.append("<tr><td class='label'>收入金额：</td><td class='value'>").append(formatAmount(rel.getIncomeAmount())).append("</td></tr>");
-        html.append("<tr><td class='label'>支出金额：</td><td class='value'>").append(formatAmount(rel.getExpenseAmount())).append("</td></tr>");
-        html.append("<tr><td class='label'>资金流向：</td><td class='value'>").append(escapeHtml(rel.getFlowDirection())).append(" (").append(formatAmount(rel.getNetFlow())).append(")</td></tr></table>");
+        html.append("<tr><td class='label'>转入：</td><td class='value'>").append(formatAmount(rel.getIncomeAmount())).append("</td></tr>");
+        html.append("<tr><td class='label'>转出：</td><td class='value'>").append(formatAmount(rel.getExpenseAmount())).append("</td></tr>");
+        html.append("<tr><td class='label'>净流入：</td><td class='value'>").append(formatSignedAmount(rel.getNetFlow())).append("</td></tr>");
+        html.append("<tr><td class='label'>资金流向：</td><td class='value'>").append(escapeHtml(rel.getFlowDirection())).append("</td></tr></table>");
         DateTimeFormatter tf = DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm:ss");
         html.append("<div class='section'>时间范围</div><table cellpadding='2'>");
         if (rel.getFirstTransactionTime() != null) html.append("<tr><td class='label'>首次交易：</td><td class='value'>").append(rel.getFirstTransactionTime().format(tf)).append("</td></tr>");
         if (rel.getLastTransactionTime() != null) html.append("<tr><td class='label'>最近交易：</td><td class='value'>").append(rel.getLastTransactionTime().format(tf)).append("</td></tr>");
         html.append("</table>");
-        html.append("<div class='expert'><div style='font-weight:bold;color:#e65100'>办案专家视角分析</div>");
+        html.append("<div class='expert'><div style='font-weight:bold;color:")
+                .append(Colors.toHex(UIConstants.TAG_ORANGE_FG)).append("'>办案专家视角分析</div>");
         String susp = rel.getSuspicionLevel();
         if ("高".equals(susp)) { html.append("<div class='high'>&#x1f6a8; 高度可疑</div>建议重点调查该关联人。<br>"); }
         else if ("中".equals(susp)) { html.append("<div class='medium'>&#x26a1; 中等可疑</div>建议进一步核实。<br>"); }
@@ -400,8 +902,35 @@ public class RelationshipAnalysisPanel extends JPanel {
         sorter.setComparator(2, (a, b) -> Integer.compare(parseIntSafe(a), parseIntSafe(b)));
         sorter.setComparator(3, (a, b) -> Double.compare(parseAmountString(String.valueOf(a)), parseAmountString(String.valueOf(b))));
         sorter.setComparator(4, (a, b) -> Double.compare(parseAmountString(String.valueOf(a)), parseAmountString(String.valueOf(b))));
-        sorter.setComparator(5, (a, b) -> Double.compare(parsePercentString(String.valueOf(a)), parsePercentString(String.valueOf(b))));
+        sorter.setComparator(5, (a, b) -> Double.compare(parseAmountString(String.valueOf(a)), parseAmountString(String.valueOf(b))));
+        sorter.setComparator(6, (a, b) -> Integer.compare(suspicionRank(String.valueOf(a)), suspicionRank(String.valueOf(b))));
         relationshipTable.setRowSorter(sorter);
+    }
+
+    /** 带正负号的金额：+1,916.03万 / -12.34万 / ¥0.00 */
+    private static String formatSignedAmount(BigDecimal v) {
+        BigDecimal val = v != null ? v : BigDecimal.ZERO;
+        if (val.signum() > 0) return "+" + formatAmount(val);
+        if (val.signum() < 0) return "-" + formatAmount(val.negate());
+        return formatAmount(BigDecimal.ZERO);
+    }
+
+    /** 本页签净流入专用：正数不带「+」，负数保留「-」；不改动其他页签的带号格式 */
+    private static String formatNetAmount(BigDecimal v) {
+        BigDecimal val = v != null ? v : BigDecimal.ZERO;
+        if (val.signum() < 0) return "-" + formatAmount(val.negate());
+        return formatAmount(val);
+    }
+
+    private static int suspicionRank(String s) {
+        if ("高".equals(s)) return 3;
+        if ("中".equals(s)) return 2;
+        if ("低".equals(s)) return 1;
+        return 0;
+    }
+
+    private static String fmtInt(int n) {
+        return String.format("%,d", n);
     }
 
     private static double parseAmountString(String str) {
@@ -413,12 +942,6 @@ public class RelationshipAnalysisPanel extends JPanel {
             if (s.contains("元")) return Double.parseDouble(s.replace("元", "").trim());
             return Double.parseDouble(s);
         } catch (NumberFormatException e) { return 0; }
-    }
-
-    private static double parsePercentString(String str) {
-        if (str == null || str.isEmpty()) return 0;
-        String s = str.replace("%", "").trim();
-        try { return Double.parseDouble(s); } catch (NumberFormatException e) { return 0; }
     }
 
     private static int parseIntSafe(Object obj) {

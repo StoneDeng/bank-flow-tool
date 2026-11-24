@@ -24,6 +24,13 @@ import javax.swing.JTabbedPane;
  */
 public class UnderlineTabbedPaneUI extends FlatTabbedPaneUI {
 
+    /** 子层页签：整体缩小一号、左侧缩进，形成与顶层页签的层级差 */
+    private final boolean compact;
+
+    private UnderlineTabbedPaneUI(boolean compact) {
+        this.compact = compact;
+    }
+
     private int hoverIndex = -1;
     private final MouseAdapter hoverHandler = new MouseAdapter() {
         @Override
@@ -45,8 +52,31 @@ public class UnderlineTabbedPaneUI extends FlatTabbedPaneUI {
     };
 
     public static void apply(JTabbedPane pane) {
-        pane.setUI(new UnderlineTabbedPaneUI());
+        pane.setUI(new UnderlineTabbedPaneUI(false));
         pane.setOpaque(false);
+    }
+
+    /** 子层页签：小一号字体 + 更矮的 tab + 左侧缩进，保持下划线形态 */
+    public static void applySub(JTabbedPane pane) {
+        pane.setUI(new UnderlineTabbedPaneUI(true));
+        pane.setOpaque(false);
+        pane.setFont(UIConstants.SMALL_FONT);
+        pane.putClientProperty("JTabbedPane.tabHeight", 30);
+        pane.putClientProperty("JTabbedPane.tabInsets", new Insets(3, 9, 3, 9));
+        pane.putClientProperty("JTabbedPane.tabAreaInsets", new Insets(2, 8, 0, 0));
+    }
+
+    @Override
+    protected Insets getTabInsets(int tabPlacement, int tabIndex) {
+        if (compact) return new Insets(4, 10, 4, 10);
+        return super.getTabInsets(tabPlacement, tabIndex);
+    }
+
+    @Override
+    protected Insets getTabAreaInsets(int tabPlacement) {
+        Insets base = super.getTabAreaInsets(tabPlacement);
+        if (compact) return new Insets(base.top, 8, base.bottom, base.right);
+        return base;
     }
 
     @Override
@@ -123,9 +153,9 @@ public class UnderlineTabbedPaneUI extends FlatTabbedPaneUI {
             Graphics2D g2 = (Graphics2D) g.create();
             g2.setRenderingHint(RenderingHints.KEY_ANTIALIASING, RenderingHints.VALUE_ANTIALIAS_ON);
             g2.setColor(UIConstants.PRIMARY_COLOR);
-            int underlineW = Math.min(28, r.width - 16);
+            int underlineW = Math.min(compact ? 20 : 28, r.width - 16);
             int underlineX = r.x + (r.width - underlineW) / 2;
-            g2.fillRoundRect(underlineX, lineY - 1, underlineW, 3, 2, 2);
+            g2.fillRoundRect(underlineX, lineY - 1, underlineW, compact ? 2 : 3, 2, 2);
             g2.dispose();
         }
     }
