@@ -154,6 +154,10 @@ public class VisualizationPanel extends JPanel {
         familyAssetTab.setSalaryPenetrateCallback(
                 (targetPerson, rows) ->
                         bankFlowAnalysisTab.showSummaryFlowBySourceRows(targetPerson, null, rows));
+        // 家庭资产「理财信息」明细双击（含子类小计、三类总计）→ 同样按原始明细行号定位
+        familyAssetTab.setInvestmentPenetrateCallback(
+                (targetPerson, rows) ->
+                        bankFlowAnalysisTab.showSummaryFlowBySourceRows(targetPerson, null, rows));
         // 履历时间轴"可疑对手方"双击 → 按 (目标人员, 对手方) 筛选汇总流水
         familyAssetTab.setFilterByCounterpartyCallback(
                 (targetPerson, counterparty, sm, em) ->

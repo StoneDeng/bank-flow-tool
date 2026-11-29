@@ -13,6 +13,11 @@ release/*.log.*
 # 本地临时输出
 cp.txt
 
+# 运行目录配置副本：唯一可提交的配置源头是 src/main/resources/application.properties，
+# 根目录与 release 下的 application.properties 都是程序运行时从源头复制/生成的，不入库
+/application.properties
+/release/application.properties
+
 # 运行日志
 logs/
 *.log

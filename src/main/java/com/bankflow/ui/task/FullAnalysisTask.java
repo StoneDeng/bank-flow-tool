@@ -401,7 +401,7 @@ public class FullAnalysisTask {
                 pa.setRelationshipResult(relResult.getExportData());
                 pa.setRelationships(relResult.getRelationships());
                 // 交易类型统计：大类汇总 + 对手方性质在分析层算好，界面只读（家庭往来并入资金往来大类）；
-                // 同时逐笔归年/归月，收支缺口新口径（消费类 / 金融理财）直接取这份结果。
+                // 同时逐笔归年/归月，收支缺口新口径（消费类 / 理财类）直接取这份结果。
                 // 传入本人互转结果，把「对划 / 同名本人划转」与「空对手方」区分开：前者明示剔除，后者落对手方缺失
                 List<TransactionRecord> personAll = personAllRecords.get(person);
                 InternalTransferAnalyzer.Result ownTransfers =

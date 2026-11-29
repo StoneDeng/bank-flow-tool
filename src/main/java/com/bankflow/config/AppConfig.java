@@ -21,7 +21,7 @@ public final class AppConfig {
      */
     public static final String CASH_DEPOSIT_KEYWORDS = "cash.deposit.keywords";
     public static final String CASH_DEPOSIT_KEYWORDS_DEFAULT = 
-        "现金存款,现存,ATM存款,自助存款,柜台存现,存款,存入现金,现金存入,柜面存款,存现,CASH IN,DEPOSIT";
+        "现金存款,现存,ATM存款,ＡＴＭ存款,自助存款,柜台存现,柜台存款,柜面存款,存现,现金存入,存入现金,存款,CASH IN,DEPOSIT";
 
     /**
      * 取现关键字配置
@@ -29,7 +29,7 @@ public final class AppConfig {
      */
     public static final String CASH_WITHDRAW_KEYWORDS = "cash.withdraw.keywords";
     public static final String CASH_WITHDRAW_KEYWORDS_DEFAULT = 
-        "现金取款,取现,ATM取款,自助取款,柜台取现,取款,取出现金,现金取出,柜面取款,取现金,CASH OUT,WITHDRAWAL";
+        "现金取款,取现,ATM取款,ＡＴＭ取款,自助取款,柜台取现,柜台支取,柜面取款,取款,取出现金,现金取出,取现金,现金支取,支取现金,ATM支取,ＡＴＭ支取,CASH OUT,WITHDRAWAL";
 
     /**
      * 关键字匹配模式

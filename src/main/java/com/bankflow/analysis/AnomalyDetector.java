@@ -173,6 +173,7 @@ public class AnomalyDetector implements Analyzer {
     public static boolean isCashTransaction(String tradeTypeCategory, String tradeSummary, String cashFlag,
                                             Set<String> depositKeywords, Set<String> withdrawKeywords,
                                             String keywordMatchMode) {
+        boolean transferTradeType = false;
         // 交易类型列直接标注"现金"（trim + contains 双重保护）
         if (tradeTypeCategory != null) {
             String trimmed = tradeTypeCategory.trim();
@@ -183,9 +184,11 @@ public class AnomalyDetector implements Analyzer {
             if (trimmed.contains("卡存") || trimmed.contains("卡取")) {
                 return true;
             }
-            // 交易类型明确为转账时，直接排除（不看摘要关键词）
+            // 交易类型写「转账」时不能直接排除：不少银行把现金存取也标成转账，
+            // 摘要仍写着「现金支取/现金存入/ATM取款」。这里只记下标记，
+            // 等摘要侧的信用卡/通知存款排除做完，再看摘要是否明确是存取现。
             if (trimmed.contains("转账") || trimmed.contains("转帐")) {
-                return false;
+                transferTradeType = true;
             }
         }
         // 摘要含"转账/转帐"（如"转帐存入"）时，仅凭现金标志判断，不走关键词匹配
@@ -202,6 +205,22 @@ public class AnomalyDetector implements Analyzer {
         }
         // "存入"单独精确匹配（避免"转账存入"等被CONTAINS误命中）
         boolean exactDepositMatch = tradeSummary != null && "存入".equals(tradeSummary.trim());
+        if (transferTradeType) {
+            // 交易类型写「转账」时，只认摘要里的现金专属字样（现金/现钞/ATM/自助/柜台/存现/取现/卡存卡取），
+            // 不用整张存现词表，避免「转账存款」这类普通转账被误判成现金
+            boolean cashSpecific = tradeSummary != null && (
+                    tradeSummary.contains("现金") || tradeSummary.contains("现钞")
+                            || tradeSummary.contains("ATM") || tradeSummary.contains("ＡＴＭ")
+                            || tradeSummary.contains("自助") || tradeSummary.contains("柜台")
+                            || tradeSummary.contains("柜面") || tradeSummary.contains("存现")
+                            || tradeSummary.contains("取现") || tradeSummary.contains("取款")
+                            || tradeSummary.contains("卡存") || tradeSummary.contains("卡取")
+                            || ((tradeSummary.contains("支取")) && (tradeSummary.contains("现金")
+                                    || tradeSummary.contains("ATM") || tradeSummary.contains("ＡＴＭ"))));
+            return cashSpecific
+                    || "是".equals(cashFlag)
+                    || (cashFlag != null && cashFlag.contains("现金交易"));
+        }
         return exactDepositMatch ||
                KeywordMatcher.matches(tradeSummary, depositKeywords, keywordMatchMode) ||
                KeywordMatcher.matches(tradeSummary, withdrawKeywords, keywordMatchMode) ||

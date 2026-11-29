@@ -48,6 +48,12 @@ public class FamilyAssetTab extends JPanel {
             = new LinkedHashMap<>();
     /** 工资明细行双击穿透：按（目标人员, 原始明细行号集合）在汇总流水定位 */
     private java.util.function.BiConsumer<String, List<Integer>> salaryPenetrateCallback;
+    /** 理财明细行（含子类小计、三类总计）双击穿透：按（目标人员, 原始明细行号集合）在汇总流水定位 */
+    private java.util.function.BiConsumer<String, List<Integer>> investmentPenetrateCallback;
+    /** 详情区小节标题（按渲染顺序），KPI 卡点击时按标题前缀定位 */
+    private final List<String> sectionTitles = new ArrayList<>();
+    /** 与 sectionTitles 一一对应的组件下标（小节之间夹着 separator/strut，不能按序号直接推算） */
+    private final List<Integer> sectionLocations = new ArrayList<>();
     /** 无对手方但按备注/摘要等识别出的工资行显示名 */
     private static final String NO_COUNTERPARTY_SALARY_LABEL = "无对手方的备注型工资";
     /** 无对手方但按备注等识别出的理财行显示名 */
@@ -209,7 +215,7 @@ public class FamilyAssetTab extends JPanel {
         this.dataSourceStatuses = statuses != null ? statuses : new HashMap<>();
     }
 
-    /** 透传穿透回调：双击履历叠加明细/不明流入明细时在汇总流水中定位原始行 */
+    /** 透传穿透回调：双击履历叠加明细/备注型工资明细时在汇总流水中定位原始行 */
     public void setPenetrateCallback(java.util.function.Consumer<List<String>> callback) {
         if (resumeTimelineTab != null) resumeTimelineTab.setPenetrateCallback(callback);
         if (incomeGapPanel != null) incomeGapPanel.setPenetrateCallback(callback);
@@ -342,6 +348,11 @@ public class FamilyAssetTab extends JPanel {
         this.salaryPenetrateCallback = callback;
     }
 
+    /** 理财明细行（含子类小计与三类总计）双击穿透：按原始明细行号集合在汇总流水定位 */
+    public void setInvestmentPenetrateCallback(java.util.function.BiConsumer<String, List<Integer>> callback) {
+        this.investmentPenetrateCallback = callback;
+    }
+
     /** 左侧目标人员切换时同步收支缺口的分析主体（该页签始终分析左侧目标人员） */
     public void setAnalysisSubject(String person) {
         analysisSubject = person;
@@ -406,17 +417,26 @@ public class FamilyAssetTab extends JPanel {
         }
         updateFamilyStatCards(selectedNames);
         familyContentPanel.removeAll();
+        sectionTitles.clear();
+        sectionLocations.clear();
         for (String personName : selectedNames) {
-            familyContentPanel.add(createFamilySectionPanel("工资收入", createSalaryTable(personName)));
-            familyContentPanel.add(createFamilySectionPanel("理财信息", createInvestmentTable(personName)));
-            familyContentPanel.add(createFamilySectionPanel("房产信息", createPropertyTable(personName)));
-            familyContentPanel.add(createFamilySectionPanel("车辆信息", createVehicleTable(personName)));
+            addFamilySection("工资收入", createSalaryTable(personName));
+            addInvestmentSections(personName);
+            addFamilySection("房产信息", createPropertyTable(personName));
+            addFamilySection("车辆信息", createVehicleTable(personName));
             JPanel separator = new JPanel(); separator.setBackground(UIConstants.BORDER_LIGHT);
             separator.setPreferredSize(new Dimension(0, 1)); separator.setMaximumSize(new Dimension(Integer.MAX_VALUE, 1));
             familyContentPanel.add(separator);
             familyContentPanel.add(Box.createVerticalStrut(UIConstants.SPACING_MD));
         }
         familyContentPanel.revalidate(); familyContentPanel.repaint();
+    }
+
+    /** 追加一个小节并记下标题与所在组件下标，供 KPI 卡点击定位（理财按子类拆成多节后索引不固定） */
+    private void addFamilySection(String title, JTable table) {
+        familyContentPanel.add(createFamilySectionPanel(title, table));
+        sectionTitles.add(title);
+        sectionLocations.add(familyContentPanel.getComponentCount() - 1);
     }
 
     private JPanel createFamilySectionPanel(String title, JTable table) {
@@ -552,45 +572,68 @@ public class FamilyAssetTab extends JPanel {
         SalaryGroup(String label) { this.label = label; }
     }
 
-    /** 分类口径的理财行：有对手方的按对手方聚合，无对手方的备注型理财单独一行并置末。 */
+    /** 分类口径的理财行：子类 + 对手方聚合；空对手方的备注型理财单独一行并置末。 */
     private List<FinanceGroup> classifiedFinanceGroups(String personName) {
-        if (categorySummary == null || personName == null) return null;
-        String summaryPerson = categorySummary.person;
-        if (summaryPerson != null && !summaryPerson.trim().isEmpty()
-                && !summaryPerson.trim().equals(personName.trim())) {
-            return null;
-        }
+        com.bankflow.analysis.TransactionCategoryAnalyzer.Summary summary = categorySummaryFor(personName);
+        if (summary == null) return null;
         Map<String, FinanceGroup> byKey = new LinkedHashMap<>();
-        for (com.bankflow.analysis.TransactionCategoryAnalyzer.PeriodRecord pr : categorySummary.periodRecords) {
-            if (!com.bankflow.analysis.TransactionCategoryAnalyzer.SUB_FINANCE.equals(pr.sub)) continue;
-            if (pr.amount == null) continue;
-            String key = pr.counterparty == null ? "" : pr.counterparty.trim();
+        for (com.bankflow.analysis.TransactionCategoryAnalyzer.PeriodRecord pr : summary.periodRecords) {
+            if (pr.amount == null || !isWealthSub(pr.sub)) continue;
+            String cp = pr.counterparty == null ? "" : pr.counterparty.trim();
+            // 同一子类下按对手方聚合；不同子类的同名机构分开成行
+            String key = pr.sub + "\u0001" + cp;
             FinanceGroup g = byKey.get(key);
             if (g == null) {
-                g = new FinanceGroup(key.isEmpty() ? NO_COUNTERPARTY_FINANCE_LABEL : key);
+                g = new FinanceGroup(pr.sub, cp);
                 byKey.put(key, g);
             }
-            if (pr.income) g.redemption = g.redemption.add(pr.amount);
-            else g.purchase = g.purchase.add(pr.amount);
+            if (pr.income) g.inflow = g.inflow.add(pr.amount);
+            else g.outflow = g.outflow.add(pr.amount);
             g.count++;
+            if (pr.record != null && pr.record.sourceRowIndex >= 0) g.sourceRows.add(pr.record.sourceRowIndex);
         }
         if (byKey.isEmpty()) return null;
-        List<FinanceGroup> result = new ArrayList<>();
-        FinanceGroup empty = byKey.remove("");
-        result.addAll(byKey.values());
-        result.sort((a, b) -> b.netOutflow().compareTo(a.netOutflow()));
-        if (empty != null) result.add(empty);
+        List<FinanceGroup> result = new ArrayList<>(byKey.values());
+        // 子类顺序与 SUB_ORDER 一致：证券基金 → 家庭保险 → 信托理财；组内按净支出降序，空对手方置末
+        result.sort((a, b) -> {
+            int bySub = Integer.compare(wealthSubIndex(a.sub), wealthSubIndex(b.sub));
+            if (bySub != 0) return bySub;
+            boolean aEmpty = a.counterparty.isEmpty(), bEmpty = b.counterparty.isEmpty();
+            if (aEmpty != bEmpty) return aEmpty ? 1 : -1;
+            return b.netOutflow().compareTo(a.netOutflow());
+        });
         return result;
     }
 
-    /** 分类口径理财行：标签、申购（转出）、赎回（转入）、笔数 */
+    /** 理财类三个子类（与交易类型统计同一套登记名） */
+    private static boolean isWealthSub(String sub) {
+        return com.bankflow.analysis.TransactionCategoryAnalyzer.SUB_SECURITIES.equals(sub)
+                || com.bankflow.analysis.TransactionCategoryAnalyzer.SUB_INSURANCE.equals(sub)
+                || com.bankflow.analysis.TransactionCategoryAnalyzer.SUB_FINANCE.equals(sub);
+    }
+
+    /** 子类展示顺序：证券基金 0、家庭保险 1、信托理财 2 */
+    private static int wealthSubIndex(String sub) {
+        if (com.bankflow.analysis.TransactionCategoryAnalyzer.SUB_SECURITIES.equals(sub)) return 0;
+        if (com.bankflow.analysis.TransactionCategoryAnalyzer.SUB_INSURANCE.equals(sub)) return 1;
+        return 2;
+    }
+
+    /** 分类口径理财行：子类、对手方、支出（转出）、流入（转入）、笔数与穿透行号 */
     private static final class FinanceGroup {
+        final String sub;
+        final String counterparty;
         final String label;
-        BigDecimal purchase = BigDecimal.ZERO;
-        BigDecimal redemption = BigDecimal.ZERO;
+        BigDecimal outflow = BigDecimal.ZERO;
+        BigDecimal inflow = BigDecimal.ZERO;
         int count;
-        FinanceGroup(String label) { this.label = label; }
-        BigDecimal netOutflow() { return purchase.subtract(redemption); }
+        final List<Integer> sourceRows = new ArrayList<>();
+        FinanceGroup(String sub, String counterparty) {
+            this.sub = sub;
+            this.counterparty = counterparty;
+            this.label = counterparty.isEmpty() ? NO_COUNTERPARTY_FINANCE_LABEL : counterparty;
+        }
+        BigDecimal netOutflow() { return outflow.subtract(inflow); }
     }
 
     private JTable createPropertyTable(String personName) {
@@ -627,23 +670,50 @@ public class FamilyAssetTab extends JPanel {
     }
 
     /**
-     * 理财明细表：统一读分类 SUB_FINANCE（信托理财），按对手方展示申购/赎回/净流出。
+     * 理财明细小节：证券基金 / 家庭保险 / 信托理财 各一个独立小节、各一张表，
+     * 无数据的小节省略；每节末尾一行小计（可双击穿透）。
      */
-    private JTable createInvestmentTable(String personName) {
+    private void addInvestmentSections(String personName) {
         List<FinanceGroup> groups = classifiedFinanceGroups(personName);
-        if (groups == null || groups.isEmpty()) return null;
-        String[] columnNames = {"理财机构", "申购(万元)", "赎回(万元)", "净流出(万元)", "交易笔数"};
-        Object[][] data = new Object[groups.size()][5];
-        for (int i = 0; i < groups.size(); i++) {
-            FinanceGroup g = groups.get(i);
-            data[i][0] = g.label;
-            data[i][1] = String.format("%.2f", g.purchase.doubleValue() / 10000.0);
-            data[i][2] = String.format("%.2f", g.redemption.doubleValue() / 10000.0);
-            data[i][3] = String.format("%.2f", g.netOutflow().doubleValue() / 10000.0);
-            data[i][4] = g.count + " 笔";
+        if (groups == null || groups.isEmpty()) return;
+        String[] wealthSubs = {
+                com.bankflow.analysis.TransactionCategoryAnalyzer.SUB_SECURITIES,
+                com.bankflow.analysis.TransactionCategoryAnalyzer.SUB_INSURANCE,
+                com.bankflow.analysis.TransactionCategoryAnalyzer.SUB_FINANCE};
+        for (String sub : wealthSubs) {
+            List<FinanceGroup> list = new ArrayList<>();
+            for (FinanceGroup g : groups) if (sub.equals(g.sub)) list.add(g);
+            if (list.isEmpty()) continue;
+            addFamilySection("理财信息 · " + sub, createWealthSubTable(personName, sub, list));
         }
+    }
+
+    /** 单个理财子类的明细表：机构 / 支出（转出）/ 流入（转入）/ 净支出 / 交易笔数 + 末尾小计 */
+    private JTable createWealthSubTable(String personName, String sub, List<FinanceGroup> groups) {
+        // 逐行展开：数据行 → 小计；每行对应的穿透行号同步记录
+        List<String[]> rows = new ArrayList<>();
+        List<List<Integer>> rowSourceRows = new ArrayList<>();
+        BigDecimal subOut = BigDecimal.ZERO, subIn = BigDecimal.ZERO;
+        int subCount = 0;
+        List<Integer> subRows = new ArrayList<>();
+        for (FinanceGroup g : groups) {
+            rows.add(new String[]{g.label,
+                    wanText(g.outflow), wanText(g.inflow), wanText(g.netOutflow()), g.count + " 笔"});
+            rowSourceRows.add(g.sourceRows);
+            subOut = subOut.add(g.outflow);
+            subIn = subIn.add(g.inflow);
+            subCount += g.count;
+            subRows.addAll(g.sourceRows);
+        }
+        rows.add(new String[]{"小计",
+                wanText(subOut), wanText(subIn), wanText(subOut.subtract(subIn)), subCount + " 笔"});
+        rowSourceRows.add(subRows);
+
+        String[] columnNames = {"机构", "支出(万元)", "流入(万元)", "净支出(万元)", "交易笔数"};
+        Object[][] data = new Object[rows.size()][columnNames.length];
+        for (int i = 0; i < rows.size(); i++) data[i] = rows.get(i);
         JTable table = createStyledTable(data, columnNames);
-        // 净流出列：负值（净赎回）标红
+        // 净支出列：负值（净流入）标红
         table.getColumnModel().getColumn(3).setCellRenderer(new javax.swing.table.DefaultTableCellRenderer() {
             @Override
             public Component getTableCellRendererComponent(JTable t, Object value, boolean isSelected, boolean hasFocus, int row, int column) {
@@ -653,15 +723,37 @@ public class FamilyAssetTab extends JPanel {
                 return c;
             }
         });
-        table.getColumnModel().getColumn(0).setPreferredWidth(220); table.getColumnModel().getColumn(1).setPreferredWidth(100);
-        table.getColumnModel().getColumn(2).setPreferredWidth(100); table.getColumnModel().getColumn(3).setPreferredWidth(110); table.getColumnModel().getColumn(4).setPreferredWidth(80);
+        table.getColumnModel().getColumn(0).setPreferredWidth(280);
+        table.getColumnModel().getColumn(1).setPreferredWidth(100);
+        table.getColumnModel().getColumn(2).setPreferredWidth(100);
+        table.getColumnModel().getColumn(3).setPreferredWidth(110);
+        table.getColumnModel().getColumn(4).setPreferredWidth(80);
+        // 双击任意行（含小计）→ 按该行对应的原始明细行号穿透
+        if (investmentPenetrateCallback != null) {
+            final List<List<Integer>> clickRows = rowSourceRows;
+            table.addMouseListener(new java.awt.event.MouseAdapter() {
+                @Override
+                public void mouseClicked(java.awt.event.MouseEvent e) {
+                    if (e.getClickCount() < 2) return;
+                    int row = table.rowAtPoint(e.getPoint());
+                    if (row < 0 || row >= clickRows.size()) return;
+                    List<Integer> sourceRows = clickRows.get(row);
+                    if (!sourceRows.isEmpty()) investmentPenetrateCallback.accept(personName, sourceRows);
+                }
+            });
+        }
         applyTablePreferredSize(table); return table;
+    }
+
+    /** 万元两位小数文本（保留负号） */
+    private static String wanText(BigDecimal amount) {
+        return String.format("%.2f", amount.doubleValue() / 10000.0);
     }
 
     private void updateFamilyStatCards(List<String> names) {
         familyStatCardsPanel.removeAll();
         int totalProps = 0; BigDecimal totalArea = BigDecimal.ZERO; int totalVehs = 0; double totalSalary = 0; boolean hasSalary = false;
-        BigDecimal investNetOutflow = BigDecimal.ZERO; boolean hasInvest = false; boolean hasInvestDetail = false; boolean hasInvestRecord = false;
+        BigDecimal investNet = BigDecimal.ZERO; boolean hasInvestRecord = false;
         for (String name : names) {
             // 房产按「权利人 + 单元」去重后计数，避免预告登记与房地产权重复计套数
             java.util.Set<String> units = new java.util.HashSet<>();
@@ -682,62 +774,57 @@ public class FamilyAssetTab extends JPanel {
             List<FinanceGroup> financeGroups = classifiedFinanceGroups(name);
             if (financeGroups != null && !financeGroups.isEmpty()) {
                 hasInvestRecord = true;
-                hasInvestDetail = true;
-                BigDecimal personPurchase = BigDecimal.ZERO, personRedemption = BigDecimal.ZERO;
+                BigDecimal personOut = BigDecimal.ZERO, personIn = BigDecimal.ZERO;
                 for (FinanceGroup g : financeGroups) {
-                    personPurchase = personPurchase.add(g.purchase);
-                    personRedemption = personRedemption.add(g.redemption);
+                    personOut = personOut.add(g.outflow);
+                    personIn = personIn.add(g.inflow);
                 }
-                BigDecimal personInvest = personPurchase.subtract(personRedemption);
-                if (personInvest.compareTo(BigDecimal.ZERO) > 0) {
-                    investNetOutflow = investNetOutflow.add(personInvest);
-                    hasInvest = true;
-                }
+                // 理财类净额（与收支缺口同口径）：证券基金 + 家庭保险 + 信托理财，可为负
+                investNet = investNet.add(personOut.subtract(personIn));
             }
         }
         // KPI 卡顺序：工资收入 → 理财 → 房产 → 车辆（与下方详情区顺序一致，点击卡定位到对应 section）
-        addClickableStatCard("工资收入", hasSalary ? formatAmount(BigDecimal.valueOf(totalSalary)) : "未检出", UIConstants.SALARY_FG, 0);
+        addClickableStatCard("工资收入", hasSalary ? formatAmount(BigDecimal.valueOf(totalSalary)) : "未检出", UIConstants.SALARY_FG, "工资收入");
         String investText;
         Color investColor;
-        if (hasInvest) {
-            investText = String.format("%.2f 万元", investNetOutflow.doubleValue() / 10000.0);
-            investColor = UIConstants.SALARY_FG;
-        } else if (hasInvestRecord || hasInvestDetail) {
-            investText = "已赎回";
-            investColor = Color.GRAY;
+        if (hasInvestRecord) {
+            investText = String.format("%.2f 万元", investNet.doubleValue() / 10000.0);
+            investColor = investNet.signum() < 0 ? Color.GRAY : UIConstants.SALARY_FG;
         } else {
             investText = "未检出";
             investColor = Color.GRAY;
         }
-        addClickableStatCard("理财", investText, investColor, 1);
+        addClickableStatCard("理财", investText, investColor, "理财信息");
         String propText = totalProps + " 套";
         if (totalArea.compareTo(BigDecimal.ZERO) > 0) propText += " / " + String.format("%.1f m\u00B2", totalArea.doubleValue());
-        addClickableStatCard("房产", propText, UIConstants.INFO_COLOR, 2);
-        addClickableStatCard("车辆", totalVehs + " 辆", UIConstants.STAR_ORANGE, 3);
+        addClickableStatCard("房产", propText, UIConstants.INFO_COLOR, "房产信息");
+        addClickableStatCard("车辆", totalVehs + " 辆", UIConstants.STAR_ORANGE, "车辆信息");
         familyStatCardsPanel.revalidate(); familyStatCardsPanel.repaint();
     }
 
-    /** 创建可点击 KPI 卡：鼠标悬停变手型，点击滚动到下方对应详情 section */
-    private void addClickableStatCard(String label, String value, Color color, int sectionIndex) {
+    /** 创建可点击 KPI 卡：鼠标悬停变手型，点击滚动到下方标题匹配的详情小节 */
+    private void addClickableStatCard(String label, String value, Color color, String sectionTitlePrefix) {
         JPanel card = createAnomalyStatCard(label, value, color);
         card.setCursor(Cursor.getPredefinedCursor(Cursor.HAND_CURSOR));
         card.addMouseListener(new java.awt.event.MouseAdapter() {
-            @Override public void mouseClicked(java.awt.event.MouseEvent e) { scrollToSection(sectionIndex); }
+            @Override public void mouseClicked(java.awt.event.MouseEvent e) { scrollToSection(sectionTitlePrefix); }
         });
         familyStatCardsPanel.add(card);
     }
 
-    /** 让详情滚动面板滚到指定 section（0=工资, 1=理财, 2=房产, 3=车辆） */
-    private void scrollToSection(int sectionIndex) {
+    /** 让详情滚动面板滚到标题以指定前缀开头的小节（理财按子类拆节后不能再按固定序号定位） */
+    private void scrollToSection(String sectionTitlePrefix) {
         JScrollPane scroll = (JScrollPane) SwingUtilities.getAncestorOfClass(JScrollPane.class, familyContentPanel);
         if (scroll == null) return;
-        Component[] comps = familyContentPanel.getComponents();
-        // VerticalStackPanel 里 section 按顺序连续排布（工资→理财→房产→车辆），最后才是一组 separator+strut；
-        // 所以目标索引就是 sectionIndex 本身，不需要乘系数
-        int targetIdx = Math.min(sectionIndex, comps.length - 1);
-        Rectangle bounds = comps[targetIdx].getBounds();
-        scroll.getVerticalScrollBar().setValue(bounds.y);
-        familyContentPanel.revalidate();
+        for (int i = 0; i < sectionTitles.size(); i++) {
+            if (!sectionTitles.get(i).startsWith(sectionTitlePrefix)) continue;
+            int componentIndex = i < sectionLocations.size() ? sectionLocations.get(i) : -1;
+            Component[] comps = familyContentPanel.getComponents();
+            if (componentIndex < 0 || componentIndex >= comps.length) return;
+            scroll.getVerticalScrollBar().setValue(comps[componentIndex].getBounds().y);
+            familyContentPanel.revalidate();
+            return;
+        }
     }
 
     /**
@@ -752,18 +839,17 @@ public class FamilyAssetTab extends JPanel {
     }
 
     /**
-     * 获取指定人员的理财净流出总额（分类口径：SUB_FINANCE 申购 - 赎回，仅正数计入）
+     * 获取指定人员的理财类净额（证券基金/家庭保险/信托理财：支出 − 流入，可为负，与收支缺口同口径）
      */
     public BigDecimal getPersonInvestmentTotal(String personName) {
         List<FinanceGroup> groups = classifiedFinanceGroups(personName);
         if (groups == null || groups.isEmpty()) return BigDecimal.ZERO;
-        BigDecimal purchase = BigDecimal.ZERO, redemption = BigDecimal.ZERO;
+        BigDecimal outflow = BigDecimal.ZERO, inflow = BigDecimal.ZERO;
         for (FinanceGroup g : groups) {
-            purchase = purchase.add(g.purchase);
-            redemption = redemption.add(g.redemption);
+            outflow = outflow.add(g.outflow);
+            inflow = inflow.add(g.inflow);
         }
-        BigDecimal net = purchase.subtract(redemption);
-        return net.signum() > 0 ? net : BigDecimal.ZERO;
+        return outflow.subtract(inflow);
     }
 
     /** 判断指定人员是否有理财交易记录（不论净流出是否为0） */

@@ -50,7 +50,7 @@ import static com.bankflow.ui.visualization.TabUIHelper.*;
 /**
  * 综合概览页签 - 30秒快速研判面板
  * 第1行：风险评估横幅（全宽）
- * 第2行：总收入 | 总支出（2列）
+ * 第2行：总流入 | 总流出（2列）
  * 第3行：关键发现（全宽，紧凑列表）
  * 第4行：个人资产情况 | 关键关联人TOP5（2列）
  */
@@ -118,12 +118,12 @@ public class OverviewTab extends JPanel {
     private void initUI() {
         // 内容区域（标题栏和导出按钮已移除，节省空间）
 
-        // ===== 第1行：风险评估 + 总收入 + 总支出 =====
+        // ===== 第1行：风险评估 + 总流入 + 总流出 =====
         JPanel topRow = new JPanel(new GridLayout(1, 3, 10, 0));
         topRow.setBackground(UIConstants.PAGE_BG);
         topRow.add(createRiskCard());
         topRow.add(createFlowCard("总流入", true));
-        topRow.add(createFlowCard("总支出", false));
+        topRow.add(createFlowCard("总流出", false));
 
         // ===== 中间内容区 =====
         // 竖向余量统一给「分析主体信息」卡吸收：末行（关键发现 / 个人资产）保持按内容取高，
@@ -1030,8 +1030,10 @@ public class OverviewTab extends JPanel {
         SourceBlocks b = sourceBlocks(gap);
         if (b.raw.signum() <= 0) return "";
 
-        // 分类 totalIncome 已剔除本人互转，外部来源只需再扣理财赎回与保险
-        BigDecimal external = b.raw.subtract(b.redeem).subtract(b.insurance);
+        // 分类 totalIncome 已剔除本人互转，外部来源再扣理财赎回、保险、贷款放款与家庭往来；
+        // 通道回流按口径留在外部来源里，由浮层末尾的「重点」行提示核实
+        BigDecimal external = b.raw.subtract(b.redeem).subtract(b.insurance)
+                .subtract(b.loanInflow).subtract(b.familyInflow);
         if (external.signum() <= 0) return "";
 
         StringBuilder sb = new StringBuilder();
@@ -1134,8 +1136,9 @@ public class OverviewTab extends JPanel {
     private String destinationCounterpartyText(DestinationBreakdown b) {
         if (b.rawOut.signum() <= 0) return "";
 
-        // 用展示值（万元两位小数）做加减，保证正文分项与合计对得上
-        BigDecimal paid = wan2(b.netOut).subtract(wan2(b.wealthOut)).subtract(wan2(b.insuranceOut));
+        // 用展示值（万元两位小数）做加减，保证正文分项与合计对得上；还贷单列，与梯子一致
+        BigDecimal paid = wan2(b.netOut).subtract(wan2(b.wealthOut)).subtract(wan2(b.insuranceOut))
+                .subtract(wan2(b.loanRepayOut));
         if (paid.signum() <= 0) return "";
 
         List<String> blocks = new ArrayList<>();
@@ -1171,6 +1174,54 @@ public class OverviewTab extends JPanel {
         return "付给外人的 " + wan2Text(paid) + " 万元里，" + String.join("；", blocks) + "。";
     }
 
+    /** 浮层末尾「重点」：来源侧只点出需要核实的那一块，不重复梯子已经说过的数字 */
+    private String sourceHighlight(IncomeGapAnalyzer.Result gap) {
+        SourceBlocks b = sourceBlocks(gap);
+        // 与梯子同一精度：先按分类原值相减，展示时再统一取万元
+        BigDecimal external = b.raw.subtract(b.redeem).subtract(b.insurance)
+                .subtract(b.loanInflow).subtract(b.familyInflow);
+        if (external.signum() <= 0) return "";
+        BigDecimal salary = b.salaryGross;
+        BigDecimal salaryRatio = salary.multiply(new BigDecimal("100"))
+                .divide(external, 1, RoundingMode.HALF_UP);
+        if (salary.signum() > 0 && salaryRatio.compareTo(new BigDecimal("50")) >= 0) {
+            return "外部来源以工资代发为主（占 " + salaryRatio + "%），其余 "
+                    + wan(external.subtract(salary)) + " 万元为非薪资对手方转入，可按对手方逐户穿透。";
+        }
+        BigDecimal loan = b.loanInflow;
+        if (loan.signum() > 0 && loan.compareTo(external.multiply(new BigDecimal("0.3"))) >= 0) {
+            return "外部来源里贷款放款 " + wan(loan) + " 万元占比偏高，属于举债而非收入，需核实借款用途与还款来源。";
+        }
+        return "外部来源 " + wan(external) + " 万元中工资代发仅占 " + salaryRatio + "%，"
+                + "其余均为非薪资对手方转入，是资金来源的主要疑点。";
+    }
+
+    /** 浮层末尾「重点」：去向侧优先点出无法落到对象的部分 */
+    private String destinationHighlight(IncomeGapAnalyzer.Result gap) {
+        DestinationBreakdown b = destinationBreakdown(gap);
+        BigDecimal net = wan2(b.netOut);
+        if (net.signum() <= 0) return "";
+        BigDecimal loan = wan2(b.loanRepayOut);
+        BigDecimal blank = wan2(b.blankOut);
+        if (blank.signum() > 0) {
+            BigDecimal blankRatio = blank.multiply(new BigDecimal("100"))
+                    .divide(net, 1, RoundingMode.HALF_UP);
+            if (blankRatio.compareTo(new BigDecimal("20")) >= 0) {
+                BigDecimal cash = wan2(cashSubExpense());
+                return "对手方缺失 " + wan(blank) + " 万元占账户总流出的 " + blankRatio + "%"
+                        + (cash.signum() > 0 ? "（含取现 " + wan(cash) + " 万元）" : "")
+                        + "，去向落不到具体对象，建议调取银行凭证或支付平台明细补充。";
+            }
+        }
+        if (loan.signum() > 0 && loan.compareTo(net.multiply(new BigDecimal("0.3"))) >= 0) {
+            return "账户总流出以还贷为主（" + wan(loan) + " 万元），需核对其债务规模与还款资金来源。";
+        }
+        if (b.receiverTotal.signum() > 0) {
+            return "查得到收款方的对外转出 " + wan(b.receiverTotal) + " 万元，建议按前三大收款方逐户穿透。";
+        }
+        return "";
+    }
+
     /** 去向金额拆分：总述与结论共用同一份计算，避免上下两处口径打架 */
     private DestinationBreakdown destinationBreakdown(IncomeGapAnalyzer.Result gap) {
         DestinationBreakdown b = new DestinationBreakdown();
@@ -1185,7 +1236,7 @@ public class OverviewTab extends JPanel {
         // 五桶同源：账户原始总流出、对划、收款方、无交易对方、保险、理财申购都来自同一批记录；
         // 保险改取分类落库的「家庭保险」子类，与收支缺口页签同一个数
         b.rawOut = split.total;
-        // 账户总支出与顶部卡片统一读分类 totalExpense（已剔除本人互转）；
+        // 账户总流出与顶部卡片统一读分类 totalExpense（已剔除本人互转）；
         // 梯子里的「减本人互转」用两者差值，保证逐行相减与卡片一致
         b.netOut = storedCategorySummary != null
                 ? storedCategorySummary.totalExpense : split.externalOut();
@@ -1196,6 +1247,8 @@ public class OverviewTab extends JPanel {
         // 保险支出改取分类落库的「家庭保险」子类，与交易类型统计、收支缺口页签同一个数
         b.insuranceOut = insuranceOutflow();
         b.wealthOut = split.wealth;
+        // 贷款还款取贷款类六个子类的转出，去向梯子里单列一档，不进「付给外人」
+        b.loanRepayOut = loanSubAmount(false);
         // 对手方桶改读分类落库的对手方汇总，不再从流水重建收款方名单
         fillReceiversFromCategory(b);
 
@@ -1233,6 +1286,8 @@ public class OverviewTab extends JPanel {
         /** 对手方缺失转出：取分类落库的「对手方缺失」子类 */
         BigDecimal blankOut = BigDecimal.ZERO;
         BigDecimal insuranceOut = BigDecimal.ZERO;
+        /** 贷款类六个子类的转出合计（还本付息）：单列一档，不计入付给外人 */
+        BigDecimal loanRepayOut = BigDecimal.ZERO;
         BigDecimal unassigned = BigDecimal.ZERO;
         final List<Receiver> receivers = new ArrayList<>();
 
@@ -1262,6 +1317,10 @@ public class OverviewTab extends JPanel {
         BigDecimal salaryGross = BigDecimal.ZERO;
         BigDecimal insurance = BigDecimal.ZERO;
         BigDecimal redeem = BigDecimal.ZERO;
+        /** 贷款类转入合计（放款/退款）：从外部来源里单列减掉，避免举债被读成收入 */
+        BigDecimal loanInflow = BigDecimal.ZERO;
+        /** 家庭往来转入：家庭成员给的钱单独一档 */
+        BigDecimal familyInflow = BigDecimal.ZERO;
         /** 本人互转（已配对对划 + 同名本人划转）转入：已剔除在总流入外，单列展示 */
         BigDecimal selfTransfer = BigDecimal.ZERO;
         int selfTransferCount;
@@ -1269,9 +1328,10 @@ public class OverviewTab extends JPanel {
 
     /**
      * 按分类口径拆来源：总流入 = 分类 totalIncome（已剔除本人互转）；
-     * 外部来源 = 总流入 − 理财赎回 − 保险流入。
-     * 工资代发、理财赎回、保险流入三块全部取分类落库子类（工资薪酬 / 信托理财 / 家庭保险）的转入，
-     * 与交易类型统计、收支缺口页签同一个数；本人互转单独取分类剔除项，单列展示、不并入总流入。
+     * 外部来源 = 总流入 − 理财赎回 − 保险流入 − 贷款放款 − 家庭往来。
+     * 工资代发、理财赎回、保险流入、贷款放款、家庭往来全部取分类落库子类，
+     * 与交易类型统计、收支缺口页签同一个数；通道回流不再单列扣除，按用户口径留在外部来源里，
+     * 由浮层末尾的「重点」行提示核实。本人互转单独取分类剔除项，单列展示、不并入总流入。
      */
     private SourceBlocks sourceBlocks(IncomeGapAnalyzer.Result gap) {
         SourceBlocks b = new SourceBlocks();
@@ -1279,6 +1339,8 @@ public class OverviewTab extends JPanel {
         b.salaryGross = subIncome(TransactionCategoryAnalyzer.SUB_SALARY);
         b.insurance = insuranceInflow();
         b.redeem = subIncome(TransactionCategoryAnalyzer.SUB_FINANCE);
+        b.loanInflow = loanSubAmount(true);
+        b.familyInflow = subIncome(TransactionCategoryAnalyzer.SUB_FAMILY);
         if (storedCategorySummary != null) {
             b.selfTransfer = storedCategorySummary.excludedInflow != null
                     ? storedCategorySummary.excludedInflow : BigDecimal.ZERO;
@@ -1292,6 +1354,27 @@ public class OverviewTab extends JPanel {
         if (storedCategorySummary == null) return BigDecimal.ZERO;
         TransactionCategoryAnalyzer.SubStat sub = storedCategorySummary.getSub(subType);
         return sub != null ? sub.income : BigDecimal.ZERO;
+    }
+
+    /** 贷款类六个子类：放款看转入、还贷看转出，与交易类型统计的贷款类同源 */
+    private static final String[] LOAN_SUBS = {
+            TransactionCategoryAnalyzer.SUB_CREDIT_CARD_REPAY,
+            TransactionCategoryAnalyzer.SUB_MORTGAGE,
+            TransactionCategoryAnalyzer.SUB_CAR_LOAN,
+            TransactionCategoryAnalyzer.SUB_BUSINESS_LOAN,
+            TransactionCategoryAnalyzer.SUB_CONSUMER_LOAN,
+            TransactionCategoryAnalyzer.SUB_LOAN};
+
+    /** 贷款类六个子类的转入或转出合计 */
+    private BigDecimal loanSubAmount(boolean income) {
+        if (storedCategorySummary == null) return BigDecimal.ZERO;
+        BigDecimal total = BigDecimal.ZERO;
+        for (String subType : LOAN_SUBS) {
+            TransactionCategoryAnalyzer.SubStat sub = storedCategorySummary.getSub(subType);
+            if (sub == null) continue;
+            total = total.add(income ? sub.income : sub.expense);
+        }
+        return total;
     }
 
     /** 元 → 万元，保留两位小数并加千分位 */
@@ -1619,6 +1702,20 @@ public class OverviewTab extends JPanel {
             body.add(narrativeArea);
         }
 
+        // 末尾一行明示重点：只给需要核实的方向，不重复梯子数字
+        WrapTextArea highlightArea = null;
+        String highlight = gap == null ? ""
+                : income ? sourceHighlight(gap) : destinationHighlight(gap);
+        if (!highlight.isEmpty()) {
+            body.add(divider());
+            highlightArea = new WrapTextArea("重点：" + highlight, UIConstants.PRIMARY_COLOR);
+            highlightArea.setFont(SMALL_BOLD_FONT);
+            highlightArea.setAlignmentX(Component.LEFT_ALIGNMENT);
+            highlightArea.setBorder(new EmptyBorder(12, 28, 16, 28));
+            highlightArea.applyWidth(Math.max(120, dialogWidth - 80));
+            body.add(highlightArea);
+        }
+
         JScrollPane scroll = new JScrollPane(body);
         scroll.setBorder(null);
         scroll.getViewport().setBackground(UIConstants.CARD_BG);
@@ -1638,10 +1735,11 @@ public class OverviewTab extends JPanel {
 
         // 高度按内容自适应：先 pack 取窗口边框，再按内容面板真实可用宽度重排段落，二次 pack 收紧高度
         dialog.pack();
-        if (narrativeArea != null) {
+        if (narrativeArea != null || highlightArea != null) {
             Insets frame = dialog.getInsets();
             int contentWidth = Math.max(120, dialogWidth - frame.left - frame.right);
-            narrativeArea.applyWidth(contentWidth);
+            if (narrativeArea != null) narrativeArea.applyWidth(contentWidth);
+            if (highlightArea != null) highlightArea.applyWidth(contentWidth);
             scroll.setPreferredSize(new Dimension(dialogWidth, body.getPreferredSize().height));
             dialog.pack();
         }
@@ -1666,10 +1764,11 @@ public class OverviewTab extends JPanel {
         return Math.max(240, Math.min(ownerCap, screenCap));
     }
 
-    /** 来源梯子：总流入（分类，已剔除本人互转）→ 本人互转单列 → 减理财赎回与保险 → 外部来源 */
+    /** 来源梯子：总流入 → 本人互转单列 → 减理财赎回/保险/贷款放款/家庭往来 → 外部来源（通道回流留在外部来源里） */
     private List<LadderRow> sourceLadderRows(IncomeGapAnalyzer.Result gap) {
         SourceBlocks b = sourceBlocks(gap);
-        BigDecimal external = b.raw.subtract(b.redeem).subtract(b.insurance);
+        BigDecimal external = b.raw.subtract(b.redeem).subtract(b.insurance)
+                .subtract(b.loanInflow).subtract(b.familyInflow);
 
         List<LadderRow> rows = new ArrayList<>();
         rows.add(new LadderRow("总流入", wan(b.raw) + " 万元", false));
@@ -1684,6 +1783,13 @@ public class OverviewTab extends JPanel {
         if (b.insurance.signum() > 0) {
             rows.add(new LadderRow("减 保险流入（家庭保险）", wan(b.insurance) + " 万元", false));
         }
+        if (b.loanInflow.signum() > 0) {
+            rows.add(new LadderRow("减 贷款放款", wan(b.loanInflow) + " 万元", false,
+                    "贷款类六个子类的转入，属于举债不是收入"));
+        }
+        if (b.familyInflow.signum() > 0) {
+            rows.add(new LadderRow("减 家庭往来", wan(b.familyInflow) + " 万元", false));
+        }
         rows.add(new LadderRow("＝ 外部来源", wan(external) + " 万元", true));
         // 待核实净额单列：取分类落库的待核实大类，悬停可看五类构成
         PendingBreakdown pending = pendingBreakdown();
@@ -1695,21 +1801,26 @@ public class OverviewTab extends JPanel {
         return rows;
     }
 
-    /** 去向梯子：账户原始总流出（含本人互转）→ 账户总支出 → 付给外人，逐级取 OutflowSplit */
+    /** 去向梯子：账户原始总流出（含本人互转）→ 账户总流出 → 付给外人，逐级取 OutflowSplit */
     private List<LadderRow> destinationLadderRows(IncomeGapAnalyzer.Result gap) {
         DestinationBreakdown b = destinationBreakdown(gap);
         List<LadderRow> rows = new ArrayList<>();
         if (b.rawOut.signum() <= 0) return rows;
 
         BigDecimal net = wan2(b.netOut);
-        BigDecimal paid = net.subtract(wan2(b.wealthOut)).subtract(wan2(b.insuranceOut));
+        BigDecimal paid = net.subtract(wan2(b.wealthOut)).subtract(wan2(b.insuranceOut))
+                .subtract(wan2(b.loanRepayOut));
         rows.add(new LadderRow("账户原始总流出（含本人互转）",
                 wan2Text(wan2(b.rawOut)) + " 万元", false));
         rows.add(new LadderRow("减 本人账户对划及本人账户往来（未配对）",
                 wan2Text(wan2(b.selfTransferTotal())) + " 万元", false));
-        rows.add(new LadderRow("＝ 账户总支出", wan2Text(net) + " 万元", false));
+        rows.add(new LadderRow("＝ 账户总流出（卡片数）", wan2Text(net) + " 万元", false));
         rows.add(new LadderRow("减 理财申购", wan2Text(wan2(b.wealthOut)) + " 万元", false));
         rows.add(new LadderRow("减 保险支出（家庭保险）", wan2Text(wan2(b.insuranceOut)) + " 万元", false));
+        if (wan2(b.loanRepayOut).signum() > 0) {
+            rows.add(new LadderRow("减 贷款还款（信用卡 / 房贷 / 车贷 / 经营贷 / 消费贷）",
+                    wan2Text(wan2(b.loanRepayOut)) + " 万元", false));
+        }
         rows.add(new LadderRow("＝ 付给外人", wan2Text(paid) + " 万元", true));
         return rows;
     }
@@ -1798,7 +1909,7 @@ public class OverviewTab extends JPanel {
                         total.signum() > 0 ? "净流入" : "净流出",
                         totalWan.abs().doubleValue()));
             }
-            // 待核实净额与五类构成：替代旧「不明流入」口径
+            // 待核实净额与五类构成（现金存取/银行内部户/账户类/对手方缺失/其他未识别）
             PendingBreakdown pending = pendingBreakdown();
             if (pending.total.signum() != 0) {
                 findings.add("待核实净额 " + wan(pending.total) + " 万元（"

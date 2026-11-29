@@ -501,11 +501,15 @@ public class RelationshipAnalysisPanel extends JPanel {
         subChipPanel.repaint();
     }
 
-    /** 子类胶囊优先按 store 里落库的 categorySummary 顺序生成，保证与卡片口径一致 */
+    /**
+     * 子类胶囊优先按 store 里落库的 categorySummary 顺序生成，保证与卡片口径一致；
+     * 只取 SUB_ORDER 登记过的子类，旧版本残留或脏值（如历史子类名）一律不进胶囊。
+     */
     private String[] subTypesForChips() {
         if (categorySummary != null && !categorySummary.subs.isEmpty()) {
             List<String> list = new ArrayList<>();
             for (TransactionCategoryAnalyzer.SubStat st : categorySummary.subs) {
+                if (!TransactionCategoryAnalyzer.isKnownSub(st.subType)) continue;
                 if (majorFilter == null || majorFilter.equals(st.major)) list.add(st.subType);
             }
             if (!list.isEmpty()) return list.toArray(new String[0]);
@@ -563,6 +567,9 @@ public class RelationshipAnalysisPanel extends JPanel {
             if (pr == null || pr.record == null || pr.record.sourceRowIndex < 0) continue;
             // 子类视图下只穿透当前子类的记录，保证明细与行上的切片数字一致
             if (subTypeFilter != null && !subTypeFilter.equals(pr.sub)) continue;
+            // 大类视图下还要按当前大类收敛：空对手方（key 为空串）会把工资/现金/消费等
+            // 各大类的无对手方记录都算进同一个桶，只按 key 匹配就会捞多
+            if (subTypeFilter == null && majorFilter != null && !majorFilter.equals(pr.major)) continue;
             if (key.equals(nameKey(pr.counterparty))) rows.add(pr.record.sourceRowIndex);
         }
         return new ArrayList<>(rows);
@@ -578,6 +585,32 @@ public class RelationshipAnalysisPanel extends JPanel {
         if (categorySummary == null) return null;
         TransactionCategoryAnalyzer.PartyStat party = categorySummary.party(name);
         return party != null ? party.sub : null;
+    }
+
+    /**
+     * 大类筛选下的「交易类型」：取该对手方在本大类内发生额最大的子类。
+     * 一个银行可能同时有「房贷按揭」和「账户类（短信费）」两批记录，
+     * 待核实视图里应显示账户类，而不是把全局主导的房贷按揭再显示一遍。
+     */
+    private String subInMajor(String name, String major) {
+        if (categorySummary == null || major == null) return null;
+        TransactionCategoryAnalyzer.PartyStat party = categorySummary.party(name);
+        if (party == null) return null;
+        String best = null;
+        BigDecimal bestGross = new BigDecimal("-1");
+        for (Map.Entry<String, TransactionCategoryAnalyzer.CellStat> e : party.subCells.entrySet()) {
+            // 只认登记过的子类：majorOf 对未登记子类会兜底成「待核实」，
+            // 旧结果里未登记的子类名会被算进待核实行，导致该行金额大于子类切片
+            if (!TransactionCategoryAnalyzer.isKnownSub(e.getKey())) continue;
+            if (!major.equals(TransactionCategoryAnalyzer.majorOf(e.getKey()))) continue;
+            TransactionCategoryAnalyzer.CellStat cell = e.getValue();
+            BigDecimal gross = cell.income.add(cell.expense);
+            if (cell.count > 0 && gross.compareTo(bestGross) > 0) {
+                bestGross = gross;
+                best = e.getKey();
+            }
+        }
+        return best;
     }
 
     /** 交易类型展示：有分类结果读主导子类，无分类数据才按名字兜底 */
@@ -617,6 +650,10 @@ public class RelationshipAnalysisPanel extends JPanel {
             // 子类视图：行直接来自分类层的对手方切片。分类里有、关联分析列表里没有
             // （或名字对不上）的对手方也要出行，不能靠关系全量名单兜底
             fillSubScopedRows(subTypeFilter, dateFmt, fLevel, selLevels, rows, intimateFlags);
+        } else if (!subScoped && majorFilter != null && categorySummary != null
+                && !categorySummary.partiesOfMajor(majorFilter).isEmpty()) {
+            // 大类视图：同样只取该大类的切片，金额与交易类型都按该大类收窄
+            fillMajorScopedRows(majorFilter, dateFmt, fLevel, selLevels, rows, intimateFlags);
         } else {
             if (currentRelationships.isEmpty()) return;
             fillRelationshipRows(dateFmt, rows, intimateFlags);
@@ -635,8 +672,10 @@ public class RelationshipAnalysisPanel extends JPanel {
         List<Relationship> filtered = filterRelationshipData();
         for (Relationship rel : filtered) {
             String name = rel.getName() != null ? rel.getName() : "";
-            // 全选：读分类出来的主导子类；无分类数据时才退回按名字判定
-            String displayType = displaySubOf(rel);
+            // 全选：读分类出来的主导子类；按大类筛选时收窄到该大类内的主导子类，
+            // 不再用「只吃对手方名」的旧入口把同一笔显示成别的子类
+            String scopedType = majorFilter != null ? subInMajor(name, majorFilter) : null;
+            String displayType = scopedType != null ? scopedType : displaySubOf(rel);
             boolean isFamily = isFamilyMember(name);
             String suspLevel = rel.getSuspicionLevel() != null ? rel.getSuspicionLevel() : "低";
             if (isFamily) suspLevel = "低";
@@ -663,6 +702,87 @@ public class RelationshipAnalysisPanel extends JPanel {
             intimateFlags.add(naturalParty && rel.getIntimateTransactionCount() > 0);
             rowPartyKeys.add(nameKey(name));
             rowRelationships.add(rel);
+        }
+    }
+
+    /**
+     * 大类视图的行：只取该大类下的记录切片（与卡片对手方数、金额同源），
+     * 交易类型显示该大类内发生额最大的子类。
+     * 否则银行这类对手方会带着全量金额和全局主导子类（如房贷按揭）出现在待核实视图里。
+     */
+    private void fillMajorScopedRows(String major, DateTimeFormatter dateFmt, boolean fLevel,
+                                     Set<String> selLevels, List<Object[]> rows, List<Boolean> intimateFlags) {
+        Map<String, Relationship> relByKey = new HashMap<>();
+        for (Relationship r : currentRelationships) relByKey.putIfAbsent(nameKey(r.getName()), r);
+
+        // 该大类下每个对手方的首末交易时间，一次扫描取全
+        Map<String, LocalDateTime[]> ranges = new HashMap<>();
+        for (TransactionCategoryAnalyzer.PeriodRecord pr : categorySummary.periodRecords) {
+            if (pr == null || pr.record == null || pr.record.time == null) continue;
+            if (!major.equals(pr.major)) continue;
+            String k = nameKey(pr.counterparty);
+            LocalDateTime[] rg = ranges.get(k);
+            if (rg == null) {
+                ranges.put(k, new LocalDateTime[]{pr.record.time, pr.record.time});
+            } else {
+                if (pr.record.time.isBefore(rg[0])) rg[0] = pr.record.time;
+                if (pr.record.time.isAfter(rg[1])) rg[1] = pr.record.time;
+            }
+        }
+
+        List<Object[]> tmpRows = new ArrayList<>();
+        List<BigDecimal> sortKeys = new ArrayList<>();
+        List<Boolean> tmpIntimate = new ArrayList<>();
+        List<String> tmpKeys = new ArrayList<>();
+        List<Relationship> tmpRels = new ArrayList<>();
+        for (String key : categorySummary.partiesOfMajor(major)) {
+            TransactionCategoryAnalyzer.PartyStat party = categorySummary.party(key);
+            if (party == null) continue;
+            BigDecimal income = BigDecimal.ZERO;
+            BigDecimal expense = BigDecimal.ZERO;
+            int count = 0;
+            for (Map.Entry<String, TransactionCategoryAnalyzer.CellStat> e : party.subCells.entrySet()) {
+                // 与子类视图同口径：未登记子类不算进任何大类（majorOf 会把它兜底进待核实）
+                if (!TransactionCategoryAnalyzer.isKnownSub(e.getKey())) continue;
+                if (!major.equals(TransactionCategoryAnalyzer.majorOf(e.getKey()))) continue;
+                income = income.add(e.getValue().income);
+                expense = expense.add(e.getValue().expense);
+                count += e.getValue().count;
+            }
+            if (count == 0) continue;
+            String sub = subInMajor(key, major);
+            Relationship rel = relByKey.get(key);
+            String name = party.displayName != null && !party.displayName.isEmpty()
+                    ? party.displayName
+                    : (key.isEmpty() ? TransactionCategoryAnalyzer.SUB_MISSING_PARTY : key);
+            boolean family = isFamilyMember(name);
+            String suspLevel = rel != null && rel.getSuspicionLevel() != null ? rel.getSuspicionLevel() : "低";
+            if (family) suspLevel = "低";
+            if (fLevel && !selLevels.contains(suspLevel)) continue;
+            String timeRange = "";
+            LocalDateTime[] rg = ranges.get(key);
+            if (rg != null) timeRange = rg[0].format(dateFmt) + " ~ " + rg[1].format(dateFmt);
+            boolean naturalParty = TransactionCategoryAnalyzer.NATURE_NATURAL.equals(
+                    TransactionCategoryAnalyzer.natureOfSub(sub));
+            tmpRows.add(new Object[]{
+                name, sub != null ? sub : TransactionCategoryAnalyzer.majorOf(sub),
+                count, formatAmount(income), formatAmount(expense),
+                formatNetAmount(income.subtract(expense)),
+                suspLevel, timeRange
+            });
+            sortKeys.add(income.add(expense));
+            tmpIntimate.add(naturalParty && rel != null && rel.getIntimateTransactionCount() > 0);
+            tmpKeys.add(key);
+            tmpRels.add(rel);
+        }
+        List<Integer> order = new ArrayList<>();
+        for (int i = 0; i < tmpRows.size(); i++) order.add(i);
+        order.sort((x, y) -> sortKeys.get(y).compareTo(sortKeys.get(x)));
+        for (int i : order) {
+            rows.add(tmpRows.get(i));
+            intimateFlags.add(tmpIntimate.get(i));
+            rowPartyKeys.add(tmpKeys.get(i));
+            rowRelationships.add(tmpRels.get(i));
         }
     }
 
@@ -849,7 +969,10 @@ public class RelationshipAnalysisPanel extends JPanel {
         html.append("</style></head><body>");
         html.append("<div class='section'>关联人基本信息</div><table cellpadding='2'>");
         html.append("<tr><td class='label'>对手方姓名：</td><td class='value'>").append(escapeHtml(rel.getName())).append("</td></tr>");
-        html.append("<tr><td class='label'>交易类型：</td><td class='value'>").append(familyRel != null ? "家庭往来(" + familyRel + ")" : escapeHtml(subTypeFilter != null ? subTypeFilter : displaySubOf(rel))).append("</td></tr>");
+        String scopedSub = subTypeFilter != null ? subTypeFilter
+                : (majorFilter != null && subInMajor(rel.getName(), majorFilter) != null
+                ? subInMajor(rel.getName(), majorFilter) : displaySubOf(rel));
+        html.append("<tr><td class='label'>交易类型：</td><td class='value'>").append(familyRel != null ? "家庭往来(" + familyRel + ")" : escapeHtml(scopedSub)).append("</td></tr>");
         html.append("<tr><td class='label'>核心类型：</td><td class='value'>").append(escapeHtml(rel.getCoreType())).append("</td></tr>");
         String sc = "高".equals(rel.getSuspicionLevel()) ? "high" : "中".equals(rel.getSuspicionLevel()) ? "medium" : "low";
         html.append("<tr><td class='label'>可疑度：</td><td class='").append(sc).append("'>").append(isFamilyMember(rel.getName()) ? "低(家庭成员)" : escapeHtml(rel.getSuspicionLevel())).append("</td></tr></table>");
@@ -862,7 +985,7 @@ public class RelationshipAnalysisPanel extends JPanel {
         }
         // 亲密关系信号同样只对自然人对手方（含家庭往来）展示
         boolean naturalParty = TransactionCategoryAnalyzer.NATURE_NATURAL.equals(
-                TransactionCategoryAnalyzer.natureOfSub(displayTypeOf(rel)));
+                TransactionCategoryAnalyzer.natureOfSub(scopedSub));
         boolean hasIntimate = naturalParty && rel.getIntimateTransactionCount() > 0;
         if (hasIntimate) {
             html.append("<div class='intimate-box'><div style='font-weight:bold;color:")

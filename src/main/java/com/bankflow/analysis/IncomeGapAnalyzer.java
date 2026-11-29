@@ -19,14 +19,15 @@ import java.util.*;
  * 「合法收入 vs 资产消费缺口」审计。
  *
  * 口径（务必与界面说明保持一致）：
- *   支出 = 消费类转出（日常消费/医疗教育/生活缴费/机构支出） + 保险净投入 + 理财净买入
- *   未解释差额 = 支出 − max(工资流水, 个税申报收入)
+ *   支出 = 消费类转出（日常消费/医疗教育/生活缴费/交通出行/房产和车位/机动车/第三方支付）
+ *        + 保险净投入 + 理财净买入
+ *   差额 = 支出 − max(工资流水, 个税申报收入)
  *
  * 其中：
- *   - 消费类转出、金融理财转入/转出、家庭保险转入/转出，全部取
+ *   - 消费类转出、理财类（证券基金/信托理财）转入/转出、家庭保险转入/转出，全部取
  *     {@link TransactionCategoryAnalyzer.Summary} 的分类落库结果，本分析器不再自建一套口径；
  *   - 保险净投入 = 分类「家庭保险」转出 − 转入（与交易类型统计同一个数，同源不重算）；
- *   - 理财净买入 = 金融理财转出 − 转入（整体净额，不做 clamp）：净赎回时为负，直接冲减支出；
+ *   - 理财净买入 = 理财类转出 − 转入（整体净额，不做 clamp）：净赎回时为负，直接冲减支出；
  *     年度/月度逐期同样取净额，各期相加与全期净额一致。
  *
  * 刻意不计入缺口的两类，单独展示以免口径被质疑：
@@ -91,9 +92,9 @@ public class IncomeGapAnalyzer {
         public BigDecimal consumeExpense = BigDecimal.ZERO;
         /** 四个消费子类各自的转出，供台账穿透 */
         public final Map<String, BigDecimal> consumeBySub = new LinkedHashMap<>();
-        /** 新口径支出③：金融理财转出（取分类落库） */
+        /** 新口径支出③：理财类转出（取分类落库） */
         public BigDecimal financeOut = BigDecimal.ZERO;
-        /** 新口径支出③：金融理财转入（取分类落库） */
+        /** 新口径支出③：理财类转入（取分类落库） */
         public BigDecimal financeIn = BigDecimal.ZERO;
         /** 保险支出（保费）：取分类落库「家庭保险」转出，单列，不并入理财申购 */
         public BigDecimal insuranceBuy = BigDecimal.ZERO;
@@ -104,7 +105,7 @@ public class IncomeGapAnalyzer {
             return insuranceBuy.subtract(insuranceRedeem);
         }
 
-        /** 理财净买入 = 金融理财转出 − 转入（净额，可为负：净赎回直接冲减支出） */
+        /** 理财净买入 = 理财类转出 − 转入（净额，可为负：净赎回直接冲减支出） */
         public BigDecimal financeNetBuy() {
             return financeOut.subtract(financeIn);
         }
@@ -167,7 +168,7 @@ public class IncomeGapAnalyzer {
         }
     }
 
-    /** 一笔分类后的交易明细（通用，供台账各列双击穿透核实；原"不明流入"专用条目泛化而来） */
+    /** 一笔分类后的交易明细（通用，供台账各列双击穿透核实） */
     public static class CategoryEntry {
         public int category;           // CAT_*
         public boolean income;         // 进账方向（工资冲减/理财申购等为出账方向）
@@ -394,7 +395,7 @@ public class IncomeGapAnalyzer {
     }
 
     /**
-     * @param categorySummary 分类落库结果（store 的 categorySummary）：消费类转出、金融理财、
+     * @param categorySummary 分类落库结果（store 的 categorySummary）：消费类转出、理财类、
      *                        家庭保险、房产和车位、机动车全部取它的年度/月度汇总与逐笔归属；
      *                        为 null 时不再退回任何旧口径，台账与五桶保持分类空态
      */
@@ -521,7 +522,7 @@ public class IncomeGapAnalyzer {
                 person, records, salaryCpFlows.keySet());
         result.transfers = transfers;
         result.salaryCounterparties.addAll(salaryCpFlows.keySet());
-        // 支出侧改读分类落库：消费类转出、金融理财转入/转出、家庭保险转入/转出，统一一个来源
+        // 支出侧改读分类落库：消费类转出、理财类转入/转出、家庭保险转入/转出，统一一个来源
         applyCategoryExpense(yearMap, monthMap, categorySummary);
 
         // 本人同名贷记：已被规则①配对的部分不再单列（已由「本人对划」块承接），未配对的单独成块
@@ -691,7 +692,7 @@ public class IncomeGapAnalyzer {
     }
 
     /**
-     * 把分类落库的年度/月度结果灌进台账行：消费类转出、金融理财转入/转出、家庭保险转入/转出、工资流入。
+     * 把分类落库的年度/月度结果灌进台账行：消费类转出、理财类转入/转出、家庭保险转入/转出、工资流入。
      * 分类汇总缺失时不再退回任何旧口径：台账保持分类空态并打出告警，由上游保证分类先于缺口落库。
      */
     private static void applyCategoryExpense(Map<Integer, GapRow> yearMap,

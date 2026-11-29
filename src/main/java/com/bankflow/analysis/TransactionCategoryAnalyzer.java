@@ -22,7 +22,7 @@ import java.util.Set;
 import java.util.TreeMap;
 
 /**
- * 交易类型统计：把 26 个子类映射到 6 个大类，并判定对手方性质。
+ * 交易类型统计：把 27 个子类映射到 6 个大类，并判定对手方性质。
  * <p>
  * 只读 {@link RelationshipAnalyzer.Relationship}（分析师已算好的类型/笔数/金额），
  * 不重扫流水。结果写入 AnalysisResultStore，界面只负责展示与筛选。
@@ -33,8 +33,10 @@ import java.util.TreeMap;
  * → 消费（房产和车位/机动车/交通出行/医疗/生活/日常/第三方支付）
  * → 证券 → 贷款 → 理财 → 称谓人名 → 店铺 → 拼音人名 → 机构 → 自然人 → 待核实。
  * <ul>
- *   <li>工资薪酬：直接复用 RelationshipAnalyzer 已用 SalaryDetector 判出的「工资收入」类型，
- *       与家庭资产页签共用同一套工资口径，不自建关键词表，也不覆盖它的结论。</li>
+ *   <li>工资薪酬：优先复用 RelationshipAnalyzer 已用 SalaryDetector 判出的工资类型（SUB_SALARY），
+ *       与家庭资产页签共用同一套工资口径，不自建关键词表，也不覆盖它的结论；
+ *       另补一道逐笔薪资文本（备注/摘要写明工资的转入），与空对手方分支共用同一词表与排除规则，
+ *       避免对手方是「XX银行股份有限公司」时整体行为判定不过而漏成机构往来。</li>
  *   <li>现金存取：复用异常交易检测的现金判定与存现/取现词表，去掉 1 万元门槛，
  *       只决定子类归属，不改异常检测页本身的阈值行为。</li>
  *   <li>通道优先于专户：名字命中通道词或八个裸品牌名，即使含「专户」也判支付通道；
@@ -43,8 +45,11 @@ import java.util.TreeMap;
  *       该对手方只有转出、没有任何转入 → 整组落「第三方支付」（消费类）；
  *       只要有一笔转入（备付金回流、通道提现等）→ 整组留「支付通道（用途不明）」（资金往来）。</li>
  *   <li>内部户：产品户/募集/兑付/挂账/现金户/赎回户/赎回账户/申购户/本金户/待处理等记账科目。</li>
- *   <li>机构类按整体净额分流：净流出（≤0）并入「日常消费」，净流入留「机构往来」；
- *       原「机构支出」子类已取消，不保留任何标记。</li>
+ *   <li>外汇兑换：备注/摘要/交易类型/商户写明结汇/售汇/购汇/外汇兑换/外汇买卖/币种折算，
+ *       且对手方是银行或本人账户才成立；币种不是人民币只作辅助线索，单看币种不算，
+ *       外币账户的工资、消费、理财仍走各自子类。本人账户互转先于这里剔除，不会被收进兑换。</li>
+ *   <li>机构类：单笔转入直接留「机构往来」；本笔是出账时才按对手方净额分流，
+ *       净流出（≤0）并入「日常消费」，净流入仍留「机构往来」；不设独立的机构支出子类。</li>
  * </ul>
  */
 public class TransactionCategoryAnalyzer {
@@ -98,6 +103,8 @@ public class TransactionCategoryAnalyzer {
     /** 家庭成员往来：沿用 FamilyFlowClassifier 的认定结果，留在资金往来 */
     public static final String SUB_FAMILY = "家庭往来";
     public static final String SUB_ORG = "机构往来";
+    /** 资金往来：结汇/售汇/购汇等外汇兑换，对手方须是银行或本人账户，只看币种不成立 */
+    public static final String SUB_FX = "外汇兑换";
     /** 待核实的五个子类 */
     public static final String SUB_CASH = "现金存取";
     public static final String SUB_BANK_INTERNAL = "银行内部户";
@@ -109,7 +116,7 @@ public class TransactionCategoryAnalyzer {
     public static final String[] SUB_ORDER = {SUB_SALARY,
             SUB_SECURITIES, SUB_INSURANCE, SUB_FINANCE,
             SUB_CREDIT_CARD_REPAY, SUB_MORTGAGE, SUB_CAR_LOAN, SUB_BUSINESS_LOAN, SUB_CONSUMER_LOAN, SUB_LOAN,
-            SUB_CHANNEL_INBOUND, SUB_NATURAL, SUB_FAMILY, SUB_ORG,
+            SUB_CHANNEL_INBOUND, SUB_NATURAL, SUB_FAMILY, SUB_ORG, SUB_FX,
             SUB_HOUSING, SUB_VEHICLE, SUB_TRANSPORT, SUB_MEDICAL, SUB_UTILITY, SUB_DAILY, SUB_CHANNEL,
             SUB_CASH, SUB_BANK_INTERNAL, SUB_ACCOUNT, SUB_MISSING_PARTY, SUB_UNKNOWN};
 
@@ -145,6 +152,7 @@ public class TransactionCategoryAnalyzer {
         SUB_TO_MAJOR.put(SUB_NATURAL, MAJOR_TRANSFER);
         SUB_TO_MAJOR.put(SUB_FAMILY, MAJOR_TRANSFER);
         SUB_TO_MAJOR.put(SUB_ORG, MAJOR_TRANSFER);
+        SUB_TO_MAJOR.put(SUB_FX, MAJOR_TRANSFER);
 
         SUB_TO_MAJOR.put(SUB_CASH, MAJOR_PENDING);
         SUB_TO_MAJOR.put(SUB_BANK_INTERNAL, MAJOR_PENDING);
@@ -187,6 +195,13 @@ public class TransactionCategoryAnalyzer {
             "待清算", "清算账户", "专户", "过渡户", "汇差", "内部户", "归集户", "归集", "尾箱",
             "平账", "暂收", "暂付", "应付", "应收", "挂账", "现金户", "待处理"};
 
+    /**
+     * 个贷条线的平账科目（如「个贷系统平账专户」「个贷系统平账专户A户」）：
+     * 虽含「专户」会命中内部户，但它服务个贷放款/还款清算，按用户口径整组归贷款类（用途不明），
+     * 因此在内部户判定之前单独拦一道。
+     */
+    private static final String[] LOAN_BALANCING_WORDS = {"个贷系统平账", "个贷平账", "贷款平账"};
+
     /** 逐笔信用卡还款：备注/摘要/交易类型/商户任一命中还款词，且本笔为转出 → 信用卡还款 */
     private static final String[] CREDIT_CARD_REPAY_WORDS = {
             "信用卡预约还款", "贷记卡预约还款", "贷记卡约定扣款", "信用卡约定还款",
@@ -206,9 +221,9 @@ public class TransactionCategoryAnalyzer {
     /** 车贷金融/租赁机构：名称命中且带汽车/车辆/购车语境 → 车贷，不依赖 LOAN_WORDS 触发 */
     private static final String[] CAR_FINANCE_WORDS = {"汽车金融", "汽车财务", "汽车租赁", "融资租赁"};
 
-    /** 经营贷 */
+    /** 经营贷（微贷：小微企业贷款，与小微贷同族） */
     private static final String[] BUSINESS_LOAN_WORDS = {
-            "经营贷", "小微贷", "商户贷", "生意贷", "助业贷", "税贷"};
+            "经营贷", "小微贷", "微贷", "商户贷", "生意贷", "助业贷", "税贷"};
 
     /** 消费贷/网络消费贷 */
     private static final String[] CONSUMER_LOAN_WORDS = {
@@ -232,7 +247,13 @@ public class TransactionCategoryAnalyzer {
     private static final String[] DAILY_WORDS = {
             "超市", "商场", "百货", "便利店", "餐饮", "饭店", "餐厅", "酒店", "宾馆", "食品", "加油",
             "石化", "石油", "购物", "商城", "专卖", "烟酒", "服饰", "服装", "母婴", "生鲜", "菜市场",
-            "外卖", "咖啡", "影城", "影院", "健身", "美容", "美发"};
+            "外卖", "咖啡", "影城", "影院", "健身", "美容", "美发",
+            // 「沃尔玛（中国）投资有限公司」含「投资」，会被理财误收，先按商超抢到日常消费
+            "沃尔玛",
+            // 汽车后市场：汽修/汽配/养护属使用成本，不归机动车（购车）；
+            // 机动车分支命中 VEHICLE_EXCLUDE_WORDS（维修/保养/充电）后会落回普通规则，由这里接住
+            "汽修", "汽车维修", "修车", "汽配", "汽车配件", "汽车养护", "养车",
+            "汽车保养", "汽车美容"};
 
     /**
      * 交通出行（只装使用成本，不含购车/车贷/维修保养）。
@@ -257,7 +278,17 @@ public class TransactionCategoryAnalyzer {
             // 租车 / 共享单车
             "共享单车", "哈啰", "摩拜", "青桔", "美团单车", "神州租车", "一嗨租车", "租车"};
 
-    private static final String[] LOAN_WORDS = {"贷款", "还款", "按揭", "分期", "信用卡", "消费金融", "汽车金融"};
+    /**
+     * 外汇兑换（资金往来）：只认明确的兑换动作用语。
+     * 币种不是人民币只是辅助线索，单看币种不成立——外币账户的工资、消费、理财仍走各自子类。
+     */
+    private static final String[] FX_WORDS = {
+            "结汇", "售汇", "购汇", "外汇兑换", "外汇买卖", "币种折算", "外汇折算"};
+
+    /** 外汇兑换误伤排除：「零售汇款」里恰好含「售汇」二字，属汇款业务，不是兑换 */
+    private static final String[] FX_EXCLUDE_WORDS = {"零售汇款"};
+
+    private static final String[] LOAN_WORDS = {"贷款", "放款", "还款", "按揭", "分期", "信用卡", "消费金融", "汽车金融"};
 
     private static final String[] FINANCE_WORDS = {
             "理财", "信托", "期货", "资管", "资产管理", "财富管理", "投资", "交易所"};
@@ -943,19 +974,26 @@ public class TransactionCategoryAnalyzer {
                     ? RelationshipAnalyzer.resolveRelatedParty(r.name, r.counterparty,
                             r.debitCredit, r.summary, r.remark, r.merchant, targetPerson)
                     : (r.counterparty != null ? r.counterparty.trim() : "");
-            String sub;
-            if (name == null) {
-                // 本人账户互转（已配对对划 / 同名本人划转）不进分类，单独记账供页签明示
-                if (isOwnTransfer(r, income, targetPerson, transfers)) {
-                    if (income) {
-                        summary.excludedInflow = summary.excludedInflow.add(amount);
-                        summary.excludedInflowCount++;
-                    } else {
-                        summary.excludedOutflow = summary.excludedOutflow.add(amount);
-                        summary.excludedOutflowCount++;
-                    }
-                    continue;
+            // 占位符（"-"、"\\N"、"/"、"未知"等）统一折成空对手方：
+            // 一是与空串合并成同一个「对手方缺失」桶，二是让它走空对手方路径（现金、工资、消费）
+            if (name != null && isMissingName(name)) name = "";
+            // 本人账户互转（已配对对划 / 同名本人划转）不进分类，单独记账供页签明示。
+            // 必须先于空/有名字分支：银行常把对手方写成「本人姓名 + ADD.地址」，
+            // 这类转出腿有名字，若只在空对手方分支里判，同一笔对划会被名字判定兜成日常消费
+            if (isOwnTransfer(r, income, targetPerson, transfers)) {
+                if (income) {
+                    summary.excludedInflow = summary.excludedInflow.add(amount);
+                    summary.excludedInflowCount++;
+                } else {
+                    summary.excludedOutflow = summary.excludedOutflow.add(amount);
+                    summary.excludedOutflowCount++;
                 }
+                continue;
+            }
+            String sub;
+            if (name == null || name.isEmpty()) {
+                // 占位符（"-"、"\\N" 等）归一后也是空串，必须与空对手方走同一条路径，
+                // 否则会进有名字分支、被 isMissingName 直接判成「对手方缺失」，现金判定失效
                 // 空对手方 + 本笔转入 + 备注/摘要/交易类型/商户命中共享薪资文本词表 → 工资薪酬。
                 // 方向只认转入；本人缴费（缴存/充值）由 matchSalaryText 内部排除，不开转出白名单。
                 sub = null;
@@ -969,9 +1007,15 @@ public class TransactionCategoryAnalyzer {
                 }
                 // 现金存取：空对手方的存现/取现不再落「对手方缺失」
                 if (sub == null && isCashRecord(r)) sub = SUB_CASH;
+                // 结汇/售汇/购汇等兑换文本、对手方列为空但本方开户行是银行：归资金往来的外汇兑换，
+                // 不再落「对手方缺失」；「零售汇款」等普通汇款由排除词挡掉
+                if (sub == null && isEmptyCounterpartyForeignExchange(r)) sub = SUB_FX;
                 // 空对手方接上既有消费判定：摘要/备注/交易类型/商户任一命中现有词表即落对应消费子类；
                 // 房产/机动车按单笔金额套阈值（整组只有一个空对手方，累计转出必然超阈值，不能用累计口径）
                 if (sub == null) sub = consumeSubTypeOfEmptyCounterparty(r, !income);
+                // 空对手方的贷款文本同样还原用途（如摘要「收回贷款本息」「个贷还款」）：
+                // 复用有名分支的贷种判定，认不出具体贷种落「贷款还款（用途不明）」，不兜进对手方缺失
+                if (sub == null) sub = loanSubTypeOfEmptyCounterparty(r);
                 // 其余空对手方一律落「对手方缺失」，保证原始流水全覆盖
                 if (sub == null) sub = SUB_MISSING_PARTY;
             } else {
@@ -982,13 +1026,24 @@ public class TransactionCategoryAnalyzer {
                 BigDecimal cpOut = expenseByName.get(name);
                 if (cpOut == null) cpOut = expenseByKey.get(nameKey(name));
                 // 房产和车位、机动车按对手方累计转出定档；机构分流仍看对手方整体净额
-                sub = familyNames != null && familyNames.contains(name)
-                        ? SUB_FAMILY
-                        : subTypeOf(name, relType, !income, cpNet, cpOut,
-                                InternalTransferAnalyzer.isInsuranceCounterparty(r),
-                                isCreditCardRepayRecord(r),
-                                isCashRecord(r),
-                                loanTextOf(r));
+                // 外汇兑换在名字判定之前拦一道：文本口径为主，还要求对手方是银行或本人账户，
+                // 单看币种不算，保证外币账户的工资/消费/理财不受影响
+                if (isForeignExchangeRecord(r, name, targetPerson)) {
+                    sub = SUB_FX;
+                } else if (familyNames != null && familyNames.contains(name)) {
+                    sub = SUB_FAMILY;
+                } else if (income && isSalaryTextRecord(r)) {
+                    // 逐笔薪资文本兜底：对手方是「XX银行股份有限公司」这类机构名时，
+                    // 关系表按对手方整体判工资可能过不了行为判定（净流入比例/月度规律），
+                    // 但单笔备注写明工资的转入仍归工资薪酬；与空对手方分支共用同一词表与排除规则
+                    sub = SUB_SALARY;
+                } else {
+                    sub = subTypeOf(name, relType, !income, cpNet, cpOut,
+                            InternalTransferAnalyzer.isInsuranceCounterparty(r),
+                            isCreditCardRepayRecord(r),
+                            isCashRecord(r),
+                            loanTextOf(r));
+                }
             }
             String major = majorOf(sub);
 
@@ -1094,7 +1149,8 @@ public class TransactionCategoryAnalyzer {
         if (targetPerson == null) return false;
         String cp = r.counterpartyClean != null ? r.counterpartyClean.trim()
                 : (r.counterparty != null ? r.counterparty.trim() : "");
-        return !cp.isEmpty() && nameKey(cp).equals(nameKey(targetPerson));
+        // 同名比对与关联人解析共用同一口径：去空白，并忽略银行拼上的「ADD.地址」后缀
+        return !cp.isEmpty() && RelationshipAnalyzer.isSamePersonName(cp, targetPerson);
     }
 
     private static void accumulatePeriod(PeriodStat stat, String major, String sub,
@@ -1156,6 +1212,11 @@ public class TransactionCategoryAnalyzer {
         return list.toArray(new String[0]);
     }
 
+    /** 是否为已登记的 27 个子类之一：界面渲染胶囊/列值前用它挡掉旧版本残留或脏值 */
+    public static boolean isKnownSub(String subType) {
+        return subType != null && SUB_TO_MAJOR.containsKey(subType.trim());
+    }
+
     /**
      * 核心判定：对手方名称 + 分析器关系类型 → 子类（不带金额，房产/机动车不成立）。
      * 逐笔属性（保险/现金/信用卡还款）在下面的重载里传入，这里只能按名字判。
@@ -1179,7 +1240,7 @@ public class TransactionCategoryAnalyzer {
      * 核心判定：房产和车位、机动车按对手方累计转出金额定档，整组（转出记录）归入。
      *
      * @param outflow 本笔是否转出；房产和车位、机动车只认转出方向
-     * @param counterpartyNet     对手方整体净额；机构类按它分流（null 时按本笔方向）
+     * @param counterpartyNet     对手方整体净额；机构类只在本笔出账时用它分流（转入直接留机构往来）
      * @param counterpartyOutflow 对手方累计转出金额；null 表示未知，房产/机动车不成立
      */
     public static String subTypeOf(String name, String relationshipType, boolean outflow,
@@ -1230,7 +1291,7 @@ public class TransactionCategoryAnalyzer {
      * 逐笔判定入口（带贷款用途文本）：贷款类内部再按用途拆成
      * 信用卡还款 → 房贷按揭 → 车贷 → 经营贷 → 消费贷 → 贷款还款（用途不明）。
      *
-     * @param loanText 本笔备注/摘要/交易类型/商户拼接文本，仅用于识别贷款用途
+     * @param loanText 本笔备注/摘要/交易类型/商户拼接文本：用于识别贷款用途，也用于名字认不出消费子类时还原交通出行
      */
     static String subTypeOf(String name, String relationshipType, boolean outflow,
                             BigDecimal counterpartyNet, BigDecimal counterpartyOutflow,
@@ -1239,7 +1300,7 @@ public class TransactionCategoryAnalyzer {
         String n = name == null ? "" : name.trim();
         if (isMissingName(n)) return SUB_MISSING_PARTY;
         // 工资最高优先：直接复用 SalaryDetector 的结论
-        if ("工资收入".equals(relationshipType)) return SUB_SALARY;
+        if (SUB_SALARY.equals(relationshipType)) return SUB_SALARY;
         // 保险四字段优先于通道/专户/消费：经支付宝、银联代扣的保费也必须落「家庭保险」；
         // 姓名侧复用 InternalTransferAnalyzer 的唯一保险判定（含保险后缀与银行/证券排除词）
         if (insuranceRecord || InternalTransferAnalyzer.isInsuranceCounterparty(n)) return SUB_INSURANCE;
@@ -1251,6 +1312,10 @@ public class TransactionCategoryAnalyzer {
         if (isSecuritiesClearingAccount(n)) return SUB_SECURITIES;
         // 信用卡清算/款项户：备注缺失时按名字兜底落「信用卡还款」（如信用卡存放清算款项户）
         if (isCreditCardClearingAccount(n)) return SUB_CREDIT_CARD_REPAY;
+        // 贷款用途还原：对手方常是银行或支付平台，名字不含「按揭/车贷/贷款」等字样，
+        // 只靠名字会漏到账户类，故按备注/摘要/交易类型/商户还原贷种；认不出落「贷款还款（用途不明）」
+        String loanTextSub = loanTextSub(n, loanText);
+        if (loanTextSub != null) return loanTextSub;
         // 通道优先于专户；先做用途还原（用途优先、通道兜底），认不出再按对手方整体方向分流：
         // 该对手方只有转出、没有任何转入 → 整组落「第三方支付」（消费类）；
         // 只要有一笔转入（备付金回流、通道提现）→ 整组留「支付通道（用途不明）」（资金往来）
@@ -1260,6 +1325,8 @@ public class TransactionCategoryAnalyzer {
             return onlyOutflowCounterparty(counterpartyNet, counterpartyOutflow)
                     ? SUB_CHANNEL : SUB_CHANNEL_INBOUND;
         }
+        // 个贷系统平账专户一类：银行个贷条线的平账科目，整组归贷款类（用途不明），不落内部户
+        if (isLoanBalancingAccount(n)) return SUB_LOAN;
         if (isBankInternalAccount(n)) return pendingSubType(n);
 
         // 车贷金融/租赁机构：先于消费子类与机构净额分流，避免被兜底成日常消费
@@ -1267,6 +1334,10 @@ public class TransactionCategoryAnalyzer {
 
         String consume = consumeSubType(n, outflow, counterpartyOutflow);
         if (consume != null) return consume;
+
+        // 出行线索常只写在商户/备注里：对手方是平台公司（如「高德信息技术有限公司」+ 商户「支付宝-高德打车」），
+        // 名字侧认不出任何消费子类时，按同一份四字段文本还原「交通出行」，避免被机构净额分流兜成日常消费
+        if (loanText != null && containsAny(loanText, TRANSPORT_WORDS)) return SUB_TRANSPORT;
 
         // 银行货基与内部记账科目、协会会费：不归证券，强制落账户类
         if (containsAny(n, SECURITIES_BANK_WORDS) || n.contains("协会")) return SUB_ACCOUNT;
@@ -1289,8 +1360,25 @@ public class TransactionCategoryAnalyzer {
      * 贷款用途判定：信用卡 → 房贷按揭 → 车贷 → 经营贷 → 消费贷 → 用途不明。
      * 只按文本判定，不用「每月固定日、金额稳定」等规律猜测；判不出的一律进兜底。
      */
-    private static String loanPurposeSub(String name, String loanText) {
-        String text = (loanText == null ? "" : loanText);
+    /**
+     * 按文本还原贷种（有对手方分支用）：备注/摘要/交易类型/商户命中贷款语境词即认，
+     * 贷种交给与空对手方分支同一个 {@link #loanPurposeSub}，认不出落「贷款还款（用途不明）」。
+     * 文本命中消费词时让位给消费（避免「分期购物」「信用卡消费」被贷款词抢走）。
+     */
+    private static String loanTextSub(String name, String text) {
+        if (text == null || text.isEmpty()) return null;
+        if (consumptionPurposeOf(text) != null) return null;
+        boolean loanText = containsAny(text, MORTGAGE_WORDS)
+                || containsAny(text, CAR_LOAN_WORDS)
+                || containsAny(text, BUSINESS_LOAN_WORDS)
+                || containsAny(text, CONSUMER_LOAN_WORDS)
+                || containsAny(text, CREDIT_CARD_REPAY_WORDS)
+                || text.contains("贷款") || text.contains("放款")
+                || text.contains("还款") || text.contains("还本");
+        return loanText ? loanPurposeSub(name, text) : null;
+    }
+
+    private static String loanPurposeSub(String name, String loanText) {        String text = (loanText == null ? "" : loanText);
         if (containsAny(name, CREDIT_CARD_NAME_WORDS) || containsAny(text, CREDIT_CARD_NAME_WORDS)
                 || containsAny(text, CREDIT_CARD_REPAY_WORDS)) return SUB_CREDIT_CARD_REPAY;
         if (containsAny(name, MORTGAGE_WORDS) || containsAny(text, MORTGAGE_WORDS)) return SUB_MORTGAGE;
@@ -1362,10 +1450,15 @@ public class TransactionCategoryAnalyzer {
                 && !isFundFalsePositive(text);
     }
 
-    /** 机构类分流：有对手方净额就按净额（净流出并入日常消费），否则按本笔方向 */
+    /**
+     * 机构类分流：单笔转入一律留「机构往来」——同桶的冲正/负金额记录可能把净额拉负，
+     * 不能用净额反推本笔是消费；只有本笔是出账时才按对手方净额分流：
+     * 净流出（≤0）并入「日常消费」，净流入仍留「机构往来」。
+     */
     private static String orgSubType(BigDecimal counterpartyNet, boolean outflow) {
+        if (!outflow) return SUB_ORG;
         if (counterpartyNet != null) return counterpartyNet.signum() <= 0 ? SUB_DAILY : SUB_ORG;
-        return outflow ? SUB_DAILY : SUB_ORG;
+        return SUB_DAILY;
     }
 
     /** 待核实按名字三拆：账户类 → 银行内部户 → 其他未识别；缺失与现金存取已在外层处理 */
@@ -1453,6 +1546,11 @@ public class TransactionCategoryAnalyzer {
         return containsAny(n, ACCOUNT_WORDS) || containsAny(n, BANK_INTERNAL_WORDS);
     }
 
+    /** 个贷平账科目：先于内部户判定，整组落贷款类（用途不明） */
+    private static boolean isLoanBalancingAccount(String name) {
+        return name != null && containsAny(name.trim(), LOAN_BALANCING_WORDS);
+    }
+
     /**
      * 纯银行机构名：以银行/农商行/信用社结尾，且不含工会、机关、委员会等组织限定词。
      * 这类名字只可能是银行本身，不能按「机构净流出」落日常消费。
@@ -1512,6 +1610,60 @@ public class TransactionCategoryAnalyzer {
     private static String loanTextOf(TransactionRecord r) {
         if (r == null) return "";
         return nz(r.remark) + "|" + nz(r.summary) + "|" + nz(r.tradeType) + "|" + nz(r.merchant);
+    }
+
+    /**
+     * 外汇兑换文本：备注/摘要/交易类型/商户写明结汇/售汇/购汇/外汇兑换/外汇买卖/币种折算。
+     * 「零售汇款」这类恰好含「售汇」二字的普通汇款由排除词挡掉。
+     */
+    private static boolean hasForeignExchangeText(TransactionRecord r) {
+        String text = loanTextOf(r);
+        if (containsAny(text, FX_EXCLUDE_WORDS)) return false;
+        return containsAny(text, FX_WORDS);
+    }
+
+    /** 开户行/反馈单位是否银行机构（兼容「XX银行股份有限公司」「XX农商行」「XX信用社」等写法） */
+    private static boolean isBankInstitution(String bank) {
+        if (bank == null) return false;
+        String b = bank.trim();
+        if (b.isEmpty()) return false;
+        return b.contains("银行") || b.contains("农商行") || b.contains("信用社");
+    }
+
+    /**
+     * 外汇兑换：备注/摘要/交易类型/商户写明结汇/售汇/购汇/外汇兑换/外汇买卖/币种折算，
+     * 且对手方是银行或本人账户才成立。
+     * <p>
+     * 币种不是人民币只作辅助线索，绝不单凭币种判定：外币账户的工资、消费、理财
+     * 一律走各自原有的子类，不会被收进「外汇兑换」。
+     */
+    private static boolean isForeignExchangeRecord(TransactionRecord r, String name, String targetPerson) {
+        if (r == null || name == null || name.trim().isEmpty()) return false;
+        if (!hasForeignExchangeText(r)) return false;
+        String n = name.trim();
+        if (isBankInstitution(n)) return true;
+        return targetPerson != null && !targetPerson.trim().isEmpty()
+                && nameKey(n).equals(nameKey(targetPerson));
+    }
+
+    /**
+     * 空对手方的外汇兑换：对手方列没写银行，但本方开户行（反馈单位）就是银行，兑换关系仍然成立。
+     * 只认明确兑换文本，普通汇款（含「零售汇款」）不在此列。
+     */
+    private static boolean isEmptyCounterpartyForeignExchange(TransactionRecord r) {
+        if (r == null || !hasForeignExchangeText(r)) return false;
+        return isBankInstitution(r.accountBank) || isBankInstitution(r.bank);
+    }
+
+    /**
+     * 空对手方的贷款判定：摘要/备注/交易类型/商户命中贷款词即归贷款类，
+     * 贷种交给与有名分支同一个 {@link #loanPurposeSub}，认不出落「贷款还款（用途不明）」。
+     * 放在消费判定之后，避免「分期购物」这类消费摘要被贷款词（分期）抢走。
+     */
+    private static String loanSubTypeOfEmptyCounterparty(TransactionRecord r) {
+        String text = loanTextOf(r);
+        if (!containsAny(text, LOAN_WORDS)) return null;
+        return loanPurposeSub("", text);
     }
 
     /**

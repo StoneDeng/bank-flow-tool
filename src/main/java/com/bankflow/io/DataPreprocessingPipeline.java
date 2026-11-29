@@ -115,6 +115,7 @@ public class DataPreprocessingPipeline {
                 .remark(get(row, cols.remarkIndex))
                 .merchant(get(row, cols.merchantIndex))
                 .tradeType(tradeType)
+                .bank(get(row, cols.feedbackUnitIndex))
                 .cashFlag(get(row, cols.cashFlagIndex))
                 .tradeBranch(get(row, cols.tradeBranchIndex))
                 .teller(get(row, cols.tellerIndex))

@@ -2915,11 +2915,9 @@ public class SummaryFlowPanel extends JPanel {
         SwingUtilities.invokeLater(() -> {
             clearSummaryFilters();
             summarySourceRowFilter = rows;
-            if (targetPerson != null && summaryNameColIndex >= 0
-                    && summaryNameColIndex < summaryColumnFilterComponents.size()) {
-                JComponent comp = summaryColumnFilterComponents.get(summaryNameColIndex);
-                if (comp instanceof JTextField) ((JTextField) comp).setText(targetPerson);
-            }
+            // 行号集合已经是对手方/子类的精确切片，不能再叠加「户名包含主体名」的条件：
+            // 家庭成员名下账户的腿、户名带后缀或为空的腿会被二次过滤掉，
+            // 导致笔数与金额小于分类层的同一口径（转出合计对不上）。
             summaryLastClickedModelRow = rows.iterator().next();
             summaryHighlightRow = -1;
             applySummaryFilter();

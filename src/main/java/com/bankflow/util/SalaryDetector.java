@@ -58,8 +58,8 @@ public final class SalaryDetector {
             "工资", "薪酬", "退休", "离休", "养老金", "社保",
             "公积金", "住房资金", "国管中心", "归集资金"};
 
-    /** 本人缴费类文本：命中即不算工资（个人养老金缴存/充值是自己缴费，不是收入）。 */
-    private static final String[] SALARY_TEXT_EXCLUDES = {"缴存", "充值"};
+    /** 本人缴费/报销类文本：命中即不算工资（缴存/充值是本人缴费，报销是费用回补，均不是工资收入）。 */
+    private static final String[] SALARY_TEXT_EXCLUDES = {"缴存", "充值", "报销"};
 
     /**
      * 薪资文本命中：全仓唯一判定出口。

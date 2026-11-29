@@ -126,6 +126,15 @@ public class TransactionRecord {
     
     // ==================== Builder模式 ====================
     
+    /**
+     * 查询/导出文件里的缺失值常写作 \N，统一归一成空字符串，
+     * 让对手方为空时走「空对手方」路径（现金存取、商户补全、工资文本识别）。
+     */
+    static String blankNullPlaceholder(String value) {
+        if (value == null) return null;
+        return "\\N".equals(value.trim()) ? "" : value;
+    }
+
     public static Builder builder() {
         return new Builder();
     }
@@ -134,12 +143,12 @@ public class TransactionRecord {
         private final TransactionRecord record = new TransactionRecord();
         
         public Builder name(String name) {
-            record.name = name;
+            record.name = blankNullPlaceholder(name);
             return this;
         }
         
         public Builder counterparty(String counterparty) {
-            record.counterparty = counterparty;
+            record.counterparty = blankNullPlaceholder(counterparty);
             return this;
         }
         

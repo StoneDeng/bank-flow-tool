@@ -11,6 +11,7 @@ import java.math.BigDecimal;
 import java.math.RoundingMode;
 import java.time.LocalDateTime;
 import java.util.*;
+import java.util.regex.Pattern;
 import java.util.stream.Collectors;
 
 /**
@@ -21,6 +22,11 @@ public class RelationshipAnalyzer implements Analyzer {
     
     private static final BankFlowLogger logger = BankFlowLogger.getLogger(RelationshipAnalyzer.class);
     
+    // ======== 姓名归一 ========
+    /** 姓名归一键：去半角空白、全角空格、零宽字符 */
+    private static final Pattern NAME_SPACE_PATTERN =
+            Pattern.compile("[\\s\\u3000\\u200B\\u200C\\u200D\\uFEFF]");
+
     // ======== 交易笔数阈值 ========
     private static final int HIGH_FREQUENCY_THRESHOLD = 100;       // 高频交易笔数阈值
     private static final int FREQUENT_TRANSACTION_THRESHOLD = 50;  // 频繁交易笔数阈值
@@ -312,7 +318,7 @@ public class RelationshipAnalyzer implements Analyzer {
             name.contains("房贷") || name.contains("按揭") ||
             name.contains("小额贷款") || name.contains("网贷") ||
             name.contains("信用卡还款")) {
-            return "贷款还款";
+            return TransactionCategoryAnalyzer.SUB_LOAN;
         }
 
         // 1. 检查是否为第三方支付通道（不是真实关联人）
@@ -323,27 +329,32 @@ public class RelationshipAnalyzer implements Analyzer {
         // 2. 检查是否为工资收入
         // 2a. 普通薪资：委托给 SalaryDetector 统一判定（需要行为特征：≥6笔、月度规律）
         if (isSuspectedSalary(name, info)) {
-            return "工资收入";
+            return TransactionCategoryAnalyzer.SUB_SALARY;
         }
         // 2b. 公积金相关：直接文本匹配（公积金是工资的组成部分，不需要行为特征）
         // 词表与分类空对手方分支共用 SalaryDetector.matchSalaryText，不再另抄一份常量；
         // 仍不委托 isSuspectedSalary，因为公积金交易可能只有1-2笔，过不了行为判定。
         if (SalaryDetector.matchSalaryText(name)) {
-            return "工资收入";
+            return TransactionCategoryAnalyzer.SUB_SALARY;
         }
 
-        // 3. 检查是否为金融理财（扩大关键词范围，覆盖所有金融机构）
-        if (name.contains("证券") || name.contains("基金") || name.contains("理财") ||
-            name.contains("投资") || name.contains("信托") || name.contains("保险") ||
-            name.contains("开放式") || name.contains("封闭式") || name.contains("净值") ||
-            name.contains("申购") || name.contains("赎回") || name.contains("定投") ||
+        // 3. 检查是否为金融理财（保险 → 家庭保险；证券/基金 → 证券基金；其余 → 信托理财）
+        if (name.contains("保险") || name.contains("养老") || name.contains("人寿") ||
+            name.contains("财险") || name.contains("寿险")) {
+            return TransactionCategoryAnalyzer.SUB_INSURANCE;
+        }
+        if (name.contains("证券") || name.contains("基金") || name.contains("股票") ||
+            name.contains("债券") || name.contains("期货") || name.contains("外汇") ||
+            name.contains("资管") || name.contains("申购") || name.contains("赎回") ||
+            name.contains("定投") || name.contains("开放式") || name.contains("封闭式") ||
+            name.contains("净值")) {
+            return TransactionCategoryAnalyzer.SUB_SECURITIES;
+        }
+        if (name.contains("理财") || name.contains("投资") || name.contains("信托") ||
             name.contains("乾元") || name.contains("日鑫") || name.contains("月溢") ||
             name.contains("天添") || name.contains("天溢") || name.contains("利得") ||
-            name.contains("增利") || name.contains("稳利") || name.contains("股票") ||
-            name.contains("债券") || name.contains("期货") || name.contains("外汇") ||
-            name.contains("资管") || name.contains("养老") || name.contains("人寿") ||
-            name.contains("财险") || name.contains("寿险")) {
-            return "金融理财";
+            name.contains("增利") || name.contains("稳利")) {
+            return TransactionCategoryAnalyzer.SUB_FINANCE;
         }
 
         // 4. 检查是否为生活缴费
@@ -390,7 +401,7 @@ public class RelationshipAnalyzer implements Analyzer {
         
         // 7. 家庭往来 → 不在这里判断！由多源数据融合机制自动标记
         
-        return "其他交易";
+        return TransactionCategoryAnalyzer.SUB_UNKNOWN;
     }
     
     /**
@@ -520,16 +531,50 @@ public class RelationshipAnalyzer implements Analyzer {
             }
         }
         if (targetName == null) return cp;
-        if (targetName.equals(n) || targetName.equals(cp)) {
-            String relatedParty = targetName.equals(n) ? cp : n;
-            // 目标人员自己（自转账户）不进入关联人；信用卡/贷款还款等摘要例外
-            if (relatedParty.equals(targetName)) {
+        String target = targetName.trim();
+        if (target.equals(n) || target.equals(cp)) {
+            String relatedParty = target.equals(n) ? cp : n;
+            // 目标人员自己（自转账户）不进入关联人；信用卡/贷款还款等摘要例外；
+            // 对手方名可能被银行拼上「ADD.地址」，同名本人同样按自转处理
+            if (isSamePersonName(relatedParty, target)) {
                 return (isLoanRepaymentSummary(tradeSummary) || isCreditCardRepayment(remark, tradeSummary))
                         ? "信用卡还款" : null;
             }
             return relatedParty;
         }
+        // 本方姓名在名称列、对手方列则是「本人姓名 + ADD.地址」：同一人的自转，不单独成对手方
+        if (isSamePersonName(cp, target)) {
+            return (isLoanRepaymentSummary(tradeSummary) || isCreditCardRepayment(remark, tradeSummary))
+                    ? "信用卡还款" : null;
+        }
         return null;
+    }
+
+    /** 姓名归一键：去半角/全角空白与零宽字符，供同名本人比对 */
+    private static String personKey(String name) {
+        return name == null ? "" : NAME_SPACE_PATTERN.matcher(name).replaceAll("");
+    }
+
+    /**
+     * 同名本人判定：银行常把对手方名拼上「ADD.地址」（如「彭丹  ADD.北京市西城区…」），
+     * 去掉地址后缀后与本方姓名一致即视为同一人，不单独成对手方，也不落消费。
+     */
+    static boolean isSamePersonName(String a, String b) {
+        String ra = a == null ? "" : a.trim();
+        String rb = b == null ? "" : b.trim();
+        if (ra.isEmpty() || rb.isEmpty()) return false;
+        // 常见情况没有空白或地址后缀，先走零分配的快速比较
+        if (ra.equals(rb)) return true;
+        String ka = personKey(ra);
+        String kb = personKey(rb);
+        if (ka.equals(kb)) return true;
+        return stripAddressSuffix(ka).equals(kb) || stripAddressSuffix(kb).equals(ka);
+    }
+
+    /** 截掉「ADD.」起的地址后缀；没有则原样返回 */
+    private static String stripAddressSuffix(String key) {
+        int idx = key.toUpperCase(java.util.Locale.ROOT).indexOf("ADD.");
+        return idx > 0 ? key.substring(0, idx) : key;
     }
 
     /**
@@ -564,7 +609,7 @@ public class RelationshipAnalyzer implements Analyzer {
      */
     private String evaluateSuspicionLevel(RelationshipInfo info, String relationshipType) {
         // 贷款还款不视为可疑（正常往来）
-        if ("贷款还款".equals(relationshipType)) {
+        if (TransactionCategoryAnalyzer.SUB_LOAN.equals(relationshipType)) {
             return "低";
         }
         
@@ -610,7 +655,7 @@ public class RelationshipAnalyzer implements Analyzer {
         }
         
         // 6. 大额交易风险（非金融机构的大额交易更可疑）
-        if ("其他交易".equals(relationshipType)) {
+        if (TransactionCategoryAnalyzer.SUB_UNKNOWN.equals(relationshipType)) {
             if (info.totalAmount.compareTo(new BigDecimal("1000000")) > 0) {
                 riskScore += 1;
             }
@@ -677,12 +722,14 @@ public class RelationshipAnalyzer implements Analyzer {
         void addTransaction(BigDecimal amount, String debitCredit, LocalDateTime time, String remark) {
             totalAmount = totalAmount.add(amount.abs());
             transactionCount++;
-            
+
+            // 金额汇总保留符号（负数视为冲正，反向抵减同方向合计），与交易类型统计的分类口径一致；
+            // totalAmount 仍用绝对值，只服务于“按规模排序”，不参与净额计算
             if ("进".equals(debitCredit)) {
-                incomeAmount = incomeAmount.add(amount.abs());
+                incomeAmount = incomeAmount.add(amount);
                 incomeCount++;
             } else if ("出".equals(debitCredit)) {
-                expenseAmount = expenseAmount.add(amount.abs());
+                expenseAmount = expenseAmount.add(amount);
                 expenseCount++;
             }
             
