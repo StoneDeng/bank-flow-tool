@@ -99,6 +99,7 @@ public class FullAnalysisTask {
         List<TransactionRecord> records = ctx.preprocessingPipeline.toTransactions(finalData);
         TimingLogger.stop("toRecords", "records=" + records.size());
         resultStore.setDeduplicatedTransactions(records);
+        resultStore.prebuildSubjectTransactionIndex();
 
         // 2. 全局基础统计（BasicFlowAnalyzer）
         TimingLogger.start("basicFlow");
@@ -421,16 +422,24 @@ public class FullAnalysisTask {
 
                 // 设置到store以便StatisticsCalculator使用
                 resultStore.setAnomalyResult(personAnomalyExport);
+                // 异常检测成功标志必须落库：失败时异常类关注点走 UNKNOWN，不能当成“已采集但无异常”
+                resultStore.setAnomalyAnalysisSucceeded(anomalyResult.isSuccess());
+                if (!anomalyResult.isSuccess()) {
+                    view.appendLog("  " + person + " 异常检测失败，异常类关注点按无法判断处理: " + anomalyResult.getErrorMessage() + "\n");
+                    log.warning(person + " 异常检测失败: " + anomalyResult.getErrorMessage());
+                }
+                // 爆发期在此一次性计算并落库，关注点装配与规则层只读，禁止重跑
+                resultStore.setBurstPeriods(FundBurstAnalyzer.analyze(personAll));
                 // 分类结果必须先于收支缺口落库：缺口新口径直接读 store 的 categorySummary
                 resultStore.setCategorySummary(pa.getCategorySummary());
-                // 拆分等异常的分组明细必须先于评分写入，否则评分只能拿到组数、拿不到组内笔数
+                // 拆分等异常的分组明细必须先于关注点装配写入，否则只能拿到组数、拿不到组内笔数
                 resultStore.setAnomalyTransactions(new ArrayList<>(personAnomalyTxns));
                 resultStore.setFundPaths(ffResult.getFundPaths());
                 if (analysisEngine != null) {
                     analysisEngine.getResultHolder().setFundPaths(ffResult.getFundPaths());
                 }
 
-                // 统计计算 + 风险评估（统一消费强类型交易记录）
+                // 统计计算 + 风险关注点（统一消费强类型交易记录）
                 // 用预过滤好的 records，替代内部再扫一遍全量
                 StatisticsCalculator statisticsCalculator = new StatisticsCalculator(resultStore, analysisEngine);
                 statisticsCalculator.calculateFromPreFilteredRecords(
@@ -457,9 +466,15 @@ public class FullAnalysisTask {
                 pa.setLargeAmountTotal(resultStore.getLargeAmountTotal());
                 pa.setCashAnomalyTotal(resultStore.getCashAnomalyTotal());
                 pa.setWithdrawAnomalyTotal(resultStore.getWithdrawAnomalyTotal());
-                pa.setRiskAssessment(resultStore.getRiskAssessment());
+                pa.setConcernMetrics(resultStore.getConcernMetrics());
+                pa.setConcernResult(resultStore.getConcernResult());
+                pa.setAnalysisRunId(resultStore.getAnalysisRunId());
+                pa.setRulesetVersion(resultStore.getRulesetVersion());
+                pa.setMetricSchemaVersion(resultStore.getMetricSchemaVersion());
+                pa.setOriginalTotalTransactionCount(resultStore.getOriginalTotalTransactionCount());
                 pa.setRelatedAccountCount(resultStore.getRelatedAccountCount());
                 pa.setConcentrationRate(resultStore.getConcentrationRate());
+                pa.setTop1CounterpartyRate(resultStore.getTop1CounterpartyRate());
                 pa.setCircularPathCount(resultStore.getCircularPathCount());
                 pa.setIncomeStatsMap(new LinkedHashMap<>(resultStore.getIncomeStatsMap()));
                 pa.setExpenseStatsMap(new LinkedHashMap<>(resultStore.getExpenseStatsMap()));
@@ -468,6 +483,8 @@ public class FullAnalysisTask {
                 pa.setFundPaths(ffResult.getFundPaths() != null ? new ArrayList<>(ffResult.getFundPaths()) : new ArrayList<>());
                 pa.setRelationships(relResult.getRelationships() != null ? new ArrayList<>(relResult.getRelationships()) : new ArrayList<>());
                 pa.setAnomalyTransactions(new ArrayList<>(personAnomalyTxns));
+                pa.setAnomalyAnalysisSucceeded(resultStore.isAnomalyAnalysisSucceeded());
+                pa.setBurstPeriods(resultStore.getBurstPeriods());
 
                 personMap.put(person, pa);
             } catch (Exception e) {

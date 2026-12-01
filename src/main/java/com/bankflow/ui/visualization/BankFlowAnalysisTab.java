@@ -147,6 +147,26 @@ public class BankFlowAnalysisTab extends JPanel {
         summaryFlowPanel.showDialog();
     }
 
+    public void showAnomalyType(String type) {
+        selectSubTab("异常交易检测");
+        doUpdateAnomalyAnalysis();
+        anomalyPanel.showAnomalyType(type);
+    }
+
+    public void showTransactionTypeStatistics() {
+        selectSubTab("交易类型统计");
+        doUpdateRelationshipAnalysis();
+    }
+
+    private void selectSubTab(String title) {
+        for (int i = 0; i < subTabbedPane.getTabCount(); i++) {
+            if (title.equals(subTabbedPane.getTitleAt(i))) {
+                subTabbedPane.setSelectedIndex(i);
+                return;
+            }
+        }
+    }
+
     /**
      * 供其他页签穿透：打开汇总流水弹窗并定位到指定原始行。
      */
@@ -172,6 +192,13 @@ public class BankFlowAnalysisTab extends JPanel {
     public void showSummaryFlowFiltered(String targetPerson, String counterparty,
                                         java.time.YearMonth startMonth, java.time.YearMonth endMonth) {
         summaryFlowPanel.showFiltered(targetPerson, counterparty, startMonth, endMonth);
+    }
+
+    /** 证据跳转：额外按借贷方向（进/出）过滤 */
+    public void showSummaryFlowFiltered(String targetPerson, String counterparty,
+                                        java.time.YearMonth startMonth, java.time.YearMonth endMonth,
+                                        String direction) {
+        summaryFlowPanel.showFiltered(targetPerson, counterparty, startMonth, endMonth, direction);
     }
 
     /** 供其他页签穿透：打开汇总流水并按主体名 + 关键词筛选（如刚性支出类别） */

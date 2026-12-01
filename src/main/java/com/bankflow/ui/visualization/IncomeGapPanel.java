@@ -2,6 +2,7 @@ package com.bankflow.ui.visualization;
 
 import com.bankflow.analysis.IncomeGapAnalyzer;
 import com.bankflow.analysis.TransactionCategoryAnalyzer;
+import com.bankflow.analysis.YearlyBalanceSeries;
 import com.bankflow.analysis.TransactionCategoryAnalyzer.CellStat;
 import com.bankflow.analysis.TransactionCategoryAnalyzer.PeriodRecord;
 import com.bankflow.analysis.TransactionCategoryAnalyzer.PeriodStat;
@@ -33,20 +34,23 @@ import java.awt.*;
 import java.awt.event.MouseAdapter;
 import java.awt.event.MouseEvent;
 import java.math.BigDecimal;
+import java.math.RoundingMode;
 import java.util.*;
 import java.util.List;
 import java.util.function.Consumer;
 
 /**
- * 收支缺口审计（人物画像分析 → 收支缺口）。
+ * 收支结余审计（人物画像分析 → 收支缺口）。
  *
- * 口径：直接读交易类型分类落库的六个大类净额（转入 − 转出），
- * 差额 = 收入类 + 理财类 + 贷款类 + 资金往来 + 消费类 + 待核实。本页签不再自算收支，
- * 汇总行取 {@link Summary#majors}，年度/月度台账取 {@link PeriodStat#majorCells}。
+ * 口径：直接读交易类型分类落库的六个大类净额；
+ * 年度结余 = 收入类净额 − 消费类净支出 − 理财类净投入，正数=结余，负数=缺口。
+ * 贷款类、资金往来、待核实不计入结余，作为参考列展示。本页签不再自算收支，汇总行取
+ * {@link Summary#majors}，年度/月度台账取 {@link PeriodStat#majorCells}，并与 A1 共用
+ * {@link com.bankflow.analysis.YearlyBalanceSeries} 的逐年结余结果。
  *
  * 穿透：双击任一大类单元格 → 该大类在期间内的子类构成（笔数/转入/转出/净额）；
  * 子类行双击 → 该子类的逐笔明细；明细行双击 → 在汇总流水中定位原始记录。
- * 双击「差额」单元格 → 六个大类净额构成。
+ * 双击「年度结余（负=缺口）」单元格 → 结余构成（收入类 − 消费类 − 理财类，其余三类仅参考）。
  *
  * 房产/车辆对撞仍复用分析层的收支缺口结果（{@link IncomeGapAnalyzer.Result}）。
  * 分析主体始终为左侧面板当前选中的目标人员。
@@ -55,18 +59,20 @@ public class IncomeGapPanel extends JPanel {
 
     /** 台账列（年度/月度共用同一套列，只差首列表头） */
     private static final String[] LEDGER_COLUMNS = {
-            "年度", "收入类(万)", "理财类(万)", "贷款类(万)", "资金往来(万)", "消费类(万)", "待核实(万)", "差额(万)"
+            "年度", "收入类", "消费类", "理财净投入", "年度结余（负=缺口）",
+            "贷款类(参考)", "资金往来(参考)", "待核实(参考)"
     };
     private static final String[] MONTH_COLUMNS = {
-            "月份", "收入类(万)", "理财类(万)", "贷款类(万)", "资金往来(万)", "消费类(万)", "待核实(万)", "差额(万)"
+            "月份", "收入类", "消费类", "理财净投入", "年度结余（负=缺口）",
+            "贷款类(参考)", "资金往来(参考)", "待核实(参考)"
     };
-    /** 台账 1..6 列对应的大类，顺序与列名一致 */
+    /** 台账里六个大类列的展示顺序（与列顺序一致） */
     private static final String[] LEDGER_MAJORS = {
             TransactionCategoryAnalyzer.MAJOR_INCOME,
+            TransactionCategoryAnalyzer.MAJOR_CONSUME,
             TransactionCategoryAnalyzer.MAJOR_WEALTH,
             TransactionCategoryAnalyzer.MAJOR_LOAN,
             TransactionCategoryAnalyzer.MAJOR_TRANSFER,
-            TransactionCategoryAnalyzer.MAJOR_CONSUME,
             TransactionCategoryAnalyzer.MAJOR_PENDING
     };
     private static final String[] ASSET_COLUMNS = {
@@ -74,7 +80,7 @@ public class IncomeGapPanel extends JPanel {
     };
     private static final String ALL_PERIOD_LABEL = "全期";
     /** 折线图唯一系列名（同时也是图例文字） */
-    private static final String CHART_SERIES = "逐年收支缺口";
+    private static final String CHART_SERIES = "逐年收支结余";
     /** 月度台账最多展示的行数（按差额绝对值降序） */
     private static final int MONTH_ROWS = 10;
 
@@ -87,6 +93,7 @@ public class IncomeGapPanel extends JPanel {
     private final JTable yearTable;
     private final JTable monthTable;
     private final JLabel coverageLabel;
+    private final JLabel ledgerFootnote;
 
     private String currentPerson;
     /** 交易分类结果（分析层落 store，界面只读） */
@@ -123,8 +130,8 @@ public class IncomeGapPanel extends JPanel {
         JPanel filterBar = new JPanel(new BorderLayout(8, 0));
         filterBar.setBackground(UIConstants.PAGE_BG);
 
-        JLabel hintLabel = new JLabel("本表直接取交易类型分类落库结果：每格为该大类净流入（转入−转出），"
-                + "差额 = 收入类 + 理财类 + 贷款类 + 资金往来 + 消费类 + 待核实，双击任一大类单元格可穿透子类与明细");
+        JLabel hintLabel = new JLabel("年度结余 = 收入类净额 − 消费类净支出 − 理财净投入；正数=结余，负数=缺口。"
+                + "贷款类、资金往来、待核实不计入，仅为参考列，双击任一大类单元格可穿透子类与明细");
         hintLabel.setFont(UIConstants.CAPTION_FONT);
         hintLabel.setForeground(UIConstants.TEXT_PLACEHOLDER);
         filterBar.add(hintLabel, BorderLayout.CENTER);
@@ -157,6 +164,10 @@ public class IncomeGapPanel extends JPanel {
 
         yearTable = createTable(yearModel);
         monthTable = createTable(monthModel);
+        fitLedgerColumns(yearTable);
+        fitLedgerColumns(monthTable);
+        applyLedgerRenderers(yearTable);
+        applyLedgerRenderers(monthTable);
         yearTable.addMouseListener(new MouseAdapter() {
             @Override public void mouseClicked(MouseEvent e) {
                 if (e.getClickCount() == 2 && yearTable.getSelectedRow() >= 0) {
@@ -172,16 +183,22 @@ public class IncomeGapPanel extends JPanel {
             }
         });
 
-        JPanel stack = new JPanel();
+        JPanel stack = new ScrollableStack();
         stack.setLayout(new BoxLayout(stack, BoxLayout.Y_AXIS));
         stack.setBackground(UIConstants.PAGE_BG);
         stack.add(statCardsPanel);
         stack.add(strut(8));
-        stack.add(section("逐年收支缺口（万元）", chartHost));
+        stack.add(section("逐年收支结余（万元，负=缺口）", chartHost));
         stack.add(strut(8));
-        stack.add(section("年度台账（双击单元格穿透子类与明细）", wrap(yearTable)));
+        stack.add(section("年度台账（单位：万元，双击单元格穿透子类与明细）", wrap(yearTable)));
         stack.add(strut(8));
-        stack.add(section("月度台账（差额绝对值前 10，双击单元格穿透）", wrap(monthTable)));
+        stack.add(section("月度台账（单位：万元，年度结余绝对值前 10，双击单元格穿透）", wrap(monthTable)));
+        ledgerFootnote = new JLabel("注：全期 = 各年度行相加；年度结余 = 收入类 − 消费类 − 理财净投入，正数=结余，负数=缺口；"
+                + "贷款类、资金往来、待核实仅参考，不计入。");
+        ledgerFootnote.setFont(UIConstants.CAPTION_FONT);
+        ledgerFootnote.setForeground(UIConstants.TEXT_PLACEHOLDER);
+        stack.add(strut(4));
+        stack.add(ledgerFootnote);
         stack.add(strut(8));
         propertyTable = createTable(propertyModel);
         attachAssetTableListener(propertyTable, true);
@@ -194,9 +211,20 @@ public class IncomeGapPanel extends JPanel {
         stack.add(Box.createVerticalGlue());
 
         JScrollPane scroll = TabUIHelper.createStyledScrollPane(stack);
+        // 页签只允许纵向滚动；列宽随面板自适应，禁止左右滑动
+        scroll.setHorizontalScrollBarPolicy(JScrollPane.HORIZONTAL_SCROLLBAR_NEVER);
         // 外层滚动提速：默认 16 太慢，长台账拖拽体验差
         scroll.getVerticalScrollBar().setUnitIncrement(48);
         add(scroll, BorderLayout.CENTER);
+    }
+
+    /** 让最外层滚动视图始终跟随面板宽度，表格列宽才能 AUTO_RESIZE 铺满而不产生横向滚动 */
+    private static class ScrollableStack extends JPanel implements Scrollable {
+        @Override public Dimension getPreferredScrollableViewportSize() { return getPreferredSize(); }
+        @Override public int getScrollableUnitIncrement(Rectangle visibleRect, int orientation, int direction) { return 24; }
+        @Override public int getScrollableBlockIncrement(Rectangle visibleRect, int orientation, int direction) { return 240; }
+        @Override public boolean getScrollableTracksViewportWidth() { return true; }
+        @Override public boolean getScrollableTracksViewportHeight() { return false; }
     }
 
     // ==================== 数据接入 ====================
@@ -254,6 +282,23 @@ public class IncomeGapPanel extends JPanel {
         renderSelectedPerson();
     }
 
+    /** 定位到指定年度的台账行（证据跳转用），找不到则保持当前视图 */
+    public void focusYear(Integer year) {
+        if (year == null || yearModel == null || yearTable == null) return;
+        String label = String.valueOf(year);
+        for (int i = 0; i < yearModel.getRowCount(); i++) {
+            Object value = yearModel.getValueAt(i, 0);
+            if (label.equals(String.valueOf(value))) {
+                int viewRow = yearTable.convertRowIndexToView(i);
+                if (viewRow >= 0) {
+                    yearTable.setRowSelectionInterval(viewRow, viewRow);
+                    yearTable.scrollRectToVisible(yearTable.getCellRect(viewRow, 0, true));
+                }
+                return;
+            }
+        }
+    }
+
     public void clearAll() {
         properties = Collections.emptyList();
         vehicles = Collections.emptyList();
@@ -289,15 +334,18 @@ public class IncomeGapPanel extends JPanel {
         // 渲染全链路异常隔离：本页签任何失败都不能沿调用链传播
         try {
             Summary summary = summaryOfCurrentPerson();
-            if (summary != null) {
-                buildPeriodViews(summary);
-                fillLedgerTable(yearModel, allView);
-                yearViews.forEach(v -> fillLedgerTable(yearModel, v));
-                monthViews.forEach(v -> fillLedgerTable(monthModel, v));
-                buildStatCards(summary);
-                buildChart();
-            }
             IncomeGapAnalyzer.Result result = gapResultOfCurrentPerson();
+            if (summary != null) {
+                buildPeriodViews(summary, result);
+                yearViews.forEach(v -> fillLedgerTable(yearModel, v));
+                fillAllLedgerRow(yearModel);
+                monthViews.forEach(v -> fillLedgerTable(monthModel, v));
+                fitLedgerColumns(yearTable);
+                fitLedgerColumns(monthTable);
+                buildStatCards();
+                buildChart();
+                updateLedgerFootnote(result);
+            }
             if (result != null) {
                 propertyHits = result.propertyHits != null ? result.propertyHits : Collections.emptyList();
                 vehicleHits = result.vehicleHits != null ? result.vehicleHits : Collections.emptyList();
@@ -338,14 +386,48 @@ public class IncomeGapPanel extends JPanel {
         final Map<String, CellStat> subCells;
         final List<PeriodRecord> records;
         final BigDecimal netTotal;
+        /** 年度结余 = 收入 − 消费 − 理财；正=结余，负=缺口 */
+        final BigDecimal balance;
+        final BigDecimal incomeNet;
+        final BigDecimal consumeNet;
+        final BigDecimal wealthNet;
+        final BigDecimal loanNet;
+        final BigDecimal transferNet;
+        final BigDecimal pendingNet;
 
+        /** 逐年台账统一从 YearlyBalanceSeries 取数，A1 也用同一入口 */
+        PeriodView(YearlyBalanceSeries.Row row) {
+            this.label = row.label;
+            this.majorCells = row.stat.majorCells;
+            this.subCells = row.stat.subCells;
+            this.records = row.stat.records;
+            this.netTotal = row.stat.netTotal();
+            this.balance = row.balance;
+            this.incomeNet = row.incomeNet;
+            this.consumeNet = row.consumeNet;
+            this.wealthNet = row.wealthNet;
+            this.loanNet = row.loanNet;
+            this.transferNet = row.transferNet;
+            this.pendingNet = row.pendingNet;
+        }
+
+        /** 全期合并行：单元格由年度行合并，数值仍走同一个结余公式 */
         PeriodView(String label, Map<String, CellStat> majorCells, Map<String, CellStat> subCells,
-                   List<PeriodRecord> records, BigDecimal netTotal) {
+                   List<PeriodRecord> records, BigDecimal netTotal, BigDecimal balance,
+                   BigDecimal incomeNet, BigDecimal consumeNet, BigDecimal wealthNet,
+                   BigDecimal loanNet, BigDecimal transferNet, BigDecimal pendingNet) {
             this.label = label;
             this.majorCells = majorCells;
             this.subCells = subCells;
             this.records = records;
             this.netTotal = netTotal;
+            this.balance = balance;
+            this.incomeNet = incomeNet;
+            this.consumeNet = consumeNet;
+            this.wealthNet = wealthNet;
+            this.loanNet = loanNet;
+            this.transferNet = transferNet;
+            this.pendingNet = pendingNet;
         }
 
         CellStat major(String major) {
@@ -356,37 +438,147 @@ public class IncomeGapPanel extends JPanel {
         BigDecimal netOf(String major) {
             return major(major).net();
         }
+
+        /** 收入类净额（正数=净流入） */
+        BigDecimal incomeNet() {
+            return incomeNet;
+        }
+
+        /** 消费类净支出（正数=净转出） */
+        BigDecimal consumeNet() {
+            return consumeNet;
+        }
+
+        /** 理财净投入（正数=净申购，负数=净赎回） */
+        BigDecimal wealthNet() {
+            return wealthNet;
+        }
+
+        /** 贷款类净支出（参考值，正数=净还本付息） */
+        BigDecimal loanNet() {
+            return loanNet;
+        }
+
+        /** 资金往来净额（参考值，正数=净流入） */
+        BigDecimal transferNet() {
+            return transferNet;
+        }
+
+        /** 待核实净额（参考值，正数=净流入） */
+        BigDecimal pendingNet() {
+            return pendingNet;
+        }
     }
 
-    private void buildPeriodViews(Summary summary) {
-        PeriodStat all = summary.allPeriod;
-        allView = new PeriodView(ALL_PERIOD_LABEL, all.majorCells, all.subCells,
-                all.records, all.netTotal());
-
+    private void buildPeriodViews(Summary summary, IncomeGapAnalyzer.Result result) {
+        Map<Integer, BigDecimal> taxByYear = YearlyBalanceSeries.taxByYear(
+                result != null ? result.years : null);
+        List<YearlyBalanceSeries.Row> rows = YearlyBalanceSeries.from(summary, taxByYear);
         List<PeriodView> years = new ArrayList<>();
-        for (PeriodStat stat : summary.yearStats) {
-            years.add(new PeriodView(stat.label(), stat.majorCells, stat.subCells,
-                    stat.records, stat.netTotal()));
+        for (YearlyBalanceSeries.Row row : rows) {
+            years.add(new PeriodView(row));
         }
         yearViews = years;
+        // 全期行必须等于各年度行相加：直接合并年度单元格，数值仍走同一个结余公式
+        allView = mergeViews(ALL_PERIOD_LABEL, years);
 
         List<PeriodView> months = new ArrayList<>();
         for (PeriodStat stat : summary.monthStats) {
-            months.add(new PeriodView(stat.label(), stat.majorCells, stat.subCells,
-                    stat.records, stat.netTotal()));
+            months.add(new PeriodView(YearlyBalanceSeries.of(stat, BigDecimal.ZERO)));
         }
-        months.sort((a, b) -> b.netTotal.abs().compareTo(a.netTotal.abs()));
+        months.sort((a, b) -> b.balance.abs().compareTo(a.balance.abs()));
         monthViews = months.size() > MONTH_ROWS ? new ArrayList<>(months.subList(0, MONTH_ROWS)) : months;
     }
 
+    /** 年度结余 = 收入类净额 − 消费类净支出 − 理财类净投入（大类净额直接推导） */
+    private static PeriodView mergeViews(String label, List<PeriodView> views) {
+        Map<String, CellStat> majors = new LinkedHashMap<>();
+        Map<String, CellStat> subs = new LinkedHashMap<>();
+        List<PeriodRecord> records = new ArrayList<>();
+        BigDecimal netTotal = BigDecimal.ZERO;
+        for (PeriodView view : views) {
+            mergeCells(majors, view.majorCells);
+            mergeCells(subs, view.subCells);
+            records.addAll(view.records);
+            netTotal = netTotal.add(view.netTotal);
+        }
+        BigDecimal income = cellNet(majors, TransactionCategoryAnalyzer.MAJOR_INCOME);
+        BigDecimal consume = cellNet(majors, TransactionCategoryAnalyzer.MAJOR_CONSUME).negate();
+        BigDecimal wealth = cellNet(majors, TransactionCategoryAnalyzer.MAJOR_WEALTH).negate();
+        BigDecimal loan = cellNet(majors, TransactionCategoryAnalyzer.MAJOR_LOAN).negate();
+        BigDecimal transfer = cellNet(majors, TransactionCategoryAnalyzer.MAJOR_TRANSFER);
+        BigDecimal pending = cellNet(majors, TransactionCategoryAnalyzer.MAJOR_PENDING);
+        BigDecimal balance = YearlyBalanceSeries.balanceOf(income, consume, wealth);
+        return new PeriodView(label, majors, subs, records, netTotal, balance,
+                income, consume, wealth, loan, transfer, pending);
+    }
+
+    private static void mergeCells(Map<String, CellStat> target, Map<String, CellStat> source) {
+        for (Map.Entry<String, CellStat> entry : source.entrySet()) {
+            CellStat from = entry.getValue();
+            if (from == null) continue;
+            CellStat to = target.computeIfAbsent(entry.getKey(), k -> new CellStat());
+            to.income = to.income.add(from.income);
+            to.expense = to.expense.add(from.expense);
+            to.count += from.count;
+        }
+    }
+
+    private static BigDecimal cellNet(Map<String, CellStat> cells, String major) {
+        CellStat cell = cells.get(major);
+        return cell != null ? cell.net() : BigDecimal.ZERO;
+    }
+
+    /** 台账一行展示值：收入、消费（正数）、理财净投入、年度结余、贷款参考、资金往来参考、待核实参考 */
+    private static BigDecimal[] displayValues(PeriodView view) {
+        BigDecimal income = wanDecimal(view.incomeNet());
+        BigDecimal consume = wanDecimal(view.consumeNet());
+        BigDecimal wealth = wanDecimal(view.wealthNet());
+        BigDecimal balance = YearlyBalanceSeries.balanceOf(income, consume, wealth);
+        return new BigDecimal[]{
+                income, consume, wealth, balance,
+                wanDecimal(view.loanNet()),
+                wanDecimal(view.transferNet()),
+                wanDecimal(view.pendingNet())
+        };
+    }
+
+    private static BigDecimal wanDecimal(BigDecimal amount) {
+        return amount == null ? BigDecimal.ZERO
+                : amount.movePointLeft(4).setScale(2, RoundingMode.HALF_UP);
+    }
+
+    private static String wanText(BigDecimal wan) {
+        String text = wan.setScale(2, RoundingMode.HALF_UP).toPlainString();
+        return "-0.00".equals(text) ? "0.00" : text;
+    }
+
     private void fillLedgerTable(DefaultTableModel model, PeriodView view) {
+        BigDecimal[] values = displayValues(view);
         Object[] row = new Object[LEDGER_COLUMNS.length];
         row[0] = view.label;
-        for (int i = 0; i < LEDGER_MAJORS.length; i++) {
-            row[i + 1] = wan(view.netOf(LEDGER_MAJORS[i]));
+        for (int i = 0; i < values.length; i++) {
+            row[i + 1] = wanText(values[i]);
         }
-        row[LEDGER_COLUMNS.length - 1] = wan(view.netTotal);
         model.addRow(row);
+    }
+
+    /** 全期行 = 各年度行按万元两位小数逐列相加，保证表尾与行相加一致 */
+    private void fillAllLedgerRow(DefaultTableModel model) {
+        BigDecimal[] sums = new BigDecimal[LEDGER_COLUMNS.length - 1];
+        Arrays.fill(sums, BigDecimal.ZERO);
+        for (PeriodView view : yearViews) {
+            BigDecimal[] values = displayValues(view);
+            for (int i = 0; i < values.length; i++) {
+                sums[i] = sums[i].add(values[i]);
+            }
+        }
+        Object[] row = new Object[LEDGER_COLUMNS.length];
+        row[0] = ALL_PERIOD_LABEL;
+        for (int i = 0; i < sums.length; i++) {
+            row[i + 1] = wanText(sums[i]);
+        }
+        model.insertRow(0, row);
     }
 
     private void fillAssetTable(DefaultTableModel model, List<IncomeGapAnalyzer.AssetHit> hits) {
@@ -509,32 +701,73 @@ public class IncomeGapPanel extends JPanel {
         dialog.setVisible(true);
     }
 
-    private void buildStatCards(Summary summary) {
+    private void buildStatCards() {
         statCardsPanel.add(statCard("收入类净流入",
-                IncomeGapAnalyzer.wan(summary.netOf(TransactionCategoryAnalyzer.MAJOR_INCOME)) + " 万",
+                IncomeGapAnalyzer.wan(allView.incomeNet()) + " 万",
                 UIConstants.MONEY_IN_FG));
-        statCardsPanel.add(statCard("理财类净额",
-                IncomeGapAnalyzer.wan(summary.netOf(TransactionCategoryAnalyzer.MAJOR_WEALTH)) + " 万",
+        statCardsPanel.add(statCard("理财净投入",
+                IncomeGapAnalyzer.wan(allView.wealthNet()) + " 万",
                 UIConstants.INFO_COLOR));
-        statCardsPanel.add(statCard("贷款类净额",
-                IncomeGapAnalyzer.wan(summary.netOf(TransactionCategoryAnalyzer.MAJOR_LOAN)) + " 万",
+        statCardsPanel.add(statCard("贷款类净支出（参考）",
+                IncomeGapAnalyzer.wan(allView.loanNet()) + " 万",
                 UIConstants.RELATION_ORANGE));
-        statCardsPanel.add(statCard("资金往来净额",
-                IncomeGapAnalyzer.wan(summary.netOf(TransactionCategoryAnalyzer.MAJOR_TRANSFER)) + " 万",
+        statCardsPanel.add(statCard("资金往来净额（参考）",
+                IncomeGapAnalyzer.wan(allView.transferNet()) + " 万",
                 UIConstants.PRIMARY_COLOR));
-        statCardsPanel.add(statCard("消费类净额",
-                IncomeGapAnalyzer.wan(summary.netOf(TransactionCategoryAnalyzer.MAJOR_CONSUME)) + " 万",
+        statCardsPanel.add(statCard("消费类净支出",
+                IncomeGapAnalyzer.wan(allView.consumeNet()) + " 万",
                 UIConstants.MONEY_OUT_FG));
-        statCardsPanel.add(statCard("待核实净额",
-                IncomeGapAnalyzer.wan(summary.netOf(TransactionCategoryAnalyzer.MAJOR_PENDING)) + " 万",
+        statCardsPanel.add(statCard("待核实净额（参考）",
+                IncomeGapAnalyzer.wan(allView.pendingNet()) + " 万",
                 UIConstants.WARNING_COLOR));
-        BigDecimal total = summary.netTotal();
-        statCardsPanel.add(statCard("差额（六类相加）",
-                IncomeGapAnalyzer.wan(total) + " 万",
-                total.compareTo(BigDecimal.ZERO) >= 0 ? UIConstants.MONEY_IN_FG : UIConstants.MONEY_OUT_FG));
+        BigDecimal balance = allDisplayBalance();
+        statCardsPanel.add(statCard("年度结余（全期）",
+                wanText(balance) + " 万",
+                balance.signum() >= 0 ? UIConstants.MONEY_IN_FG : UIConstants.MONEY_OUT_FG));
     }
 
-    /** 逐年收支缺口：每年一个点的折线，0 处保留分隔线 */
+    /** 全期结余 = 各年度行结余（万元两位小数）相加，与表尾保持一致 */
+    private BigDecimal allDisplayBalance() {
+        BigDecimal sum = BigDecimal.ZERO;
+        for (PeriodView view : yearViews) {
+            sum = sum.add(displayValues(view)[3]);
+        }
+        return sum;
+    }
+
+    /** 脚注写清全期与申报覆盖期的差额来源，金额按表内万元两位小数口径 */
+    private void updateLedgerFootnote(IncomeGapAnalyzer.Result result) {
+        StringBuilder sb = new StringBuilder("注：全期 = 各年度行按万元两位小数逐列相加；"
+                + "年度结余 = 收入类 − 消费类 − 理财净投入，正数=结余，负数=缺口；"
+                + "贷款类、资金往来、待核实仅参考，不计入。表内为万元两位小数，与原始元口径可能有 ±0.01 万舍入差。");
+        if (result != null && result.coverageStartYear != null && result.coverageEndYear != null) {
+            BigDecimal inside = BigDecimal.ZERO;
+            BigDecimal outside = BigDecimal.ZERO;
+            int outsideYears = 0;
+            for (PeriodView view : yearViews) {
+                int year;
+                try {
+                    year = Integer.parseInt(view.label);
+                } catch (NumberFormatException ignored) {
+                    continue;
+                }
+                BigDecimal balance = displayValues(view)[3];
+                if (year >= result.coverageStartYear && year <= result.coverageEndYear) {
+                    inside = inside.add(balance);
+                } else {
+                    outside = outside.add(balance);
+                    outsideYears++;
+                }
+            }
+            sb.append(" 申报覆盖期 ").append(result.coverageStartYear).append("–")
+                    .append(result.coverageEndYear).append(" 结余合计 ").append(wanText(inside))
+                    .append(" 万；覆盖期外 ").append(outsideYears).append(" 个年度结余合计 ")
+                    .append(wanText(outside)).append(" 万，未纳入覆盖期统计。");
+        }
+        ledgerFootnote.setText(sb.toString());
+    }
+
+    /** 逐年收支结余：每年一个点的折线，0 处保留分隔线 */
     private void buildChart() {
         if (yearViews.isEmpty()) {
             chartHost.add(emptyHint("暂无可绘制的年度数据"), BorderLayout.CENTER);
@@ -542,7 +775,7 @@ public class IncomeGapPanel extends JPanel {
         }
         DefaultCategoryDataset dataset = new DefaultCategoryDataset();
         for (PeriodView view : yearViews) {
-            dataset.addValue(wanValue(view.netTotal), CHART_SERIES, view.label);
+            dataset.addValue(wanValue(view.balance), CHART_SERIES, view.label);
         }
         JFreeChart chart = ChartFactory.createLineChart(null, null, "万元", dataset,
                 PlotOrientation.VERTICAL, true, false, false);
@@ -596,7 +829,7 @@ public class IncomeGapPanel extends JPanel {
 
     // ==================== 两级穿透 ====================
 
-    /** 双击台账单元格：大类列穿透子类构成，差额列穿透六大类构成 */
+    /** 双击台账单元格：大类列穿透子类构成，年度结余列穿透六个大类构成 */
     private void drillLedgerCell(JTable table, DefaultTableModel model, MouseEvent e) {
         int col = table.columnAtPoint(e.getPoint());
         if (col < 0) return;
@@ -604,16 +837,22 @@ public class IncomeGapPanel extends JPanel {
         String label = String.valueOf(model.getValueAt(table.getSelectedRow(), 0));
         PeriodView view = findView(label);
         if (view == null) return;
-        if (header.contains("差额")) {
+        if (header.contains("年度结余") || header.contains("结余")) {
             showTotalComposition(view);
             return;
         }
-        for (String major : LEDGER_MAJORS) {
-            if (header.contains(major)) {
-                showMajorComposition(view, major);
-                return;
-            }
-        }
+        String major = majorOfHeader(header);
+        if (major != null) showMajorComposition(view, major);
+    }
+
+    private static String majorOfHeader(String header) {
+        if (header.contains("收入类")) return TransactionCategoryAnalyzer.MAJOR_INCOME;
+        if (header.contains("消费类")) return TransactionCategoryAnalyzer.MAJOR_CONSUME;
+        if (header.contains("理财")) return TransactionCategoryAnalyzer.MAJOR_WEALTH;
+        if (header.contains("贷款类")) return TransactionCategoryAnalyzer.MAJOR_LOAN;
+        if (header.contains("资金往来")) return TransactionCategoryAnalyzer.MAJOR_TRANSFER;
+        if (header.contains("待核实")) return TransactionCategoryAnalyzer.MAJOR_PENDING;
+        return null;
     }
 
     private PeriodView findView(String label) {
@@ -657,7 +896,7 @@ public class IncomeGapPanel extends JPanel {
                 });
     }
 
-    /** 差额列：六个大类的净额构成 */
+    /** 年度结余列：收入类 − 消费类 − 理财类构成，其余三类仅参考 */
     private void showTotalComposition(PeriodView view) {
         String[] columns = {"大类", "笔数", "转入(万)", "转出(万)", "净额(万)"};
         DefaultTableModel model = createModel(columns);
@@ -666,9 +905,9 @@ public class IncomeGapPanel extends JPanel {
             model.addRow(new Object[]{major, cell.count,
                     wan(cell.income), wan(cell.expense), wan(cell.net())});
         }
-        model.addRow(new Object[]{"差额（六类相加）", "", "", "", wan(view.netTotal)});
+        model.addRow(new Object[]{"年度结余（收入−消费−理财）", "", "", "", wan(view.balance)});
 
-        showTableDialog(view.label + " 六类净额构成", model, 2, 4, row -> {
+        showTableDialog(view.label + " 年度结余构成（贷款/资金往来/待核实仅参考）", model, 2, 4, row -> {
             if (row < 0 || row >= LEDGER_MAJORS.length) return;
             showMajorComposition(view, LEDGER_MAJORS[row]);
         });
@@ -843,19 +1082,28 @@ public class IncomeGapPanel extends JPanel {
         // 列宽随容器自适应铺满，不再留右侧空白
         table.setAutoResizeMode(JTable.AUTO_RESIZE_ALL_COLUMNS);
         TabUIHelper.styleDataTable(table);
-        // 净额列按正负着色（正=净流入，负=净流出）；对齐统一靠左
-        for (int c = 0; c < table.getColumnCount(); c++) {
-            if (model.getColumnName(c).contains("(万)")) {
-                table.getColumnModel().getColumn(c).setCellRenderer(new NetRenderer());
-            }
-        }
         lockLeadingColumnWidths(table);
         return table;
     }
 
-    /** 净额列：斑马纹 + 左对齐 + 正数绿/负数红 */
-    private static class NetRenderer extends com.bankflow.ui.theme.UIComponents.ZebraCellRenderer {
-        NetRenderer() {
+    /**
+     * 台账列配色：
+     * 收入类、年度结余、资金往来、待核实=正绿负红；
+     * 消费类、理财净投入、贷款类=正红负绿（正数代表资金流出/占用）。
+     */
+    private static void applyLedgerRenderers(JTable table) {
+        boolean[] positiveGood = {true, false, false, true, false, true, true};
+        for (int c = 1; c < table.getColumnCount() && c - 1 < positiveGood.length; c++) {
+            table.getColumnModel().getColumn(c).setCellRenderer(new LedgerRenderer(positiveGood[c - 1]));
+        }
+    }
+
+    /** 台账数字列：斑马纹 + 左对齐 + 按“正数是否有利”着色 */
+    private static class LedgerRenderer extends com.bankflow.ui.theme.UIComponents.ZebraCellRenderer {
+        private final boolean positiveGood;
+
+        LedgerRenderer(boolean positiveGood) {
+            this.positiveGood = positiveGood;
             setHorizontalAlignment(SwingConstants.LEFT);
         }
 
@@ -866,7 +1114,8 @@ public class IncomeGapPanel extends JPanel {
             if (!isSelected) {
                 try {
                     BigDecimal amount = new BigDecimal(String.valueOf(value).replace(",", "").trim());
-                    c.setForeground(amount.signum() >= 0
+                    boolean positive = amount.signum() >= 0;
+                    c.setForeground(positive == positiveGood
                             ? UIConstants.MONEY_IN_FG : UIConstants.MONEY_OUT_FG);
                 } catch (Exception e) {
                     c.setForeground(table.getForeground());
@@ -880,6 +1129,26 @@ public class IncomeGapPanel extends JPanel {
     private static class AmountRenderer extends com.bankflow.ui.theme.UIComponents.ZebraCellRenderer {
         AmountRenderer() {
             setHorizontalAlignment(SwingConstants.LEFT);
+        }
+    }
+
+    /** 台账列宽：按内容收紧、最小宽度可压缩，整体 AUTO_RESIZE 铺满面板，8 列不出现横向滚动 */
+    private static void fitLedgerColumns(JTable table) {
+        table.setAutoResizeMode(JTable.AUTO_RESIZE_ALL_COLUMNS);
+        FontMetrics headFm = table.getTableHeader().getFontMetrics(UIConstants.TABLE_HEADER_FONT);
+        FontMetrics bodyFm = table.getFontMetrics(UIConstants.TABLE_BODY_FONT);
+        for (int c = 0; c < table.getColumnCount(); c++) {
+            String header = table.getColumnName(c);
+            int need = headFm.stringWidth(header) + 14;
+            for (int r = 0; r < table.getRowCount(); r++) {
+                Object value = table.getValueAt(r, c);
+                if (value != null) {
+                    need = Math.max(need, bodyFm.stringWidth(value.toString()) + 14);
+                }
+            }
+            TableColumn column = table.getColumnModel().getColumn(c);
+            column.setMinWidth(c == 0 ? 44 : 40);
+            column.setPreferredWidth(Math.max(need, c == 0 ? 52 : 56));
         }
     }
 

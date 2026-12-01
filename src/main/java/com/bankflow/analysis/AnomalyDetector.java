@@ -498,7 +498,7 @@ public class AnomalyDetector implements Analyzer {
                 continue;
             }
             
-            if (isSystemAutoTransaction(record.getTradeType())) {
+            if (isSystemAutoTransaction(record)) {
                 continue;
             }
             
@@ -518,25 +518,61 @@ public class AnomalyDetector implements Analyzer {
         return anomalies;
     }
     
-    private boolean isSystemAutoTransaction(String tradeType) {
-        if (tradeType == null) {
+    /**
+     * 系统类交易识别：仅用于非常规时间检测。
+     * 原有规则只读交易类型，现增量补充摘要/备注/商户/对手方，覆盖利息、贷款、银行内部户与账户类。
+     * 理财类、生活缴费、工资薪酬不在排除范围内。
+     */
+    private boolean isSystemAutoTransaction(TransactionRecord record) {
+        if (record == null) {
             return false;
         }
-        String lowerTradeType = tradeType.toLowerCase();
-        return lowerTradeType.contains("利息") ||
-               lowerTradeType.contains("结息") ||
-               lowerTradeType.contains("股息") ||
-               lowerTradeType.contains("分红") ||
-               lowerTradeType.contains("手续费") ||
-               lowerTradeType.contains("年费") ||
-               lowerTradeType.contains("管理费") ||
-               lowerTradeType.contains("代扣") ||
-               lowerTradeType.contains("自动") ||
-               lowerTradeType.contains("清算") ||
-               lowerTradeType.contains("结算") ||
-               lowerTradeType.contains("转账费") ||
-               lowerTradeType.contains("工本费") ||
-               lowerTradeType.contains("服务费");
+        String text = (safeText(record.getTradeType()) + "|"
+                + safeText(record.getSummary()) + "|"
+                + safeText(record.getRemark()) + "|"
+                + safeText(record.merchant) + "|"
+                + safeText(record.getCounterparty())).toLowerCase();
+        // 原有规则保持不变
+        return text.contains("利息") ||
+               text.contains("结息") ||
+               text.contains("股息") ||
+               text.contains("分红") ||
+               text.contains("手续费") ||
+               text.contains("年费") ||
+               text.contains("管理费") ||
+               text.contains("代扣") ||
+               text.contains("自动") ||
+               text.contains("清算") ||
+               text.contains("结算") ||
+               text.contains("转账费") ||
+               text.contains("工本费") ||
+               text.contains("服务费") ||
+               // 利息类增量
+               text.contains("红利") ||
+               text.contains("派息") ||
+               // 贷款类六个子类（含发放与还本付息）
+               text.contains("贷款") ||
+               text.contains("放款") ||
+               text.contains("还款") ||
+               text.contains("还本") ||
+               text.contains("还息") ||
+               text.contains("付息") ||
+               text.contains("按揭") ||
+               text.contains("房贷") ||
+               text.contains("车贷") ||
+               text.contains("经营贷") ||
+               text.contains("消费贷") ||
+               text.contains("信用卡还款") ||
+               // 银行内部户 / 账户类增量
+               text.contains("内部户") ||
+               text.contains("过渡户") ||
+               text.contains("账户管理费") ||
+               text.contains("账户维护费") ||
+               text.contains("短信费");
+    }
+
+    private static String safeText(String value) {
+        return value == null ? "" : value;
     }
     
     private List<AnomalyTransaction> detectCashTransactionAnomaliesOptimized(List<TransactionRecord> records) {

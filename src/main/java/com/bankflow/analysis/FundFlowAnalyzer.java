@@ -87,6 +87,8 @@ public class FundFlowAnalyzer implements Analyzer {
     // 曾用账号→当前主账号反向映射：通过曾用账号查到此人当前使用的账号
     // 使用场景：追踪到交易对方时，对方账号可能是其曾用账号，需要反查出当前主账号
     private Map<String, Set<String>> previousToCurrentAccountMap = new HashMap<>();
+    private final Set<Transaction> previousAccountFlagged =
+            Collections.newSetFromMap(new IdentityHashMap<Transaction, Boolean>());
     
     // 内存保护状态
     private long startTime = 0;
@@ -107,6 +109,7 @@ public class FundFlowAnalyzer implements Analyzer {
         transactionMap.clear();
         accountTransactionMap.clear();
         previousToCurrentAccountMap.clear();
+        previousAccountFlagged.clear();
         isStopped = false;
         startTime = 0;
     }
@@ -862,6 +865,7 @@ public class FundFlowAnalyzer implements Analyzer {
                         if (t.previousAccounts != null && t.previousAccounts.contains(cpAccountFinal)) {
                             t.isPreviousAccountTransition = true;
                             t.previousTransitionNewAccount = t.account != null ? t.account.trim() : null; // 直接从查询卡号列取当前账号
+                            previousAccountFlagged.add(t);
                             return true;
                         }
                         return false;
@@ -876,6 +880,7 @@ public class FundFlowAnalyzer implements Analyzer {
                     if (!selected.contains(t) && t.isPreviousAccountTransition) {
                         t.isPreviousAccountTransition = false;
                         t.previousTransitionNewAccount = null;
+                        previousAccountFlagged.remove(t);
                     }
                 }
             } else {
@@ -1216,14 +1221,11 @@ public class FundFlowAnalyzer implements Analyzer {
      * 同一分析器实例依次分析多个人员时，防止上一人的标记泄漏到下一人的路径判定中。
      */
     private void resetPreviousAccountFlags() {
-        for (List<Transaction> list : transactionMap.values()) {
-            for (Transaction t : list) {
-                if (t.isPreviousAccountTransition) {
-                    t.isPreviousAccountTransition = false;
-                    t.previousTransitionNewAccount = null;
-                }
-            }
+        for (Transaction t : previousAccountFlagged) {
+            t.isPreviousAccountTransition = false;
+            t.previousTransitionNewAccount = null;
         }
+        previousAccountFlagged.clear();
     }
 
     /**
@@ -1250,6 +1252,7 @@ public class FundFlowAnalyzer implements Analyzer {
         lastBuiltRecords = null;
         transactionMap.clear();
         accountTransactionMap.clear();
+        previousAccountFlagged.clear();
 
         for (List<String> row : data) {
             Transaction transaction = parseTransaction(row);
@@ -1267,6 +1270,7 @@ public class FundFlowAnalyzer implements Analyzer {
         if (records == lastBuiltRecords && !transactionMap.isEmpty()) return;
         transactionMap.clear();
         accountTransactionMap.clear();
+        previousAccountFlagged.clear();
 
         int seen = 0;
         for (TransactionRecord r : records) {

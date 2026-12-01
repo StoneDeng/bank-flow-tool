@@ -55,7 +55,8 @@ public final class SalaryDetector {
      * 全部走 {@link #matchSalaryText(String)}，不再各自维护一份常量。
      */
     private static final String[] SALARY_TEXT_WORDS = {
-            "工资", "薪酬", "退休", "离休", "养老金", "社保",
+            "工资", "薪酬", "年终奖", "奖金", "绩效奖", "绩效奖金",
+            "退休", "离休", "养老金", "社保",
             "公积金", "住房资金", "国管中心", "归集资金"};
 
     /** 本人缴费/报销类文本：命中即不算工资（缴存/充值是本人缴费，报销是费用回补，均不是工资收入）。 */
@@ -67,13 +68,14 @@ public final class SalaryDetector {
      */
     public static boolean matchSalaryText(String text) {
         if (text == null) return false;
-        String value = text.trim();
+        String value = TextNormalizer.normalize(text);
         if (value.isEmpty()) return false;
+        String compact = TextNormalizer.compact(value);
         for (String exclude : SALARY_TEXT_EXCLUDES) {
-            if (value.contains(exclude)) return false;
+            if (value.contains(exclude) || compact.contains(exclude)) return false;
         }
         for (String word : SALARY_TEXT_WORDS) {
-            if (value.contains(word)) return true;
+            if (value.contains(word) || compact.contains(word)) return true;
         }
         return false;
     }

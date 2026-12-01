@@ -52,16 +52,6 @@ public class FundFlowService {
         if (records == null || records.isEmpty()) {
             return emptyResult();
         }
-        boolean hasTarget = false;
-        for (TransactionRecord r : records) {
-            if (r != null && r.name != null && r.name.trim().contains(targetName)) {
-                hasTarget = true;
-                break;
-            }
-        }
-        if (!hasTarget) {
-            return emptyResult();
-        }
         return buildResult(fundFlowAnalyzer.analyzeFullChainFromRecords(records, targetName, depth, anchorThreshold),
                 targetName, depth, anchorThreshold);
     }

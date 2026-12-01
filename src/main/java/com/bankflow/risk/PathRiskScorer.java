@@ -14,7 +14,7 @@ import java.util.List;
  * 将原 FundFlowAnalyzer.evaluatePathRisk() 的硬编码逻辑提取为独立组件：
  * - 阈值从 application.properties 的 risk.path.* 读取，支持运行时调整
  * - 评分归一化到 0-100，与 RiskLevel.fromScore() 使用统一等级判定
- * - FundFlowAnalyzer 和 FundFlowResultEvaluator 共享同一评分标准
+ * - 供 FundFlowAnalyzer 统一计算路径风险
  */
 public final class PathRiskScorer {
 

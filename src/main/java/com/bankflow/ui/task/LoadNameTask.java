@@ -244,40 +244,47 @@ public class LoadNameTask {
         // 并行读取剩余批次
         ExecutorService batchPool = Executors.newFixedThreadPool(
                 Math.min(4, inputPaths.size() - 1));
-        List<Future<List<List<String>>>> futures = new ArrayList<>();
-        for (int i = 1; i < inputPaths.size(); i++) {
-            final String path = inputPaths.get(i);
-            futures.add(batchPool.submit(() -> {
-                java.io.File f = new java.io.File(path);
-                if (f.isFile()) {
-                    return excelReader.readSingleFile(path, analyzeHeaders);
-                } else if (f.isDirectory()) {
-                    return excelReader.read(path, analyzeHeaders);
-                } else {
-                    throw new RuntimeException("批次路径不存在: " + path);
-                }
-            }));
-        }
+        boolean completed = false;
+        try {
+            List<Future<List<List<String>>>> futures = new ArrayList<>();
+            for (int i = 1; i < inputPaths.size(); i++) {
+                final String path = inputPaths.get(i);
+                futures.add(batchPool.submit(() -> {
+                    java.io.File f = new java.io.File(path);
+                    if (f.isFile()) {
+                        return excelReader.readSingleFile(path, analyzeHeaders);
+                    } else if (f.isDirectory()) {
+                        return excelReader.read(path, analyzeHeaders);
+                    } else {
+                        throw new RuntimeException("批次路径不存在: " + path);
+                    }
+                }));
+            }
 
-        // 收集结果并验证表头
-        for (int i = 0; i < futures.size(); i++) {
-            if (ctx.isCancelled()) {
+            for (int i = 0; i < futures.size(); i++) {
+                if (ctx.isCancelled()) {
+                    throw new InterruptedException("用户取消了操作");
+                }
+                List<List<String>> part = futures.get(i).get();
+                String batchPath = inputPaths.get(i + 1);
+                if (part == null || part.size() <= 1) {
+                    throw new RuntimeException("批次无有效数据: " + batchPath);
+                }
+                if (!dataLoaderService.sameHeader(baseHeader, part.get(0))) {
+                    throw new RuntimeException("批次表头与第一批次不一致: " + batchPath);
+                }
+                merged.addAll(part.subList(1, part.size()));
+                view.updateProgress(15 + (i + 2) * 10 / inputPaths.size(),
+                        "批次 " + (i + 2) + "/" + inputPaths.size() + " 读取完成");
+            }
+            completed = true;
+        } finally {
+            if (completed) {
+                batchPool.shutdown();
+            } else {
                 batchPool.shutdownNow();
-                throw new InterruptedException("用户取消了操作");
             }
-            List<List<String>> part = futures.get(i).get();
-            String batchPath = inputPaths.get(i + 1);
-            if (part == null || part.size() <= 1) {
-                throw new RuntimeException("批次无有效数据: " + batchPath);
-            }
-            if (!dataLoaderService.sameHeader(baseHeader, part.get(0))) {
-                throw new RuntimeException("批次表头与第一批次不一致: " + batchPath);
-            }
-            merged.addAll(part.subList(1, part.size()));
-            view.updateProgress(15 + (i + 2) * 10 / inputPaths.size(),
-                    "批次 " + (i + 2) + "/" + inputPaths.size() + " 读取完成");
         }
-        batchPool.shutdown();
         log.info("[多批次并行读取] 完成，总数据行: " + (merged.size() - 1));
         return merged;
     }

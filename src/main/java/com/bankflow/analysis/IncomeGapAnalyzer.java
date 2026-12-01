@@ -16,21 +16,25 @@ import java.time.temporal.ChronoUnit;
 import java.util.*;
 
 /**
- * 「合法收入 vs 资产消费缺口」审计。
+ * 「年度结余（收入 − 消费 − 理财）」审计（GAP_V4）。
  *
  * 口径（务必与界面说明保持一致）：
- *   支出 = 消费类转出（日常消费/医疗教育/生活缴费/交通出行/房产和车位/机动车/第三方支付）
- *        + 保险净投入 + 理财净买入
- *   差额 = 支出 − max(工资流水, 个税申报收入)
+ *   支出 = 消费类净支出（转出−退款，含房产和车位、机动车）
+ *        + 理财类净投入（申购−赎回，含家庭保险净投入）
+ *   可解释收入 = 「收入类」大类净额（转入 − 转出）
+ *   年度结余 = 可解释收入 − 支出；正数=结余，负数=缺口
+ *
+ * 贷款类（放款、本金、利息）、资金往来、待核实均不进结余，只作单列参考。
+ * 申报收入只在台账中作对照展示，不参与结余计算。
  *
  * 其中：
- *   - 消费类转出、理财类（证券基金/信托理财）转入/转出、家庭保险转入/转出，全部取
- *     {@link TransactionCategoryAnalyzer.Summary} 的分类落库结果，本分析器不再自建一套口径；
+ *   - 生活消费、贷款利息、保险、合法收入全部由 {@link GapBucketMapping} 从
+ *     {@link TransactionCategoryAnalyzer.Summary} 的子类单元格聚合，A1 与收支缺口页签共用同一张表；
  *   - 保险净投入 = 分类「家庭保险」转出 − 转入（与交易类型统计同一个数，同源不重算）；
- *   - 理财净买入 = 理财类转出 − 转入（整体净额，不做 clamp）：净赎回时为负，直接冲减支出；
- *     年度/月度逐期同样取净额，各期相加与全期净额一致。
+ *   - 资产购置（房产和车位/机动车）、负债本金（放款/还款/信用卡还款）、
+ *     理财本金（证券基金/信托理财申购赎回）均不进缺口，只在台账单列。
  *
- * 刻意不计入缺口的两类，单独展示以免口径被质疑：
+ * 刻意不计入缺口的：
  *   - 其他流入（他人转账、借款、还款等）：不计为合法收入，但列出来供人工核实
  *   - 其他转出（转给个人、贷款还款本金等）：不计为消费性支出
  *
@@ -59,15 +63,6 @@ public class IncomeGapAnalyzer {
             "白条", "分期", "小额贷款", "网贷", "还款"
     };
 
-    /**
-     * 现金存入（与异常交易检测的现金判定互补，仅用于文案拆分）。
-     * 只认明确的现金语义，不含裸「存款/存入」：后者会把「转帐存入」「利息存入」「存款利息」算成存现。
-     */
-    private static final String[] CASH_IN_KEYS = {
-            "存现", "现金存入", "现金存款", "ATM存款", "无卡存款", "自助存款",
-            "柜台存现", "柜面存款", "存入现金"
-    };
-
     /** 房产付款对撞窗口：登记日前 18 个月（覆盖期房分期）到后 3 个月 */
     private static final int PROPERTY_DAYS_BEFORE = 540;
     private static final int PROPERTY_DAYS_AFTER = 90;
@@ -85,48 +80,47 @@ public class IncomeGapAnalyzer {
     public static class GapRow {
         public int year;
         public int month;              // 年度行为 0
-        /** 工资/薪金类流入毛额：取分类落库「工资薪酬」转入（与本分析器旧净额口径无关） */
-        public BigDecimal salaryFlow = BigDecimal.ZERO;
-        public BigDecimal taxIncome = BigDecimal.ZERO;       // 个税申报收入
-        /** 新口径支出①：消费类转出 = 四个消费子类转出之和（取分类落库） */
-        public BigDecimal consumeExpense = BigDecimal.ZERO;
-        /** 四个消费子类各自的转出，供台账穿透 */
+        /** 个税申报收入：仅作对照展示，不参与缺口计算 */
+        public BigDecimal taxIncome = BigDecimal.ZERO;
+        /** 收入类大类净额（转入 − 转出） */
+        public BigDecimal incomeNet = BigDecimal.ZERO;
+        /** 消费类大类净支出（转出 − 退款，含房产和车位、机动车） */
+        public BigDecimal consumeNet = BigDecimal.ZERO;
+        /** 理财类大类净投入（申购 − 赎回，含家庭保险净投入） */
+        public BigDecimal wealthNet = BigDecimal.ZERO;
+        /** 贷款类大类净支出（还本付息 − 放款）：单列参考，不进缺口 */
+        public BigDecimal loanNet = BigDecimal.ZERO;
+        /** 资金往来 + 待核实净额：其他资金来源/去向，不进缺口 */
+        public BigDecimal otherNet = BigDecimal.ZERO;
+        /** 消费子类转出，供台账展开明细 */
         public final Map<String, BigDecimal> consumeBySub = new LinkedHashMap<>();
-        /** 新口径支出③：理财类转出（取分类落库） */
+        /** 理财类转出（取分类落库，明细用） */
         public BigDecimal financeOut = BigDecimal.ZERO;
-        /** 新口径支出③：理财类转入（取分类落库） */
+        /** 理财类转入（取分类落库，明细用） */
         public BigDecimal financeIn = BigDecimal.ZERO;
-        /** 保险支出（保费）：取分类落库「家庭保险」转出，单列，不并入理财申购 */
+        /** 保险支出（保费）：取分类落库「家庭保险」转出，明细用 */
         public BigDecimal insuranceBuy = BigDecimal.ZERO;
-        /** 保险流入（理赔/退保）：取分类落库「家庭保险」转入，单列，不并入理财赎回 */
+        /** 保险流入（理赔/退保）：取分类落库「家庭保险」转入，明细用 */
         public BigDecimal insuranceRedeem = BigDecimal.ZERO;
 
-        public BigDecimal insuranceNet() {
-            return insuranceBuy.subtract(insuranceRedeem);
-        }
-
-        /** 理财净买入 = 理财类转出 − 转入（净额，可为负：净赎回直接冲减支出） */
-        public BigDecimal financeNetBuy() {
-            return financeOut.subtract(financeIn);
-        }
-
-        /** 金融净投入 = 保险净投入 + 理财净买入（台账合成列） */
-        public BigDecimal financeNetInvest() {
-            return insuranceNet().add(financeNetBuy());
-        }
-
-        /** 总支出 = 消费类转出 + 金融净投入（全部取分类落库，无兜底口径） */
+        /** 总支出 = 消费类净支出 + 理财类净投入（贷款类单列参考，不进缺口） */
         public BigDecimal totalExpense() {
-            return consumeExpense.add(financeNetInvest());
+            return consumeNet.add(wealthNet);
         }
 
+        /** 收入 = 「收入类」大类净额 */
         public BigDecimal legalIncome() {
-            // 双口径取大：工资流水与个税申报通常指向同一笔收入，相加会重复计算、虚增合法收入
-            return salaryFlow.max(taxIncome);
+            return incomeNet;
         }
 
+        /** 年度结余 = 收入 − 消费 − 理财；正数=结余，负数=缺口 */
+        public BigDecimal balance() {
+            return legalIncome().subtract(totalExpense());
+        }
+
+        /** 缺口金额：结余为负时取绝对值，否则 0 */
         public BigDecimal gap() {
-            return totalExpense().subtract(legalIncome());
+            return balance().signum() < 0 ? balance().negate() : BigDecimal.ZERO;
         }
 
         public String label() {
@@ -176,9 +170,11 @@ public class IncomeGapAnalyzer {
         public String counterparty;
         public BigDecimal amount = BigDecimal.ZERO;
         public String bank;
+        public String account;
         public String summary;
         /** 原始行（用于在汇总流水中定位） */
         public List<String> originalRow;
+        public int sourceRowIndex = -1;
     }
 
     /** 按对手方 + 方向的归堆结果，供结论层直接取用，不再自行累加 entries */
@@ -233,6 +229,18 @@ public class IncomeGapAnalyzer {
         public LocalDateTime earliest;
         public LocalDateTime latest;
         public boolean hasTaxData;
+        public Integer coverageStartYear;
+        public Integer coverageEndYear;
+        public BigDecimal periodTaxIncome = BigDecimal.ZERO;
+        public BigDecimal periodOtherInflow = BigDecimal.ZERO;
+        public BigDecimal unexplainedInflow = BigDecimal.ZERO;
+        public BigDecimal unexplainedShare;
+        public int unexplainedCount;
+        public final List<UnexplainedParty> unexplainedTopParties = new ArrayList<>();
+        public BigDecimal positiveGapTotal = BigDecimal.ZERO;
+        public BigDecimal positiveGapRatio;
+        public final List<PositiveGapYear> positiveGapYears = new ArrayList<>();
+        public String gapFormulaVersion = "GAP_V4";
         /** 本人内部划转结果，供结论层/面板共用，避免各自再跑一遍 */
         public InternalTransferAnalyzer.Result transfers;
         /** 按对手方 + 方向的归堆结果，按发生额（进+出）降序 */
@@ -249,6 +257,28 @@ public class IncomeGapAnalyzer {
             BigDecimal sum = BigDecimal.ZERO;
             for (GapRow r : years) sum = sum.add(r.gap());
             return sum;
+        }
+
+        public static final class UnexplainedParty {
+            public String name = "";
+            public BigDecimal amount = BigDecimal.ZERO;
+            public int count;
+            public final List<String> accounts = new ArrayList<>();
+            public boolean sameNameMultiAccount;
+        }
+
+        public static final class PositiveGapYear {
+            public int year;
+            /** 负结余金额（正数=缺口绝对值） */
+            public BigDecimal gap = BigDecimal.ZERO;
+            /** 年度结余原值（负数=缺口） */
+            public BigDecimal balance = BigDecimal.ZERO;
+            public BigDecimal consumeNet = BigDecimal.ZERO;
+            public BigDecimal wealthNet = BigDecimal.ZERO;
+            public BigDecimal loanNet = BigDecimal.ZERO;
+            public BigDecimal incomeNet = BigDecimal.ZERO;
+            public BigDecimal otherNet = BigDecimal.ZERO;
+            public BigDecimal taxIncome = BigDecimal.ZERO;
         }
 
         /** 全期保险流入（Σ GapRow.insuranceRedeem） */
@@ -485,9 +515,9 @@ public class IncomeGapAnalyzer {
         Map<String, BigDecimal> taxByMonth = new HashMap<>();
         if (taxIncomes != null) {
             for (TaxIncomeRecord t : taxIncomes) {
-                if (t == null || t.getAmount().compareTo(BigDecimal.ZERO) == 0) continue;
-                if (!cleanName(t.getSubjectName()).equals(personClean)) continue;
+                if (t == null || !cleanName(t.getSubjectName()).equals(personClean)) continue;
                 result.hasTaxData = true;
+                if (t.getAmount().compareTo(BigDecimal.ZERO) <= 0) continue;
                 taxByYear.merge(t.getYear(), t.getAmount(), BigDecimal::add);
                 if (t.getMonth() > 0) {
                     // 月份零填充，保证 TreeMap 字典序与时间序一致（"2024-10" 不能排到 "2024-9" 前）
@@ -552,7 +582,81 @@ public class IncomeGapAnalyzer {
         result.counterparties = aggregateCounterparties(categorySummary, salaryCpFlows, investCpFlows);
         result.outflowSplit = splitOutflows(records, personClean, transfers,
                 catInsOut, catWealthOut, catInsIn, catWealthIn);
+        summarizeConcernCoverage(result, categorySummary, taxByYear);
         return result;
+    }
+
+    private static void summarizeConcernCoverage(Result result,
+                                                 TransactionCategoryAnalyzer.Summary categorySummary,
+                                                 Map<Integer, BigDecimal> taxByYear) {
+        result.periodTaxIncome = taxByYear.values().stream().reduce(BigDecimal.ZERO, BigDecimal::add);
+        int start = taxByYear.keySet().stream().mapToInt(Integer::intValue).min().orElse(0);
+        int end = taxByYear.keySet().stream().mapToInt(Integer::intValue).max().orElse(0);
+        if (start == 0) return;
+        result.coverageStartYear = start;
+        result.coverageEndYear = end;
+
+        if (categorySummary != null) {
+            for (TransactionCategoryAnalyzer.PeriodStat stat : categorySummary.yearStats) {
+                if (stat.year >= start && stat.year <= end) {
+                    result.periodOtherInflow = result.periodOtherInflow.add(stat.otherInflow());
+                }
+            }
+        }
+
+        Map<String, Result.UnexplainedParty> parties = new LinkedHashMap<>();
+        Map<String, Set<String>> accounts = new HashMap<>();
+        if (categorySummary != null) {
+            for (CategoryEntry entry : result.entries) {
+                if (entry.category != CAT_OTHER_IN || entry.time.getYear() < start || entry.time.getYear() > end) continue;
+                String name = cleanName(entry.counterparty);
+                if (name.isEmpty()) name = "对手方缺失";
+                Result.UnexplainedParty party = parties.computeIfAbsent(name, key -> new Result.UnexplainedParty());
+                party.name = name;
+                party.amount = party.amount.add(entry.amount);
+                party.count++;
+                result.unexplainedCount++;
+                String account = entry.account == null ? "" : entry.account.trim();
+                if (!account.isEmpty()) accounts.computeIfAbsent(name, key -> new LinkedHashSet<>()).add(account);
+            }
+        }
+        List<Result.UnexplainedParty> sorted = new ArrayList<>(parties.values());
+        sorted.sort((a, b) -> b.amount.compareTo(a.amount));
+        for (int i = 0; i < Math.min(5, sorted.size()); i++) {
+            Result.UnexplainedParty party = sorted.get(i);
+            party.accounts.addAll(accounts.getOrDefault(party.name, Collections.emptySet()));
+            party.sameNameMultiAccount = party.accounts.size() > 1;
+            result.unexplainedTopParties.add(party);
+        }
+
+        result.unexplainedInflow = result.periodOtherInflow.subtract(result.periodTaxIncome).max(BigDecimal.ZERO);
+        if (result.periodOtherInflow.signum() > 0) {
+            result.unexplainedShare = result.unexplainedInflow.divide(
+                    result.periodOtherInflow, 8, RoundingMode.HALF_UP);
+        }
+        // A1 与收支缺口页签共用 YearlyBalanceSeries：同一份分类结果、同一个聚合入口
+        Map<Integer, BigDecimal> taxMap = YearlyBalanceSeries.taxByYear(result.years);
+        List<YearlyBalanceSeries.Row> balanceRows = YearlyBalanceSeries.from(categorySummary, taxMap);
+        for (YearlyBalanceSeries.Row row : balanceRows) {
+            int year = Integer.parseInt(row.label);
+            if (year < start || year > end || row.balance.signum() >= 0) continue;
+            Result.PositiveGapYear positive = new Result.PositiveGapYear();
+            positive.year = year;
+            positive.gap = row.gap();
+            positive.balance = row.balance;
+            positive.consumeNet = row.consumeNet;
+            positive.wealthNet = row.wealthNet;
+            positive.loanNet = row.loanNet;
+            positive.incomeNet = row.incomeNet;
+            positive.otherNet = row.transferNet.add(row.pendingNet);
+            positive.taxIncome = row.taxIncome;
+            result.positiveGapYears.add(positive);
+            result.positiveGapTotal = result.positiveGapTotal.add(row.gap());
+        }
+        if (result.periodTaxIncome.signum() > 0) {
+            result.positiveGapRatio = result.positiveGapTotal.divide(
+                    result.periodTaxIncome, 8, RoundingMode.HALF_UP);
+        }
     }
 
     /**
@@ -629,9 +733,8 @@ public class IncomeGapAnalyzer {
         if (resolved != null && !resolved.trim().isEmpty()
                 && !TransactionCategoryAnalyzer.isMissingName(resolved)) return;
 
-        String cashText = joinText(r.summary, r.remark, r.tradeType);
-        if ((r.isCashTransaction && "存款".equals(r.cashType))
-                || containsAny(cashText, CASH_IN_KEYS)) {
+        // 现金存现统一走异常检测口径，不再自建词表
+        if (TransactionCategoryAnalyzer.isCashRecord(r) && TransactionClassifier.isInflow(r)) {
             s.blankCashIn = s.blankCashIn.add(amount);
             s.blankCashInCount++;
         }
@@ -715,7 +818,12 @@ public class IncomeGapAnalyzer {
     }
 
     private static void applyCategoryPeriod(GapRow row, TransactionCategoryAnalyzer.PeriodStat stat) {
-        row.consumeExpense = stat.consumeExpense;
+        GapBucketMapping.Totals totals = GapBucketMapping.aggregate(stat, row.taxIncome);
+        row.incomeNet = totals.incomeNet;
+        row.consumeNet = totals.consumeNet;
+        row.wealthNet = totals.wealthNet;
+        row.loanNet = totals.loanNet;
+        row.otherNet = totals.otherNet;
         row.consumeBySub.clear();
         row.consumeBySub.putAll(stat.consumeBySub);
         row.financeOut = stat.financeExpense;
@@ -723,10 +831,6 @@ public class IncomeGapAnalyzer {
         // 保险与理财同源：直接取分类落库的「家庭保险」期间转入/转出
         row.insuranceBuy = stat.insuranceExpense;
         row.insuranceRedeem = stat.insuranceIncome;
-        // 合法收入口径的工资流入同样取分类落库「工资薪酬」转入，删除本分析器逐笔工资净额
-        TransactionCategoryAnalyzer.CellStat salary =
-                stat.subCells.get(TransactionCategoryAnalyzer.SUB_SALARY);
-        row.salaryFlow = salary != null && salary.income != null ? salary.income : BigDecimal.ZERO;
     }
 
     private static CategoryEntry categoryEntryOf(Item it) {
@@ -739,8 +843,10 @@ public class IncomeGapAnalyzer {
                 ? it.record.counterpartyClean : it.record.counterparty;
         e.amount = it.amount;
         e.bank = it.record.bank;
+        e.account = it.record.accountClean != null ? it.record.accountClean : it.record.account;
         e.summary = joinText(it.record.summary, it.record.tradeType, it.record.remark).trim();
         e.originalRow = it.record.originalRow;
+        e.sourceRowIndex = it.record.getSourceRowIndex();
         return e;
     }
 

@@ -23,8 +23,8 @@ import java.awt.event.MouseAdapter;
 import java.awt.event.MouseEvent;
 import javax.swing.border.EmptyBorder;
 import javax.swing.border.TitledBorder;
+import javax.swing.table.AbstractTableModel;
 import javax.swing.table.DefaultTableCellRenderer;
-import javax.swing.table.DefaultTableModel;
 import javax.swing.table.JTableHeader;
 import javax.swing.table.TableColumn;
 import javax.swing.RowSorter.SortKey;
@@ -61,8 +61,8 @@ public class SummaryFlowPanel extends JPanel {
     private JFrame summaryFlowDialog; // 汇总流水窗口（使用JFrame以支持最大化）
     private JTable summaryFlowTable;
     private JScrollPane summaryMainScroll; // 汇总流水主表格滚动区
-    private DefaultTableModel summaryFlowTableModel;
-    private TableRowSorter<DefaultTableModel> summarySorter;
+    private SummaryTableModel summaryFlowTableModel;
+    private TableRowSorter<SummaryTableModel> summarySorter;
     private int summaryHighlightRow = -1; // 穿透高亮的行号（-1表示无）
     private int summaryLastClickedModelRow = -1; // 用户最后点击的行（独立于表格选中状态，防止点击筛选框后丢失）
     private Map<Integer, String> anomalyRowRiskMap = new HashMap<>(); // 汇总流水异常行风险等级Map（行号→最高风险等级）
@@ -155,6 +155,54 @@ public class SummaryFlowPanel extends JPanel {
     // 数据
     private List<List<String>> deduplicatedData;
     private List<String> dataHeaders;
+
+    static final class SummaryTableModel extends AbstractTableModel {
+        private List<List<String>> data = Collections.emptyList();
+        private List<String> headers = Collections.emptyList();
+        private int[] visibleColumns = new int[0];
+
+        void setData(List<List<String>> data, List<String> headers, int[] visibleColumns) {
+            this.data = data != null ? data : Collections.emptyList();
+            this.headers = headers != null ? headers : Collections.emptyList();
+            this.visibleColumns = visibleColumns != null ? visibleColumns : new int[0];
+            fireTableStructureChanged();
+        }
+
+        void clear() {
+            setData(Collections.emptyList(), Collections.emptyList(), new int[0]);
+        }
+
+        @Override
+        public int getRowCount() {
+            return Math.max(0, data.size() - 1);
+        }
+
+        @Override
+        public int getColumnCount() {
+            return visibleColumns.length;
+        }
+
+        @Override
+        public String getColumnName(int column) {
+            return column >= 0 && column < headers.size() ? headers.get(column) : super.getColumnName(column);
+        }
+
+        @Override
+        public Object getValueAt(int row, int column) {
+            if (row < 0 || row >= getRowCount() || column < 0 || column >= visibleColumns.length) return "";
+            List<String> sourceRow = data.get(row + 1);
+            if (sourceRow == null) return "";
+            int sourceColumn = visibleColumns[column];
+            if (sourceColumn < 0 || sourceColumn >= sourceRow.size()) return "";
+            String value = sourceRow.get(sourceColumn);
+            return value != null ? value : "";
+        }
+
+        @Override
+        public boolean isCellEditable(int row, int column) {
+            return false;
+        }
+    }
 
     // ======== 以下为从 BankFlowAnalysisTab 原文提取的代码 ========
     public SummaryFlowPanel() {
@@ -290,9 +338,7 @@ public class SummaryFlowPanel extends JPanel {
         tableContainer.setBorder(new com.bankflow.ui.theme.RoundedLineBorder(BORDER_LIGHT, UIConstants.RADIUS_MD));
 
         // 表格
-        summaryFlowTableModel = new DefaultTableModel(0, 0) {
-            @Override public boolean isCellEditable(int r, int c) { return false; }
-        };
+        summaryFlowTableModel = new SummaryTableModel();
         // 表头由外部 headerPanel 统一管理（表头在上、列筛选行紧贴其下）。
         // 若不阻止，JTable.addNotify() 会调用 configureEnclosingScrollPane()，
         // 内部执行 scroll.setColumnHeaderView(getTableHeader()) 把表头抢进主 JScrollPane，
@@ -307,7 +353,7 @@ public class SummaryFlowPanel extends JPanel {
         summaryFlowTable.setAutoResizeMode(JTable.AUTO_RESIZE_OFF);
         summaryFlowTable.setSelectionMode(ListSelectionModel.SINGLE_SELECTION);
 
-        summarySorter = new TableRowSorter<DefaultTableModel>(summaryFlowTableModel) {
+        summarySorter = new TableRowSorter<SummaryTableModel>(summaryFlowTableModel) {
             @Override
             public void toggleSortOrder(int column) {
                 java.util.List<SortKey> keys = new java.util.ArrayList<>(getSortKeys());
@@ -459,7 +505,7 @@ public class SummaryFlowPanel extends JPanel {
      * 安装/移除列筛选，返回 true 表示本次真正调用了 setRowFilter（便于测试与诊断）。
      * 全空条件且当前无过滤器时直接返回，避免 94 万行 × 17 列的全量 getValueAt（实测约 13s）。
      */
-    static boolean installSummaryFilter(TableRowSorter<DefaultTableModel> sorter,
+    static <M extends AbstractTableModel> boolean installSummaryFilter(TableRowSorter<M> sorter,
                                         List<JComponent> components, Set<Integer> traceRows,
                                         String condKey, String lastCondKey) {
         if (condKey == null || condKey.isEmpty()) {
@@ -477,20 +523,20 @@ public class SummaryFlowPanel extends JPanel {
     }
 
     /** 按当前列筛选值与追踪路径构造 RowFilter（逻辑与原匿名类完全一致） */
-    static RowFilter<DefaultTableModel, Integer> buildSummaryRowFilter(List<JComponent> components,
+    static <M extends AbstractTableModel> RowFilter<M, Integer> buildSummaryRowFilter(List<JComponent> components,
                                                                       Set<Integer> traceRows) {
         return buildSummaryRowFilter(components, traceRows, null);
     }
 
     /** 同上，额外按原始明细行号集合过滤（关系行穿透用，名称不参与匹配） */
-    static RowFilter<DefaultTableModel, Integer> buildSummaryRowFilter(List<JComponent> components,
+    static <M extends AbstractTableModel> RowFilter<M, Integer> buildSummaryRowFilter(List<JComponent> components,
                                                                       Set<Integer> traceRows,
                                                                       Set<Integer> sourceRows) {
-        return new RowFilter<DefaultTableModel, Integer>() {
+        return new RowFilter<M, Integer>() {
             @Override
-            public boolean include(Entry<? extends DefaultTableModel, ? extends Integer> entry) {
+            public boolean include(Entry<? extends M, ? extends Integer> entry) {
                 int modelRow = entry.getIdentifier();
-                DefaultTableModel model = entry.getModel();
+                M model = entry.getModel();
 
                 // 关系行穿透：只显示该对手方对应的原始明细行
                 if (sourceRows != null && !sourceRows.isEmpty() && !sourceRows.contains(modelRow)) {
@@ -621,7 +667,7 @@ public class SummaryFlowPanel extends JPanel {
         final int amountCol = summaryAmountColIndex;
         final int dcCol = summaryDebitCreditColIndex;
         final int timeCol = summaryTimeColIndex;
-        final DefaultTableModel model = summaryFlowTableModel;
+        final SummaryTableModel model = summaryFlowTableModel;
         SUMMARY_STATS_EXECUTOR.execute(() -> {
             TimingLogger.start("summary.stats");
             double income = 0, expense = 0;
@@ -720,7 +766,7 @@ public class SummaryFlowPanel extends JPanel {
     /**
      * 纯匹配逻辑：与 isSummaryRowMatch 同一口径，但条件来自快照，供后台统计线程使用。
      */
-    private static boolean isSummaryRowMatch(DefaultTableModel model, int modelRow,
+    private static boolean isSummaryRowMatch(SummaryTableModel model, int modelRow,
                                              int amountCol, int timeCol, HighlightCond cond) {
         if (model == null || modelRow < 0 || modelRow >= model.getRowCount()) return false;
 
@@ -1320,7 +1366,7 @@ public class SummaryFlowPanel extends JPanel {
      * 检查指定模型行是否匹配顶部高亮条件（关键词/金额/时间）
      */
     private boolean isSummaryRowMatch(int modelRow) {
-        DefaultTableModel model = summaryFlowTableModel;
+        SummaryTableModel model = summaryFlowTableModel;
         if (model == null || modelRow < 0 || modelRow >= model.getRowCount()) return false;
 
         String keyword = summaryKeywordField.getText().trim().toLowerCase();
@@ -1433,7 +1479,7 @@ public class SummaryFlowPanel extends JPanel {
         summaryDataVersion++;
 
         if (deduplicatedData == null || deduplicatedData.isEmpty()) {
-            summaryFlowTableModel.setRowCount(0);
+            summaryFlowTableModel.clear();
             return;
         }
 
@@ -1443,7 +1489,7 @@ public class SummaryFlowPanel extends JPanel {
             headers = deduplicatedData.get(0);
         }
         if (headers == null) {
-            summaryFlowTableModel.setRowCount(0);
+            summaryFlowTableModel.clear();
             return;
         }
 
@@ -1459,26 +1505,13 @@ public class SummaryFlowPanel extends JPanel {
             }
         }
 
-        // 准备列头数组
         int colCount = visibleHeaders.size();
-        Object[] colHeaders = visibleHeaders.toArray(new Object[0]);
+        int[] visibleColumns = visibleColIndices.stream().mapToInt(Integer::intValue).toArray();
 
-        // 准备数据数组（跳过第一行表头），一次性填充避免逐行fireTableRowsInserted
+        // 虚拟模型直接读取源数据，避免再分配 Object[][] 和 Vector 两份整表副本
         TimingLogger.start("summary.model");
         int dataRowCount = deduplicatedData.size() - 1;
-        Object[][] data = new Object[dataRowCount][colCount];
-        for (int i = 1; i < deduplicatedData.size(); i++) {
-            List<String> row = deduplicatedData.get(i);
-            int dataIdx = i - 1;
-            if (row == null) continue;
-            for (int k = 0; k < visibleColIndices.size(); k++) {
-                int origIdx = visibleColIndices.get(k);
-                data[dataIdx][k] = (origIdx < row.size() && row.get(origIdx) != null) ? row.get(origIdx) : "";
-            }
-        }
-
-        // 一次性设置数据（只触发一次fireTableStructureChanged）
-        summaryFlowTableModel.setDataVector(data, colHeaders);
+        summaryFlowTableModel.setData(deduplicatedData, visibleHeaders, visibleColumns);
         TimingLogger.stop("summary.model", "rows=" + dataRowCount + " cols=" + colCount);
 
         // 识别特殊列索引（基于过滤后的可见列）
@@ -2023,7 +2056,7 @@ public class SummaryFlowPanel extends JPanel {
      */
     private TraceIndex buildTraceIndex(List<List<String>> data) {
         TraceIndex idx = new TraceIndex();
-        DefaultTableModel model = summaryFlowTableModel;
+        SummaryTableModel model = summaryFlowTableModel;
         if (model == null) return idx;
         int rows = model.getRowCount();
         for (int r = 0; r < rows; r++) {
@@ -2086,7 +2119,7 @@ public class SummaryFlowPanel extends JPanel {
      * 每级匹配后取时间最近的一笔，自动加入路径并继续追踪
      */
     private void findNextTraceSteps(int fromModelRow) {
-        DefaultTableModel model = summaryFlowTableModel;
+        SummaryTableModel model = summaryFlowTableModel;
         if (model == null || fromModelRow < 0 || fromModelRow >= model.getRowCount()) return;
 
         // 防止无限递归（最多追踪20步）
@@ -2841,7 +2874,7 @@ public class SummaryFlowPanel extends JPanel {
      * @param counterparty 当前查看的关联人
      */
     public void showFiltered(String targetPerson, String counterparty) {
-        showFiltered(targetPerson, counterparty, null, null);
+        showFiltered(targetPerson, counterparty, null, null, null);
     }
 
     /**
@@ -2853,6 +2886,16 @@ public class SummaryFlowPanel extends JPanel {
      */
     public void showFiltered(String targetPerson, String counterparty,
                              java.time.YearMonth startMonth, java.time.YearMonth endMonth) {
+        showFiltered(targetPerson, counterparty, startMonth, endMonth, null);
+    }
+
+    /**
+     * 同上，额外按借贷方向过滤（关注点证据跳转用）。
+     * @param direction "进"/"出"，null 表示不限制方向
+     */
+    public void showFiltered(String targetPerson, String counterparty,
+                             java.time.YearMonth startMonth, java.time.YearMonth endMonth,
+                             String direction) {
         showDialog();
         SwingUtilities.invokeLater(() -> {
             // 0. 先清除所有已有筛选条件，防止旧筛选干扰
@@ -2873,14 +2916,23 @@ public class SummaryFlowPanel extends JPanel {
                     ((JComboBox<?>) comp).setSelectedIndex(0);
                 }
             }
-            // 1. 列筛选：姓名列=目标人员，交易对方列=关联人
+            // 1. 列筛选：姓名列=目标人员，交易对方列=关联人（对手方为空时不过滤，避免筛出 "null"）
             if (summaryNameColIndex >= 0 && summaryNameColIndex < summaryColumnFilterComponents.size()) {
                 JComponent comp = summaryColumnFilterComponents.get(summaryNameColIndex);
                 if (comp instanceof JTextField) ((JTextField) comp).setText(targetPerson);
             }
-            if (summaryCounterpartyNameColIndex >= 0 && summaryCounterpartyNameColIndex < summaryColumnFilterComponents.size()) {
+            if (counterparty != null && !counterparty.trim().isEmpty()
+                    && summaryCounterpartyNameColIndex >= 0
+                    && summaryCounterpartyNameColIndex < summaryColumnFilterComponents.size()) {
                 JComponent comp = summaryColumnFilterComponents.get(summaryCounterpartyNameColIndex);
                 if (comp instanceof JTextField) ((JTextField) comp).setText("\"" + counterparty + "\"");
+            }
+            // 1.0 借贷方向（进/出）
+            if (direction != null && !direction.trim().isEmpty()
+                    && summaryDebitCreditColIndex >= 0
+                    && summaryDebitCreditColIndex < summaryColumnFilterComponents.size()) {
+                JComponent comp = summaryColumnFilterComponents.get(summaryDebitCreditColIndex);
+                if (comp instanceof JComboBox) ((JComboBox<?>) comp).setSelectedItem(direction);
             }
             // 1.1 时间范围（任期起止月）
             if (startMonth != null) {
@@ -2891,8 +2943,10 @@ public class SummaryFlowPanel extends JPanel {
             }
             applySummaryFilter();
             // 2. 顶部高亮：关键词设为关联人姓名
-            summaryKeywordField.setText(counterparty);
-            applySummaryHighlight();
+            if (counterparty != null && !counterparty.trim().isEmpty()) {
+                summaryKeywordField.setText(counterparty);
+                applySummaryHighlight();
+            }
             summaryHighlightNavIndex = -1;
             summaryHighlightCondKey = null;
             updateSummaryCountLabel();
@@ -3039,7 +3093,7 @@ public class SummaryFlowPanel extends JPanel {
         anomalyRowRiskMap = new HashMap<>();
         summaryRowAnnotations = new AnnotationRecord[0];
         if (summaryFlowTableModel != null) {
-            summaryFlowTableModel.setRowCount(0);
+            summaryFlowTableModel.clear();
         }
         if (summaryFlowDialog != null) {
             summaryFlowDialog.dispose();

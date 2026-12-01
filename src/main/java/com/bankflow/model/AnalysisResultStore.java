@@ -14,7 +14,8 @@ import com.bankflow.analysis.AddressAnalyzer.AddressInconsistency;
 import com.bankflow.model.VehicleRecord;
 import com.bankflow.util.DataFilterUtil;
 import com.bankflow.util.EntityClassifier;
-import com.bankflow.risk.RiskEvaluator.RiskAssessment;
+import com.bankflow.risk.concern.ConcernMetrics;
+import com.bankflow.risk.concern.ConcernResult;
 
 import java.math.BigDecimal;
 import java.util.*;
@@ -28,7 +29,7 @@ import java.util.*;
  *   <li>关联人关系网络</li>
  *   <li>资金流向追踪路径</li>
  *   <li>碰撞分析结果</li>
- *   <li>风险评估结果</li>
+ *   <li>风险关注点结果</li>
  *   <li>多源数据（房产、车辆、快递等）</li>
  * </ul>
  * 各UI页签通过此类获取所需数据，实现数据共享与按需加载。
@@ -77,6 +78,12 @@ public class AnalysisResultStore {
     /** 当前人员的交易类型大类汇总（分析层算好，界面只读） */
     private com.bankflow.analysis.TransactionCategoryAnalyzer.Summary categorySummary;
     private List<AnomalyTransaction> anomalyTransactions = new ArrayList<>();
+    private boolean anomalyAnalysisComplete;
+    /** 异常检测是否成功（失败时异常类关注点必须按 UNKNOWN 处理，不能当作空结果） */
+    private boolean anomalyAnalysisSucceeded;
+    /** 爆发期（分析阶段一次性计算并落库，关注点装配与规则层只读） */
+    private List<com.bankflow.model.BurstPeriod> burstPeriods;
+    private com.bankflow.analysis.AccountProfileService.SubjectConcentration subjectConcentration;
     private List<RelationshipInfo> multiSourceRelationships = new ArrayList<>();  // 多源数据关系（同车违章等）
     private List<PersonInfo> allPersons = new ArrayList<>();  // 全量目标人员（多源数据汇总）
     private Map<String, List<CounterpartyRelation>> counterpartyRelations = new LinkedHashMap<>();  // 每个人的关联人（交易对方）
@@ -101,8 +108,12 @@ public class AnalysisResultStore {
     
     private Map<String, Integer> anomalyTypeCountMap = new LinkedHashMap<>();
     
-    private RiskAssessment riskAssessment;
-    /** 收支缺口分析结果（评分侧只读，由分析流程统一计算一次后落入此处） */
+    private ConcernMetrics concernMetrics;
+    private ConcernResult concernResult;
+    private String analysisRunId;
+    private String rulesetVersion;
+    private String metricSchemaVersion;
+    /** 收支缺口分析结果（关注规则只读，由分析流程统一计算一次后落入此处） */
     private com.bankflow.analysis.IncomeGapAnalyzer.Result incomeGapResult;
     /** 保险支出（全期毛额，随收支缺口结果一并落库，界面只读） */
     private BigDecimal insuranceExpense = BigDecimal.ZERO;
@@ -163,8 +174,14 @@ public class AnalysisResultStore {
         private Map<String, IncomeExpenseResult.CounterpartyStats> incomeStatsMap;
         private Map<String, IncomeExpenseResult.CounterpartyStats> expenseStatsMap;
         
-        // 风险评估
-        private RiskAssessment riskAssessment;
+        // 风险关注点
+        private ConcernMetrics concernMetrics;
+        private ConcernResult concernResult;
+        private String analysisRunId;
+        private String rulesetVersion;
+        private String metricSchemaVersion;
+        private int originalTotalTransactionCount;
+        private double top1CounterpartyRate;
         
         // 收支来源（用于概览图表）
         private Map<String, BigDecimal> expenseMap;
@@ -177,8 +194,13 @@ public class AnalysisResultStore {
         private double concentrationRate;
         private int circularPathCount;
 
-        /** 本人收支缺口结果（分析层唯一结果，随人员切换一并还原，界面/评分只读） */
+        /** 本人收支缺口结果（分析层唯一结果，随人员切换一并还原，界面/关注规则只读） */
         private com.bankflow.analysis.IncomeGapAnalyzer.Result incomeGapResult;
+
+        /** 异常检测是否成功（用于人员切换后判断异常类关注点数据是否可信） */
+        private boolean anomalyAnalysisSucceeded;
+        /** 爆发期（分析阶段算好，随人员切换还原，规则层只读） */
+        private List<com.bankflow.model.BurstPeriod> burstPeriods;
         
         public PersonAnalysis() {
             this.anomalyTypeCountMap = new LinkedHashMap<>();
@@ -205,6 +227,12 @@ public class AnalysisResultStore {
         public void setAnomalyTransactions(List<AnomalyTransaction> anomalyTransactions) { this.anomalyTransactions = anomalyTransactions; }
         public boolean isAnomalyIndicesGlobal() { return anomalyIndicesGlobal; }
         public void setAnomalyIndicesGlobal(boolean anomalyIndicesGlobal) { this.anomalyIndicesGlobal = anomalyIndicesGlobal; }
+        public boolean isAnomalyAnalysisSucceeded() { return anomalyAnalysisSucceeded; }
+        public void setAnomalyAnalysisSucceeded(boolean anomalyAnalysisSucceeded) { this.anomalyAnalysisSucceeded = anomalyAnalysisSucceeded; }
+        public List<com.bankflow.model.BurstPeriod> getBurstPeriods() { return burstPeriods; }
+        public void setBurstPeriods(List<com.bankflow.model.BurstPeriod> burstPeriods) {
+            this.burstPeriods = burstPeriods == null ? null : new ArrayList<>(burstPeriods);
+        }
         public Map<String, Integer> getAnomalyTypeCountMap() { return anomalyTypeCountMap; }
         public void setAnomalyTypeCountMap(Map<String, Integer> anomalyTypeCountMap) { this.anomalyTypeCountMap = anomalyTypeCountMap; }
         public int getHighRiskTransactionCount() { return highRiskTransactionCount; }
@@ -227,8 +255,24 @@ public class AnalysisResultStore {
         public void setIncomeStatsMap(Map<String, IncomeExpenseResult.CounterpartyStats> incomeStatsMap) { this.incomeStatsMap = incomeStatsMap; }
         public Map<String, IncomeExpenseResult.CounterpartyStats> getExpenseStatsMap() { return expenseStatsMap; }
         public void setExpenseStatsMap(Map<String, IncomeExpenseResult.CounterpartyStats> expenseStatsMap) { this.expenseStatsMap = expenseStatsMap; }
-        public RiskAssessment getRiskAssessment() { return riskAssessment; }
-        public void setRiskAssessment(RiskAssessment riskAssessment) { this.riskAssessment = riskAssessment; }
+        public ConcernMetrics getConcernMetrics() { return concernMetrics; }
+        public void setConcernMetrics(ConcernMetrics concernMetrics) { this.concernMetrics = concernMetrics; }
+        public ConcernResult getConcernResult() { return concernResult; }
+        public void setConcernResult(ConcernResult concernResult) { this.concernResult = concernResult; }
+        public String getAnalysisRunId() { return analysisRunId; }
+        public void setAnalysisRunId(String analysisRunId) { this.analysisRunId = analysisRunId; }
+        public String getRulesetVersion() { return rulesetVersion; }
+        public void setRulesetVersion(String rulesetVersion) { this.rulesetVersion = rulesetVersion; }
+        public String getMetricSchemaVersion() { return metricSchemaVersion; }
+        public void setMetricSchemaVersion(String metricSchemaVersion) { this.metricSchemaVersion = metricSchemaVersion; }
+        public int getOriginalTotalTransactionCount() { return originalTotalTransactionCount; }
+        public void setOriginalTotalTransactionCount(int originalTotalTransactionCount) {
+            this.originalTotalTransactionCount = originalTotalTransactionCount;
+        }
+        public double getTop1CounterpartyRate() { return top1CounterpartyRate; }
+        public void setTop1CounterpartyRate(double top1CounterpartyRate) {
+            this.top1CounterpartyRate = top1CounterpartyRate;
+        }
         public Map<String, BigDecimal> getExpenseMap() { return expenseMap; }
         public void setExpenseMap(Map<String, BigDecimal> expenseMap) { this.expenseMap = expenseMap; }
         public List<Map<String, Object>> getAccountProfileDataList() { return accountProfileDataList; }
@@ -273,6 +317,8 @@ public class AnalysisResultStore {
         fundFlowResult = null;
         relationshipResult = null;
         anomalyResult = null;
+        categorySummary = null;
+        dataSourceStatusMap.clear();
         incomeSourceSheet = null;
         expenseSheet = null;
         accountProfileSheet = null;
@@ -284,12 +330,20 @@ public class AnalysisResultStore {
         fundPaths.clear();
         relationships.clear();
         anomalyTransactions.clear();
+        anomalyAnalysisComplete = false;
+        anomalyAnalysisSucceeded = false;
+        burstPeriods = null;
+        subjectConcentration = null;
         multiSourceRelationships.clear();
         allPersons.clear();
         counterpartyRelations.clear();
         collisionResult = null;
         anomalyTypeCountMap.clear();
-        riskAssessment = null;
+        concernMetrics = null;
+        concernResult = null;
+        analysisRunId = null;
+        rulesetVersion = null;
+        metricSchemaVersion = null;
         highRiskPathCount = 0;
         criticalRiskPathCount = 0;
         totalPathCount = 0;
@@ -349,6 +403,13 @@ public class AnalysisResultStore {
         this.deduplicatedTransactions = deduplicatedTransactions;
         this.subjectTransactionIndex = null;
         this.subjectIndexSource = null;
+    }
+
+    /** 在分析后台预建主体索引，避免首次切换人员在界面线程扫描全量流水。 */
+    public synchronized void prebuildSubjectTransactionIndex() {
+        if (deduplicatedTransactions != null) {
+            getSubjectTransactionIndex();
+        }
     }
     
     public synchronized List<String> getHeaders() {
@@ -713,11 +774,49 @@ public class AnalysisResultStore {
         String owner = ownerName.replaceAll("\\s+", "").trim();
         Set<String> units = new HashSet<>();
         for (PropertyRecord p : propertyRecords) {
-            if (owner.equals(p.ownerKey())) {
+            if (p != null && owner.equals(p.ownerKey())) {
                 units.add(p.unitKey());
             }
         }
         return units.size();
+    }
+
+    public synchronized BigDecimal getRegisteredAssetValue(String ownerName) {
+        if (ownerName == null || ownerName.trim().isEmpty()) return BigDecimal.ZERO;
+        String owner = ownerName.replaceAll("\\s+", "").trim();
+        Map<String, PropertyRecord> units = new LinkedHashMap<>();
+        for (PropertyRecord p : propertyRecords) {
+            if (p == null || !owner.equals(p.ownerKey())) continue;
+            PropertyRecord existing = units.get(p.unitKey());
+            if (existing == null
+                    || ("预告登记".equals(existing.getSheetType()) && "房地产权".equals(p.getSheetType()))) {
+                units.put(p.unitKey(), p);
+            }
+        }
+        BigDecimal total = BigDecimal.ZERO;
+        for (PropertyRecord p : units.values()) {
+            if (p.getTransactionAmount() != null) total = total.add(p.getTransactionAmount());
+        }
+        return total;
+    }
+
+    public synchronized int getVehicleUnitCount(String ownerName) {
+        if (ownerName == null || ownerName.trim().isEmpty()) return 0;
+        String owner = ownerName.replaceAll("\\s+", "").trim();
+        Set<String> units = new HashSet<>();
+        for (VehicleRecord v : vehicleRecords) {
+            if (v != null && owner.equals(v.ownerKey())) units.add(v.unitKey());
+        }
+        return units.size();
+    }
+
+    public synchronized boolean isVehicleDedupComplete(String ownerName) {
+        if (ownerName == null || ownerName.trim().isEmpty()) return false;
+        String owner = ownerName.replaceAll("\\s+", "").trim();
+        for (VehicleRecord v : vehicleRecords) {
+            if (v != null && owner.equals(v.ownerKey()) && !v.hasDedupKey()) return false;
+        }
+        return true;
     }
 
     /** 全案去重后的房产单元数（跨所有权利人） */
@@ -859,14 +958,6 @@ public class AnalysisResultStore {
         this.anomalyTypeCountMap = anomalyTypeCountMap;
     }
     
-    public synchronized RiskAssessment getRiskAssessment() {
-        return riskAssessment;
-    }
-    
-    public synchronized void setRiskAssessment(RiskAssessment riskAssessment) {
-        this.riskAssessment = riskAssessment;
-    }
-
     public synchronized com.bankflow.analysis.IncomeGapAnalyzer.Result getIncomeGapResult() {
         return incomeGapResult;
     }
@@ -1034,6 +1125,33 @@ public class AnalysisResultStore {
     public synchronized void setTop1CounterpartyRate(double top1CounterpartyRate) {
         this.top1CounterpartyRate = top1CounterpartyRate;
     }
+
+    public synchronized boolean isAnomalyAnalysisComplete() { return anomalyAnalysisComplete; }
+    public synchronized void setAnomalyAnalysisComplete(boolean complete) { this.anomalyAnalysisComplete = complete; }
+    public synchronized boolean isAnomalyAnalysisSucceeded() { return anomalyAnalysisSucceeded; }
+    public synchronized void setAnomalyAnalysisSucceeded(boolean succeeded) { this.anomalyAnalysisSucceeded = succeeded; }
+    public synchronized List<com.bankflow.model.BurstPeriod> getBurstPeriods() { return burstPeriods; }
+    public synchronized void setBurstPeriods(List<com.bankflow.model.BurstPeriod> burstPeriods) {
+        this.burstPeriods = burstPeriods == null ? null : new ArrayList<>(burstPeriods);
+    }
+    public synchronized com.bankflow.analysis.AccountProfileService.SubjectConcentration getSubjectConcentration() {
+        return subjectConcentration;
+    }
+    public synchronized void setSubjectConcentration(
+            com.bankflow.analysis.AccountProfileService.SubjectConcentration concentration) {
+        this.subjectConcentration = concentration;
+    }
+
+    public synchronized ConcernMetrics getConcernMetrics() { return concernMetrics; }
+    public synchronized void setConcernMetrics(ConcernMetrics concernMetrics) { this.concernMetrics = concernMetrics; }
+    public synchronized ConcernResult getConcernResult() { return concernResult; }
+    public synchronized void setConcernResult(ConcernResult concernResult) { this.concernResult = concernResult; }
+    public synchronized String getAnalysisRunId() { return analysisRunId; }
+    public synchronized void setAnalysisRunId(String analysisRunId) { this.analysisRunId = analysisRunId; }
+    public synchronized String getRulesetVersion() { return rulesetVersion; }
+    public synchronized void setRulesetVersion(String rulesetVersion) { this.rulesetVersion = rulesetVersion; }
+    public synchronized String getMetricSchemaVersion() { return metricSchemaVersion; }
+    public synchronized void setMetricSchemaVersion(String metricSchemaVersion) { this.metricSchemaVersion = metricSchemaVersion; }
     
     public synchronized Map<String, PersonAnalysis> getPersonAnalysisMap() {
         return personAnalysisMap;
@@ -1043,6 +1161,16 @@ public class AnalysisResultStore {
         this.personAnalysisMap = personAnalysisMap;
     }
     
+    /**
+     * 关注点版本校验：结果携带的规则集版本与指标口径版本必须与当前代码一致。
+     * 不一致说明口径已变更，旧结果不能继续展示。
+     */
+    private static boolean isConcernVersionCurrent(ConcernResult result) {
+        ConcernMetrics canonical = new ConcernMetrics();
+        return Objects.equals(result.getRulesetVersion(), canonical.rulesetVersion)
+                && Objects.equals(result.getMetricSchemaVersion(), canonical.metricSchemaVersion);
+    }
+
     /**
      * 加载指定人员的分析结果到当前store
      */
@@ -1059,6 +1187,8 @@ public class AnalysisResultStore {
         this.anomalyResult = pa.getAnomalyResult();
         this.anomalyTransactions = pa.getAnomalyTransactions() != null ? new ArrayList<>(pa.getAnomalyTransactions()) : new ArrayList<>();
         this.anomalyTypeCountMap = pa.getAnomalyTypeCountMap();
+        this.anomalyAnalysisSucceeded = pa.isAnomalyAnalysisSucceeded();
+        this.burstPeriods = pa.getBurstPeriods() != null ? new ArrayList<>(pa.getBurstPeriods()) : null;
         this.highRiskTransactionCount = pa.getHighRiskTransactionCount();
         this.largeAmountTotal = pa.getLargeAmountTotal();
         this.cashAnomalyTotal = pa.getCashAnomalyTotal();
@@ -1069,13 +1199,25 @@ public class AnalysisResultStore {
         setIncomeGapResult(pa.getIncomeGapResult());
         this.totalTransactionAmount = pa.getTotalTransactionAmount();
         this.totalTransactionCount = pa.getTotalTransactionCount();
+        this.originalTotalTransactionCount = pa.getOriginalTotalTransactionCount();
         this.incomeStatsMap = pa.getIncomeStatsMap() != null ? new LinkedHashMap<>(pa.getIncomeStatsMap()) : new LinkedHashMap<>();
         this.expenseStatsMap = pa.getExpenseStatsMap() != null ? new LinkedHashMap<>(pa.getExpenseStatsMap()) : new LinkedHashMap<>();
         this.expenseMap = pa.getExpenseMap() != null ? new LinkedHashMap<>(pa.getExpenseMap()) : new LinkedHashMap<>();
         this.anomalyTypeCountMap = pa.getAnomalyTypeCountMap() != null ? new LinkedHashMap<>(pa.getAnomalyTypeCountMap()) : new LinkedHashMap<>();
-        this.riskAssessment = pa.getRiskAssessment();
+        this.concernMetrics = pa.getConcernMetrics();
+        this.concernResult = pa.getConcernResult();
+        // 版本校验：规则集/指标口径与当前不一致时，旧关注点不可复用，清空后界面展示“未评估”
+        if (this.concernResult != null && !isConcernVersionCurrent(this.concernResult)) {
+            this.concernResult = null;
+        }
+        this.analysisRunId = pa.getAnalysisRunId();
+        this.rulesetVersion = pa.getRulesetVersion();
+        this.metricSchemaVersion = pa.getMetricSchemaVersion();
+        // 只反映异常检测真实成功，失败时保持 false，异常类关注点按 UNKNOWN 处理
+        this.anomalyAnalysisComplete = pa.isAnomalyAnalysisSucceeded();
         this.relatedAccountCount = pa.getRelatedAccountCount();
         this.concentrationRate = pa.getConcentrationRate();
+        this.top1CounterpartyRate = pa.getTop1CounterpartyRate();
         this.circularPathCount = pa.getCircularPathCount();
         this.accountProfileDataList = pa.getAccountProfileDataList() != null 
             ? new ArrayList<>(pa.getAccountProfileDataList()) 

@@ -75,8 +75,11 @@ public class AnomalyDetectionService {
             AnomalyDetector.AnomalyResult result = anomalyDetector.detectFromRecords(targetRecords);
             return formatResult(result, largeAmountThreshold, cashTransactionThreshold);
         } catch (Exception e) {
-            logger.error("异常检测（TransactionRecord）失败: " + e.getMessage(), e);
-            return new AnomalyResult("", createEmptyExportData(), 0, new ArrayList<>());
+            String message = e.getMessage() != null ? e.getMessage() : e.getClass().getSimpleName();
+            logger.error("异常检测（TransactionRecord）失败: " + message, e);
+            List<List<String>> emptyExportData = createEmptyExportData();
+            resultHolder.setAnomalyResult(emptyExportData);
+            return AnomalyResult.failure(message);
         }
     }
 
@@ -321,18 +324,36 @@ public class AnomalyDetectionService {
         private final List<List<String>> exportData;
         private final int totalCount;
         private final List<AnomalyDetector.AnomalyTransaction> anomalyTransactions;
+        /** 是否成功完成检测（失败与“检测成功但无异常”必须区分，否则下游会把失败当成空结果） */
+        private final boolean success;
+        private final String errorMessage;
 
         public AnomalyResult(String summary, List<List<String>> exportData, int totalCount,
                              List<AnomalyDetector.AnomalyTransaction> anomalyTransactions) {
+            this(summary, exportData, totalCount, anomalyTransactions, true, null);
+        }
+
+        public AnomalyResult(String summary, List<List<String>> exportData, int totalCount,
+                             List<AnomalyDetector.AnomalyTransaction> anomalyTransactions,
+                             boolean success, String errorMessage) {
             this.summary = summary;
             this.exportData = exportData;
             this.totalCount = totalCount;
             this.anomalyTransactions = anomalyTransactions;
+            this.success = success;
+            this.errorMessage = errorMessage;
+        }
+
+        /** 检测失败（异常抛出）的结果，供下游按 UNKNOWN 处理 */
+        public static AnomalyResult failure(String errorMessage) {
+            return new AnomalyResult("", new ArrayList<>(), 0, new ArrayList<>(), false, errorMessage);
         }
 
         public String getSummary() { return summary; }
         public List<List<String>> getExportData() { return exportData; }
         public int getTotalCount() { return totalCount; }
         public List<AnomalyDetector.AnomalyTransaction> getAnomalyTransactions() { return anomalyTransactions; }
+        public boolean isSuccess() { return success; }
+        public String getErrorMessage() { return errorMessage; }
     }
 }

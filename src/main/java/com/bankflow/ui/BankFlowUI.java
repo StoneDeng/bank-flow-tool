@@ -1357,7 +1357,7 @@ public class BankFlowUI extends JFrame implements AnalysisView {
                     store.getTotalAnomalyCount(),
                     store.getHighRiskTransactionCount(),
                     store.getConcentrationRate(),
-                    store.getRiskAssessment(),
+                    store.getConcernResult(),
                     store.getTargetPerson(),
                     store.getIncomeStatsMap(),
                     store.getExpenseStatsMap(),

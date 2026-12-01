@@ -231,6 +231,46 @@ public class FamilyAssetTab extends JPanel {
         if (resumeTimelineTab != null) resumeTimelineTab.setFilterByCounterpartyCallback(callback);
     }
 
+    public void showIncomeGap(String person) {
+        setAnalysisSubject(person);
+        selectSubTab("收支缺口");
+        if (incomeGapPanel != null) incomeGapPanel.focusYear(null);
+    }
+
+    /** 证据跳转：打开收支缺口并定位到指定年度 */
+    public void showIncomeGap(String person, Integer year) {
+        setAnalysisSubject(person);
+        selectSubTab("收支缺口");
+        if (incomeGapPanel != null) incomeGapPanel.focusYear(year);
+    }
+
+    public void showFamilyAssets(String person) {
+        selectSubTab("家庭资产");
+        selectFamilyMember(person);
+    }
+
+    private void selectSubTab(String title) {
+        for (int i = 0; i < subTabbedPane.getTabCount(); i++) {
+            if (title.equals(subTabbedPane.getTitleAt(i))) {
+                subTabbedPane.setSelectedIndex(i);
+                return;
+            }
+        }
+    }
+
+    private void selectFamilyMember(String person) {
+        if (person == null || familyPersonList == null) return;
+        String key = com.bankflow.util.DataFilterUtil.normalizePersonName(person);
+        for (int i = 0; i < familyPersonListModel.size(); i++) {
+            String display = familyPersonListModel.getElementAt(i);
+            String name = display.replaceFirst("（.*）$", "");
+            if (key.equals(com.bankflow.util.DataFilterUtil.normalizePersonName(name))) {
+                familyPersonList.setSelectedIndex(i);
+                return;
+            }
+        }
+    }
+
     public void updateFamilyAssetPanel(List<String> selectedNames, List<PropertyRecord> properties,
             List<VehicleRecord> vehicles, List<RelationshipInfo> familyRelations,
             List<TaxIncomeRecord> taxIncomes) {

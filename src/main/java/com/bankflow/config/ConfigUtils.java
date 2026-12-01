@@ -146,47 +146,6 @@ public class ConfigUtils {
             }
         }
         
-        // 4. 验证 8 维评估器权重不越界（满分=权重，合计必须为 100）
-        String[] weightKeys = {
-                AppConfig.RISK_EVAL_INCOME_DECLARATION,
-                AppConfig.RISK_EVAL_COUNTERPARTY_CONCENTRATION,
-                AppConfig.RISK_EVAL_FUND_PATTERN,
-                AppConfig.RISK_EVAL_CASH,
-                AppConfig.RISK_EVAL_SPLITTING,
-                AppConfig.RISK_EVAL_FUND_AGGREGATION,
-                AppConfig.RISK_EVAL_UNUSUAL_TIME,
-                AppConfig.RISK_EVAL_FAMILY_ASSET
-        };
-        int[] weightDefaults = {
-                AppConfig.RISK_EVAL_INCOME_DECLARATION_DEFAULT,
-                AppConfig.RISK_EVAL_COUNTERPARTY_CONCENTRATION_DEFAULT,
-                AppConfig.RISK_EVAL_FUND_PATTERN_DEFAULT,
-                AppConfig.RISK_EVAL_CASH_DEFAULT,
-                AppConfig.RISK_EVAL_SPLITTING_DEFAULT,
-                AppConfig.RISK_EVAL_FUND_AGGREGATION_DEFAULT,
-                AppConfig.RISK_EVAL_UNUSUAL_TIME_DEFAULT,
-                AppConfig.RISK_EVAL_FAMILY_ASSET_DEFAULT
-        };
-        String[] weightLabels = {
-                "收入申报倍数", "对手方集中度", "资金形态异常", "现金脱管", "拆分密度",
-                "资金归集", "非常规时间交易", "家庭资产"
-        };
-        int totalWeight = 0;
-        StringBuilder weightDetail = new StringBuilder();
-        for (int i = 0; i < weightKeys.length; i++) {
-            validateNumericConfig(warnings, weightKeys[i], 0, 100);
-            int weight = getRiskEvaluatorWeight(weightKeys[i], weightDefaults[i]);
-            totalWeight += weight;
-            if (i > 0) weightDetail.append("、");
-            weightDetail.append(weightLabels[i]).append("=").append(weight);
-        }
-        // 权重合计不为 100 时评分不可比，启动即显著报错，避免只告警后静默截断
-        if (totalWeight != 100) {
-            logger.error("[配置验证] 风险评分权重合计=" + totalWeight + "，必须为 100（"
-                    + weightDetail + "）。请修正 application.properties，"
-                    + "否则各项满分与总分口径失真，超出 100 的部分会被截断。");
-        }
-
         // 输出警告
         for (String warning : warnings) {
             logger.warn("[配置验证] " + warning);
@@ -726,20 +685,6 @@ public class ConfigUtils {
             logger.warn(key + "格式错误，使用默认值" + defaultValue);
             return BigDecimal.valueOf(defaultValue);
         }
-    }
-
-    /**
-     * 读取风险评估器权重（0-100），非法值回退默认权重。
-     * 8 个评估器的权重统一由 application.properties 的 risk.evaluator.* 配置，
-     * 不再在评估器构造函数中散落硬编码。
-     */
-    public static int getRiskEvaluatorWeight(String key, int defaultWeight) {
-        int weight = getIntProperty(key, defaultWeight);
-        if (weight < 0 || weight > 100) {
-            logger.warn(key + " 权重超出 [0,100]，使用默认值" + defaultWeight);
-            return defaultWeight;
-        }
-        return weight;
     }
 
     private static double getDoubleProperty(String key, double defaultValue) {

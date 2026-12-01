@@ -2,8 +2,11 @@ package com.bankflow.analysis;
 
 import com.bankflow.model.AnalysisResultStore;
 import com.bankflow.model.TransactionRecord;
-import com.bankflow.risk.ResultDrivenEvaluator;
-import com.bankflow.risk.RiskEvaluator;
+import com.bankflow.risk.concern.ConcernContext;
+import com.bankflow.risk.concern.ConcernMetrics;
+import com.bankflow.risk.concern.ConcernResult;
+import com.bankflow.risk.concern.ConcernRuleEngine;
+import com.bankflow.risk.concern.DefaultConcernRules;
 import com.bankflow.util.BankFlowLogger;
 import com.bankflow.util.DataFilterUtil;
 import com.bankflow.util.TransactionClassifier;
@@ -34,7 +37,7 @@ public class StatisticsCalculator {
     }
 
     /**
-     * 收支缺口每人只算一次并落入 store，评分侧只读结果，避免另起一套口径。
+     * 收支缺口每人只算一次并落入 store，关注规则侧只读结果，避免另起一套口径。
      * 工资/理财对手方判定与家庭资产页共用同一分类工具。
      */
     private void computeIncomeGapOnce(String targetPerson, List<TransactionRecord> personAll) {
@@ -50,13 +53,13 @@ public class StatisticsCalculator {
                     resultStore.getCategorySummary());
             resultStore.setIncomeGapResult(gap);
         } catch (Exception e) {
-            log.warn("收支缺口计算失败，收入申报评分按无数据计 0 分：" + e.getMessage());
+            log.warn("收支缺口计算失败，收入相关关注点按无法判断处理：" + e.getMessage());
             resultStore.setIncomeGapResult(null);
         }
     }
 
     /**
-     * 执行统计计算与风险评估（强类型记录入口，优先使用）。
+     * 执行统计计算与关注点装配（强类型记录入口，优先使用）。
      */
     public void calculateFromRecords(List<TransactionRecord> allRecords, String targetPerson,
                                      int incomeTopN, int expenseTopN) {
@@ -80,12 +83,9 @@ public class StatisticsCalculator {
             return;
         }
 
-        // 供风险评估取主体与本人流水：房产按本人套数统计、结论按本人流水计算
+        // 供关注规则取主体与本人流水：房产按本人套数统计、结论按本人流水计算
         resultStore.setTargetPerson(targetPerson);
         resultStore.setSubjectTransactions(personAll);
-
-        // 收支缺口只算一次并落入 store；收入申报评分直接读该结果，不再另算口径
-        computeIncomeGapOnce(targetPerson, personAll);
 
         BigDecimal totalIncome = BigDecimal.ZERO;
         BigDecimal totalExpense = BigDecimal.ZERO;
@@ -113,29 +113,51 @@ public class StatisticsCalculator {
         resultStore.setOriginalTotalTransactionAmount(totalAmount);
         resultStore.setOriginalTotalTransactionCount(transactionCount);
 
-        // 先算画像/收支/集中度并写入 store，再评分，避免评分读到空值或上一个人的数据
+        // 先算画像/分类/集中度并写入 store，再算收支缺口和关注点，避免读取空值或上一人的数据
         calculateAccountProfileAndTimeDimension(targetPerson, personAll, incomeTopN, expenseTopN, targetRelated);
-        calculateAnomalyStatisticsAndRisk();
+        computeIncomeGapOnce(targetPerson, personAll);
+        calculateAnomalyStatisticsAndConcerns(targetPerson, personAll);
     }
 
-    /** 异常分类统计 + 风险评估（两种入口共用） */
-    private void calculateAnomalyStatisticsAndRisk() {
+    /** 异常分类统计 + 关注点结果（两种入口共用） */
+    private void calculateAnomalyStatisticsAndConcerns(String targetPerson, List<TransactionRecord> personAll) {
         Map<String, Integer> anomalyTypeCountMap = new LinkedHashMap<>();
 
-        // 新格式：[异常类型, 风险等级, 交易金额, 借贷标志, 交易时间, 关键信息, 描述]
-        List<List<String>> anomalyResult = resultStore.getAnomalyResult();
-        if (anomalyResult != null && anomalyResult.size() > 1) {
-            for (int i = 1; i < anomalyResult.size(); i++) {
-                List<String> row = anomalyResult.get(i);
-                if (row.size() > 0) {
-                    String type = row.get(0);
-                    anomalyTypeCountMap.merge(type, 1, Integer::sum);
-                    if ("现金交易".equals(type) && row.size() > 3 && row.get(3) != null) {
-                        String dc = row.get(3);
-                        if (dc.contains("进")) anomalyTypeCountMap.merge("存现", 1, Integer::sum);
-                        else if (dc.contains("出")) anomalyTypeCountMap.merge("取现", 1, Integer::sum);
-                    }
-                }
+        // 统一消费强类型异常交易，避免再解析二维导出表造成重复统计
+        List<AnomalyDetector.AnomalyTransaction> anomalyTransactions = resultStore.getAnomalyTransactions();
+        if (anomalyTransactions == null) {
+            anomalyTransactions = new ArrayList<>();
+        }
+
+        BigDecimal largeAmountTotal = BigDecimal.ZERO;
+        BigDecimal cashAnomalyTotal = BigDecimal.ZERO;
+        BigDecimal withdrawAnomalyTotal = BigDecimal.ZERO;
+        int highRiskCount = 0;
+
+        for (AnomalyDetector.AnomalyTransaction txn : anomalyTransactions) {
+            if (txn == null) continue;
+            String type = txn.getAnomalyType();
+            if (type == null || type.isEmpty()) continue;
+            anomalyTypeCountMap.merge(type, 1, Integer::sum);
+
+            BigDecimal amount = txn.getAmount() != null ? txn.getAmount().abs() : BigDecimal.ZERO;
+            String debitCredit = txn.getDebitCredit();
+            boolean deposit = "现金交易".equals(type) && debitCredit != null && debitCredit.contains("进");
+            boolean withdraw = "现金交易".equals(type) && debitCredit != null && debitCredit.contains("出");
+            if (deposit) {
+                anomalyTypeCountMap.merge("存现", 1, Integer::sum);
+                cashAnomalyTotal = cashAnomalyTotal.add(amount);
+            } else if (withdraw) {
+                anomalyTypeCountMap.merge("取现", 1, Integer::sum);
+                withdrawAnomalyTotal = withdrawAnomalyTotal.add(amount);
+            }
+            if ("大额交易".equals(type)) {
+                largeAmountTotal = largeAmountTotal.add(amount);
+            }
+
+            String riskLevel = txn.getRiskLevel();
+            if ("高".equals(riskLevel) || "极高".equals(riskLevel)) {
+                highRiskCount++;
             }
         }
         resultStore.setAnomalyTypeCountMap(anomalyTypeCountMap);
@@ -151,41 +173,6 @@ public class StatisticsCalculator {
         resultStore.setUnusualTimeCount(unusualTimeCount);
         resultStore.setCashAnomalyCount(cashAnomalyCount);
         resultStore.setFrequentCount(frequentCount);
-
-        BigDecimal largeAmountTotal = BigDecimal.ZERO;
-        BigDecimal cashAnomalyTotal = BigDecimal.ZERO;
-        BigDecimal withdrawAnomalyTotal = BigDecimal.ZERO;
-        int highRiskCount = 0;
-
-        if (anomalyResult != null && anomalyResult.size() > 1) {
-            for (int i = 1; i < anomalyResult.size(); i++) {
-                List<String> row = anomalyResult.get(i);
-                if (row.size() > 2) {
-                    String anomalyType = row.get(0).trim();
-                    try {
-                        BigDecimal amount = new BigDecimal(row.get(2).replace(",", "").trim());
-                        if ("大额交易".equals(anomalyType)) {
-                            largeAmountTotal = largeAmountTotal.add(amount);
-                        } else if ("现金交易".equals(anomalyType)) {
-                            if (row.size() > 3 && row.get(3) != null) {
-                                String dc = row.get(3);
-                                if (dc.contains("进")) {
-                                    cashAnomalyTotal = cashAnomalyTotal.add(amount);
-                                } else if (dc.contains("出")) {
-                                    withdrawAnomalyTotal = withdrawAnomalyTotal.add(amount);
-                                }
-                            }
-                        }
-                    } catch (NumberFormatException ignored) {
-                    }
-
-                    String riskLevel = row.get(1);
-                    if (riskLevel != null && (riskLevel.equals("高") || riskLevel.equals("极高"))) {
-                        highRiskCount++;
-                    }
-                }
-            }
-        }
 
         resultStore.setLargeAmountTotal(largeAmountTotal);
         resultStore.setCashAnomalyTotal(cashAnomalyTotal);
@@ -204,12 +191,23 @@ public class StatisticsCalculator {
         resultStore.setHighRiskPathCount(highRiskPathCount);
         resultStore.setCriticalRiskPathCount(criticalRiskPathCount);
         resultStore.setTotalPathCount(fundPaths.size());
+        // 只有检测成功才算“已采集”；失败必须保持 false，异常类关注点据此走 UNKNOWN
+        resultStore.setAnomalyAnalysisComplete(resultStore.isAnomalyAnalysisSucceeded());
 
-        RiskEvaluator evaluator = new RiskEvaluator();
-        ResultDrivenEvaluator.AnalysisStatistics statistics = evaluator.buildStatistics(resultStore);
-        RiskEvaluator.RiskAssessment riskAssessment = evaluator.evaluate(statistics);
-        evaluator.buildNarrative(resultStore, statistics.getPropertyCount(), riskAssessment);
-        resultStore.setRiskAssessment(riskAssessment);
+        ConcernMetrics metrics = ConcernMetricsAssembler.assemble(resultStore, personAll);
+        ConcernContext context = new ConcernContext(targetPerson,
+                metrics.coverageStartYear == null ? 0 : metrics.coverageStartYear,
+                metrics.coverageEndYear == null ? 0 : metrics.coverageEndYear,
+                metrics.dataSourceStatuses, metrics.analysisRunId,
+                metrics.rulesetVersion, metrics.metricSchemaVersion);
+        ConcernResult concernResult = new ConcernRuleEngine(DefaultConcernRules.defaults()).evaluate(metrics, context);
+        resultStore.setConcernMetrics(metrics);
+        resultStore.setConcernResult(concernResult);
+        resultStore.setAnalysisRunId(metrics.analysisRunId);
+        resultStore.setRulesetVersion(metrics.rulesetVersion);
+        resultStore.setMetricSchemaVersion(metrics.metricSchemaVersion);
+        log.info("[StatisticsCalculator] " + targetPerson + " 关注点：重点=" + concernResult.getKeyCount()
+                + " 建议=" + concernResult.getSuggestedCount() + " 无法判断=" + concernResult.getUnknownCount());
     }
 
     /** 收支明细 / 账户画像 / 时间维度（两种入口共用） */
@@ -228,12 +226,13 @@ public class StatisticsCalculator {
         resultStore.setAccountProfileSheet(accountProfileSheet);
         log.info("账户画像分析完成，共 " + Math.max(0, accountProfileSheet.size() - 6) + " 个账户");
 
-        // 主体口径集中度：一次算好写入 store，风险评分只读结果；取数只读分类落库的对手方汇总
+        // 主体口径集中度：一次算好写入 store，关注规则只读结果；取数只读分类落库的对手方汇总
         AccountProfileService.SubjectConcentration concentration =
                 analysisEngine.getAccountProfileService().calculateSubjectConcentration(
                         resultStore.getCategorySummary());
-        resultStore.setConcentrationRate(concentration.top3Rate);
-        resultStore.setTop1CounterpartyRate(concentration.top1Rate);
+        resultStore.setConcentrationRate(concentration.top3Rate * 100);
+        resultStore.setTop1CounterpartyRate(concentration.top1Rate * 100);
+        resultStore.setSubjectConcentration(concentration);
 
         // 时间维度分析（保留自转账进/出双腿）
         resultStore.setTimeDimensionSheet(generateTimeDimensionSheetFromRecords(targetPerson, personAll));

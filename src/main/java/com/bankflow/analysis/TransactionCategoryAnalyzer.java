@@ -4,6 +4,7 @@ import com.bankflow.analysis.RelationshipAnalyzer.Relationship;
 import com.bankflow.config.ConfigUtils;
 import com.bankflow.model.TransactionRecord;
 import com.bankflow.util.SalaryDetector;
+import com.bankflow.util.TextNormalizer;
 import com.bankflow.util.TransactionClassifier;
 
 import java.math.BigDecimal;
@@ -22,14 +23,15 @@ import java.util.Set;
 import java.util.TreeMap;
 
 /**
- * 交易类型统计：把 27 个子类映射到 6 个大类，并判定对手方性质。
+ * 交易类型统计：把 32 个子类映射到 6 个大类，并判定对手方性质。
  * <p>
  * 只读 {@link RelationshipAnalyzer.Relationship}（分析师已算好的类型/笔数/金额），
  * 不重扫流水。结果写入 AnalysisResultStore，界面只负责展示与筛选。
  * <p>
  * 判定顺序（逐笔口径）：
  * 缺失 → 工资 → 保险 → 现金存取 → 信用卡还款 → 存管/证券清算户 → 信用卡清算户
- * → 通道（先还原用途；认不出时按对手方是否有转入落「第三方支付」或「支付通道（用途不明）」）→ 内部户
+ * → 利息收入/租金收入/经营收入 → 贷款利息 → 通道（先还原用途；认不出时按对手方是否有转入落
+ * 「第三方支付」或「支付通道（用途不明）」）→ 内部户
  * → 消费（房产和车位/机动车/交通出行/医疗/生活/日常/第三方支付）
  * → 证券 → 贷款 → 理财 → 称谓人名 → 店铺 → 拼音人名 → 机构 → 自然人 → 待核实。
  * <ul>
@@ -70,6 +72,9 @@ public class TransactionCategoryAnalyzer {
             MAJOR_INCOME, MAJOR_WEALTH, MAJOR_LOAN, MAJOR_TRANSFER, MAJOR_CONSUME, MAJOR_PENDING};
 
     public static final String SUB_SALARY = "工资薪酬";
+    public static final String SUB_INTEREST_INCOME = "利息收入";
+    public static final String SUB_RENT_INCOME = "租金收入";
+    public static final String SUB_OPERATING_INCOME = "经营收入";
     public static final String SUB_DAILY = "日常消费";
     public static final String SUB_MEDICAL = "医疗教育";
     public static final String SUB_UTILITY = "生活缴费";
@@ -83,6 +88,8 @@ public class TransactionCategoryAnalyzer {
     public static final String SUB_SECURITIES = "证券基金";
     public static final String SUB_FINANCE = "信托理财";
     public static final String SUB_INSURANCE = "家庭保险";
+    /** 贷款类子类：贷款利息（含罚息、复利） */
+    public static final String SUB_LOAN_INTEREST = "贷款利息";
     /** 贷款类子类：信用卡还款 */
     public static final String SUB_CREDIT_CARD_REPAY = "信用卡还款";
     /** 贷款类子类：房贷按揭 */
@@ -114,8 +121,9 @@ public class TransactionCategoryAnalyzer {
 
     /** 子类展示顺序（也是胶囊行顺序）：按大类 收入类 → 理财类 → 贷款类 → 资金往来 → 消费类 → 待核实 */
     public static final String[] SUB_ORDER = {SUB_SALARY,
+            SUB_INTEREST_INCOME, SUB_RENT_INCOME, SUB_OPERATING_INCOME,
             SUB_SECURITIES, SUB_INSURANCE, SUB_FINANCE,
-            SUB_CREDIT_CARD_REPAY, SUB_MORTGAGE, SUB_CAR_LOAN, SUB_BUSINESS_LOAN, SUB_CONSUMER_LOAN, SUB_LOAN,
+            SUB_LOAN_INTEREST, SUB_CREDIT_CARD_REPAY, SUB_MORTGAGE, SUB_CAR_LOAN, SUB_BUSINESS_LOAN, SUB_CONSUMER_LOAN, SUB_LOAN,
             SUB_CHANNEL_INBOUND, SUB_NATURAL, SUB_FAMILY, SUB_ORG, SUB_FX,
             SUB_HOUSING, SUB_VEHICLE, SUB_TRANSPORT, SUB_MEDICAL, SUB_UTILITY, SUB_DAILY, SUB_CHANNEL,
             SUB_CASH, SUB_BANK_INTERNAL, SUB_ACCOUNT, SUB_MISSING_PARTY, SUB_UNKNOWN};
@@ -130,6 +138,9 @@ public class TransactionCategoryAnalyzer {
 
     static {
         SUB_TO_MAJOR.put(SUB_SALARY, MAJOR_INCOME);
+        SUB_TO_MAJOR.put(SUB_INTEREST_INCOME, MAJOR_INCOME);
+        SUB_TO_MAJOR.put(SUB_RENT_INCOME, MAJOR_INCOME);
+        SUB_TO_MAJOR.put(SUB_OPERATING_INCOME, MAJOR_INCOME);
 
         SUB_TO_MAJOR.put(SUB_DAILY, MAJOR_CONSUME);
         SUB_TO_MAJOR.put(SUB_MEDICAL, MAJOR_CONSUME);
@@ -142,6 +153,7 @@ public class TransactionCategoryAnalyzer {
         SUB_TO_MAJOR.put(SUB_SECURITIES, MAJOR_WEALTH);
         SUB_TO_MAJOR.put(SUB_FINANCE, MAJOR_WEALTH);
         SUB_TO_MAJOR.put(SUB_INSURANCE, MAJOR_WEALTH);
+        SUB_TO_MAJOR.put(SUB_LOAN_INTEREST, MAJOR_LOAN);
         SUB_TO_MAJOR.put(SUB_LOAN, MAJOR_LOAN);
         SUB_TO_MAJOR.put(SUB_CREDIT_CARD_REPAY, MAJOR_LOAN);
         SUB_TO_MAJOR.put(SUB_MORTGAGE, MAJOR_LOAN);
@@ -289,6 +301,28 @@ public class TransactionCategoryAnalyzer {
     private static final String[] FX_EXCLUDE_WORDS = {"零售汇款"};
 
     private static final String[] LOAN_WORDS = {"贷款", "放款", "还款", "按揭", "分期", "信用卡", "消费金融", "汽车金融"};
+
+    /** 利息收入：只认转入；贷款利息/罚息等支出由方向与贷款利息词表挡掉 */
+    private static final String[] INTEREST_INCOME_WORDS = {
+            "利息收入", "存款利息", "结息", "通知存款", "债券利息", "利息"};
+    private static final String[] INTEREST_INCOME_EXCLUDE_WORDS = {
+            "利息支出", "贷款利息", "按揭利息", "房贷利息", "车贷利息", "罚息", "复利", "利息费用", "手续费"};
+
+    /** 租金收入：只认转入；租金支出/物业费不得归入 */
+    private static final String[] RENT_INCOME_WORDS = {
+            "租金", "房租", "房屋出租", "租赁收入", "场地租金", "商铺租金"};
+    private static final String[] RENT_INCOME_EXCLUDE_WORDS = {
+            "租金支出", "房租支出", "物业费", "租赁费"};
+
+    /** 经营收入：只认转入；经营贷/还款/退款不得归入 */
+    private static final String[] OPERATING_INCOME_WORDS = {
+            "经营收入", "营业收入", "销售款", "货款", "服务费", "营业额", "承包款", "工程款", "结算款"};
+    private static final String[] OPERATING_INCOME_EXCLUDE_WORDS = {
+            "经营贷", "贷款", "还款", "退款", "退货"};
+
+    /** 贷款利息：含罚息、复利；只认转出 */
+    private static final String[] LOAN_INTEREST_WORDS = {
+            "贷款利息", "按揭利息", "房贷利息", "车贷利息", "利息支出", "罚息", "复利", "信用卡利息"};
 
     private static final String[] FINANCE_WORDS = {
             "理财", "信托", "期货", "资管", "资产管理", "财富管理", "投资", "交易所"};
@@ -503,18 +537,21 @@ public class TransactionCategoryAnalyzer {
         }
 
         /**
-         * 其他流入：本期间全部子类转入 − 工资薪酬、信托理财、家庭保险、证券基金转入。
-         * 这四个子类分别是工资代发、理财赎回、保险理赔和证券赎回，已由各专项口径承接，
-         * 收入申报倍数只需扣除后的余额部分。数据只来自分类落库的子类单元格，不再扫流水。
+         * 其他流入：本期间全部子类转入 − 合法收入子类（工资/利息/租金/经营收入）
+         * − 信托理财、家庭保险、证券基金转入。理财申购/赎回、保险理赔是本金或赔付，
+         * 不是“其他不明流入”；合法收入子类也不应被当成不明转入。
          */
         public BigDecimal otherInflow() {
             BigDecimal sum = BigDecimal.ZERO;
             for (Map.Entry<String, CellStat> e : subCells.entrySet()) {
                 String sub = e.getKey();
-                if (SUB_SALARY.equals(sub) || SUB_FINANCE.equals(sub)
-                        || SUB_INSURANCE.equals(sub) || SUB_SECURITIES.equals(sub)) continue;
+                if (GapBucketMapping.isLegalIncome(sub)
+                        || SUB_FINANCE.equals(sub) || SUB_INSURANCE.equals(sub) || SUB_SECURITIES.equals(sub)) {
+                    continue;
+                }
                 CellStat c = e.getValue();
-                if (c != null) sum = sum.add(c.income);
+                // 其他转入是“毛转入”，负的 income 是方向/金额符号问题（如贷款还款），不能把外部转入冲成负数
+                if (c != null && c.income.signum() > 0) sum = sum.add(c.income);
             }
             return sum;
         }
@@ -973,7 +1010,7 @@ public class TransactionCategoryAnalyzer {
             String name = targetPerson != null
                     ? RelationshipAnalyzer.resolveRelatedParty(r.name, r.counterparty,
                             r.debitCredit, r.summary, r.remark, r.merchant, targetPerson)
-                    : (r.counterparty != null ? r.counterparty.trim() : "");
+                    : TextNormalizer.normalize(r.counterparty);
             // 占位符（"-"、"\\N"、"/"、"未知"等）统一折成空对手方：
             // 一是与空串合并成同一个「对手方缺失」桶，二是让它走空对手方路径（现金、工资、消费）
             if (name != null && isMissingName(name)) name = "";
@@ -994,10 +1031,9 @@ public class TransactionCategoryAnalyzer {
             if (name == null || name.isEmpty()) {
                 // 占位符（"-"、"\\N" 等）归一后也是空串，必须与空对手方走同一条路径，
                 // 否则会进有名字分支、被 isMissingName 直接判成「对手方缺失」，现金判定失效
-                // 空对手方 + 本笔转入 + 备注/摘要/交易类型/商户命中共享薪资文本词表 → 工资薪酬。
-                // 方向只认转入；本人缴费（缴存/充值）由 matchSalaryText 内部排除，不开转出白名单。
-                sub = null;
-                if (income && isSalaryTextRecord(r)) sub = SUB_SALARY;
+                // 空对手方先按摘要/备注/交易类型/商户的文本关键词定性（工资、利息、租金、经营收入等），
+                // 文本都认不出时才落「对手方缺失」，避免年终奖、批量代发、结息被空对手方吞掉。
+                sub = incomeSubTypeOfEmptyCounterparty(r, income);
                 // 空对手方的保险/理财仍按业务性质归入对应子类，避免与概览的保险、理财块重复计算
                 if (sub == null && transfers != null) {
                     if (income && transfers.insuranceInflowSet().contains(r)) sub = SUB_INSURANCE;
@@ -1171,9 +1207,9 @@ public class TransactionCategoryAnalyzer {
         majorCell.count++;
         subCell.count++;
 
-        // 台账口径字段：IncomeGapAnalyzer 的支出侧仍读消费/理财两个数
-        if (isConsumeSub(sub)) {
-            // 消费类只取转出；退款等转入不冲减消费
+        // 台账口径字段：只把生活消费子类转出计入 consumeExpense，房产和车位/机动车属资产购置，单列排除
+        if (GapBucketMapping.isLivingConsumption(sub)) {
+            // 生活消费只取转出；退款等转入不冲减消费
             if (income) return;
             stat.consumeExpense = stat.consumeExpense.add(amount);
             stat.consumeBySub.merge(sub, amount, BigDecimal::add);
@@ -1185,10 +1221,6 @@ public class TransactionCategoryAnalyzer {
             if (income) stat.insuranceIncome = stat.insuranceIncome.add(amount);
             else stat.insuranceExpense = stat.insuranceExpense.add(amount);
         }
-    }
-
-    private static boolean isConsumeSub(String sub) {
-        return MAJOR_CONSUME.equals(majorOf(sub));
     }
 
     /** 姓名比对键：与界面一致，去掉普通空格、全角空格与零宽字符 */
@@ -1212,7 +1244,7 @@ public class TransactionCategoryAnalyzer {
         return list.toArray(new String[0]);
     }
 
-    /** 是否为已登记的 27 个子类之一：界面渲染胶囊/列值前用它挡掉旧版本残留或脏值 */
+    /** 是否为已登记的 32 个子类之一：界面渲染胶囊/列值前用它挡掉旧版本残留或脏值 */
     public static boolean isKnownSub(String subType) {
         return subType != null && SUB_TO_MAJOR.containsKey(subType.trim());
     }
@@ -1297,7 +1329,7 @@ public class TransactionCategoryAnalyzer {
                             BigDecimal counterpartyNet, BigDecimal counterpartyOutflow,
                             boolean insuranceRecord, boolean creditCardRepayRecord,
                             boolean cashRecord, String loanText) {
-        String n = name == null ? "" : name.trim();
+        String n = TextNormalizer.normalize(name);
         if (isMissingName(n)) return SUB_MISSING_PARTY;
         // 工资最高优先：直接复用 SalaryDetector 的结论
         if (SUB_SALARY.equals(relationshipType)) return SUB_SALARY;
@@ -1312,6 +1344,12 @@ public class TransactionCategoryAnalyzer {
         if (isSecuritiesClearingAccount(n)) return SUB_SECURITIES;
         // 信用卡清算/款项户：备注缺失时按名字兜底落「信用卡还款」（如信用卡存放清算款项户）
         if (isCreditCardClearingAccount(n)) return SUB_CREDIT_CARD_REPAY;
+        // 利息/租金/经营收入/贷款利息：先按业务文本认，避免被机构净额、账户类或贷款用途吞掉
+        String incomeText = loanText == null ? "" : loanText;
+        if (!outflow && isInterestIncomeText(incomeText)) return SUB_INTEREST_INCOME;
+        if (!outflow && isRentIncomeText(incomeText)) return SUB_RENT_INCOME;
+        if (!outflow && isOperatingIncomeText(incomeText)) return SUB_OPERATING_INCOME;
+        if (outflow && isLoanInterestText(incomeText)) return SUB_LOAN_INTEREST;
         // 贷款用途还原：对手方常是银行或支付平台，名字不含「按揭/车贷/贷款」等字样，
         // 只靠名字会漏到账户类，故按备注/摘要/交易类型/商户还原贷种；认不出落「贷款还款（用途不明）」
         String loanTextSub = loanTextSub(n, loanText);
@@ -1376,6 +1414,43 @@ public class TransactionCategoryAnalyzer {
                 || text.contains("贷款") || text.contains("放款")
                 || text.contains("还款") || text.contains("还本");
         return loanText ? loanPurposeSub(name, text) : null;
+    }
+
+    /** 空对手方的收入类文本判定：只认转入，避免把支出文本吸进收入类 */
+    private static String incomeSubTypeOfEmptyCounterparty(TransactionRecord r, boolean income) {
+        if (!income || r == null) return null;
+        if (isSalaryTextRecord(r)) return SUB_SALARY;
+        String text = loanTextOf(r);
+        if (isInterestIncomeText(text)) return SUB_INTEREST_INCOME;
+        if (isRentIncomeText(text)) return SUB_RENT_INCOME;
+        if (isOperatingIncomeText(text)) return SUB_OPERATING_INCOME;
+        return null;
+    }
+
+    static boolean isInterestIncomeText(String text) {
+        if (text == null || text.isEmpty()) return false;
+        if (containsAny(text, INTEREST_INCOME_EXCLUDE_WORDS)) return false;
+        return containsAny(text, INTEREST_INCOME_WORDS);
+    }
+
+    static boolean isRentIncomeText(String text) {
+        if (text == null || text.isEmpty()) return false;
+        if (containsAny(text, RENT_INCOME_EXCLUDE_WORDS)) return false;
+        return containsAny(text, RENT_INCOME_WORDS);
+    }
+
+    static boolean isOperatingIncomeText(String text) {
+        if (text == null || text.isEmpty()) return false;
+        if (containsAny(text, OPERATING_INCOME_EXCLUDE_WORDS)) return false;
+        return containsAny(text, OPERATING_INCOME_WORDS);
+    }
+
+    static boolean isLoanInterestText(String text) {
+        if (text == null || text.isEmpty()) return false;
+        if (containsAny(text, LOAN_INTEREST_WORDS)) return true;
+        // 裸「利息」只有在贷款/还款语境下才算贷款利息；普通往来里的「利息」不抢
+        return text.contains("利息") && containsAny(text,
+                new String[]{"贷款", "还款", "按揭", "房贷", "车贷", "信用卡"});
     }
 
     private static String loanPurposeSub(String name, String loanText) {        String text = (loanText == null ? "" : loanText);
@@ -1532,7 +1607,7 @@ public class TransactionCategoryAnalyzer {
 
     public static boolean isMissingName(String name) {
         if (name == null) return true;
-        String n = name.trim();
+        String n = TextNormalizer.normalize(name);
         if (MISSING_NAMES.contains(n)) return true;
         // 只剩 * 或空白，视为缺失
         String stripped = n.replaceAll("[\\s*＊]+", "");
@@ -1609,7 +1684,10 @@ public class TransactionCategoryAnalyzer {
     /** 贷款用途文本：备注/摘要/交易类型/商户拼接，仅用于贷款子类细分 */
     private static String loanTextOf(TransactionRecord r) {
         if (r == null) return "";
-        return nz(r.remark) + "|" + nz(r.summary) + "|" + nz(r.tradeType) + "|" + nz(r.merchant);
+        return TextNormalizer.normalize(nz(r.remark)) + "|"
+                + TextNormalizer.normalize(nz(r.summary)) + "|"
+                + TextNormalizer.normalize(nz(r.tradeType)) + "|"
+                + TextNormalizer.normalize(nz(r.merchant));
     }
 
     /**
@@ -1662,6 +1740,7 @@ public class TransactionCategoryAnalyzer {
      */
     private static String loanSubTypeOfEmptyCounterparty(TransactionRecord r) {
         String text = loanTextOf(r);
+        if (isLoanInterestText(text)) return SUB_LOAN_INTEREST;
         if (!containsAny(text, LOAN_WORDS)) return null;
         return loanPurposeSub("", text);
     }
@@ -1767,7 +1846,12 @@ public class TransactionCategoryAnalyzer {
     }
 
     private static boolean containsAny(String s, String[] words) {
-        for (String w : words) if (s.contains(w)) return true;
+        String value = TextNormalizer.normalize(s);
+        if (value.isEmpty()) return false;
+        String compact = TextNormalizer.compact(value);
+        for (String w : words) {
+            if (w != null && (value.contains(w) || compact.contains(w))) return true;
+        }
         return false;
     }
 }

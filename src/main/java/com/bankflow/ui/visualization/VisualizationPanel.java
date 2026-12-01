@@ -13,7 +13,9 @@ import com.bankflow.model.RelationshipInfo;
 import com.bankflow.model.VehicleRecord;
 import com.bankflow.analysis.AddressAnalyzer;
 import com.bankflow.analysis.IncomeGapAnalyzer;
-import com.bankflow.risk.RiskEvaluator;
+import com.bankflow.risk.concern.ConcernResult;
+import com.bankflow.risk.concern.EvidenceRef;
+import com.bankflow.risk.concern.EvidenceType;
 import com.bankflow.ui.UIConstants;
 import com.bankflow.ui.theme.AppIcons;
 import com.bankflow.util.FamilyFlowClassifier;
@@ -71,7 +73,7 @@ public class VisualizationPanel extends JPanel {
     private Map<String, Integer> pendingAnomalyTypeCountMap;
     private int pendingTransactionCount, pendingLargeAmountCount, pendingAnomalyCount, pendingHighRiskCount;
     private double pendingConcentrationRate;
-    private RiskEvaluator.RiskAssessment pendingRiskAssessment;
+    private ConcernResult pendingConcernResult;
     private String pendingTargetPerson;
     private Map<String, IncomeExpenseResult.CounterpartyStats> pendingIncomeStatsMap, pendingExpenseStatsMap;
     private List<Map<String, Object>> pendingAccountProfileList;
@@ -129,6 +131,7 @@ public class VisualizationPanel extends JPanel {
 
         // 1. 概览
         overviewTab = new OverviewTab();
+        overviewTab.setEvidenceHandler(this::openConcernEvidence);
         tabbedPane.addTab("综合概览", AppIcons.overview(), overviewTab);
 
         // 2. 银行流水分析（内含4个子页签）
@@ -322,6 +325,35 @@ public class VisualizationPanel extends JPanel {
         }
     }
 
+    private void openConcernEvidence(EvidenceRef evidence) {
+        ConcernEvidenceRouter.Route route = ConcernEvidenceRouter.parse(evidence, pendingTargetPerson);
+        if (route == null) return;
+        String person = route.person;
+        if (evidence.getType() == EvidenceType.ANOMALY) {
+            tabbedPane.setSelectedIndex(1);
+            bankFlowAnalysisTab.showAnomalyType(route.anomalyType);
+        } else if (evidence.getType() == EvidenceType.INCOME_GAP) {
+            tabbedPane.setSelectedIndex(PROFILE_TAB_INDEX);
+            familyAssetTab.showIncomeGap(person, route.year);
+        } else if (evidence.getType() == EvidenceType.ASSET_PROFILE) {
+            tabbedPane.setSelectedIndex(PROFILE_TAB_INDEX);
+            familyAssetTab.showFamilyAssets(person);
+        } else if (evidence.getType() == EvidenceType.TAX) {
+            tabbedPane.setSelectedIndex(PROFILE_TAB_INDEX);
+            familyAssetTab.showIncomeGap(person, route.year);
+        } else if (evidence.getType() == EvidenceType.SUMMARY_FLOW) {
+            tabbedPane.setSelectedIndex(1);
+            if ("burstPeriods".equals(route.sourceKey)
+                    || route.startMonth != null || route.endMonth != null
+                    || route.direction != null || route.counterparty != null) {
+                bankFlowAnalysisTab.showSummaryFlowFiltered(person, route.counterparty,
+                        route.startMonth, route.endMonth, route.direction);
+            } else {
+                bankFlowAnalysisTab.showTransactionTypeStatistics();
+            }
+        }
+    }
+
     public void clearCharts() {
         overviewTab.clearOverview();
         bankFlowAnalysisTab.clearAll();
@@ -336,6 +368,7 @@ public class VisualizationPanel extends JPanel {
         pendingGlobalTransactions = null;
         pendingSubjectTransactions = null;
         pendingIncomeGapResult = null;
+        pendingConcernResult = null;
         pendingCategorySummary = null;
         pendingPersonCategorySummaries = null;
         pendingHeaders = null;
@@ -363,7 +396,7 @@ public class VisualizationPanel extends JPanel {
             int transactionCount, int largeAmountCount,
             int anomalyCount, int highRiskCount,
             double concentrationRate,
-            RiskEvaluator.RiskAssessment riskAssessment,
+            ConcernResult concernResult,
             String targetPerson,
             Map<String, IncomeExpenseResult.CounterpartyStats> incomeStatsMap,
             Map<String, IncomeExpenseResult.CounterpartyStats> expenseStatsMap,
@@ -387,7 +420,7 @@ public class VisualizationPanel extends JPanel {
         pendingTransactionCount = transactionCount; pendingLargeAmountCount = largeAmountCount;
         pendingAnomalyCount = anomalyCount; pendingHighRiskCount = highRiskCount;
         pendingConcentrationRate = concentrationRate;
-        pendingRiskAssessment = riskAssessment; pendingTargetPerson = targetPerson;
+        pendingConcernResult = concernResult; pendingTargetPerson = targetPerson;
         // 收支缺口始终分析左侧目标人员（不随家庭资产页签的成员列表选择变化）
         long faSubjectT0 = System.nanoTime();
         familyAssetTab.setAnalysisSubject(targetPerson);
@@ -473,12 +506,12 @@ public class VisualizationPanel extends JPanel {
                     overviewTab.setMultiSourceRelationships(pendingMultiSourceRelationships);
                 }
                 overviewTab.setTargetPerson(pendingTargetPerson);
-                // 概览只读分析层结果，卡片口径小字与结论、评分同源
+                // 概览只读分析层结果，卡片口径小字与关注点结论同源
                 overviewTab.setIncomeGapResult(pendingIncomeGapResult);
                 overviewTab.setCategorySummary(pendingCategorySummary);
                 overviewTab.updateOverview(pendingTotalIncome, pendingTotalExpense, pendingTransactionCount,
                         pendingLargeAmountCount, pendingAnomalyCount, pendingHighRiskCount,
-                        pendingConcentrationRate, pendingRiskAssessment,
+                        pendingConcentrationRate, pendingConcernResult,
                         pendingAnomalyTypeCountMap);
             });
         } else if (comp == bankFlowAnalysisTab) {

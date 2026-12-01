@@ -6,7 +6,7 @@ import javax.swing.JComboBox;
 import javax.swing.JComponent;
 import javax.swing.JTextField;
 import javax.swing.SwingUtilities;
-import javax.swing.table.DefaultTableModel;
+import javax.swing.table.AbstractTableModel;
 import javax.swing.table.TableRowSorter;
 import java.util.Arrays;
 import java.util.Collections;
@@ -24,17 +24,35 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 public class SummaryFlowPanelFilterTest {
 
     /** 统计单元格读取次数，用来证明“没有走到全量过滤” */
-    private static class CountingModel extends DefaultTableModel {
+    private static class CountingModel extends AbstractTableModel {
+        private final Object[] columnNames;
+        private final int rowCount;
         int getValueAtCalls;
 
         CountingModel(Object[] columnNames, int rowCount) {
-            super(columnNames, rowCount);
+            this.columnNames = columnNames;
+            this.rowCount = rowCount;
+        }
+
+        @Override
+        public int getRowCount() {
+            return rowCount;
+        }
+
+        @Override
+        public int getColumnCount() {
+            return columnNames.length;
+        }
+
+        @Override
+        public String getColumnName(int column) {
+            return columnNames[column].toString();
         }
 
         @Override
         public Object getValueAt(int row, int column) {
             getValueAtCalls++;
-            return super.getValueAt(row, column);
+            return column + ":" + row;
         }
     }
 
@@ -46,7 +64,7 @@ public class SummaryFlowPanelFilterTest {
         AtomicInteger cellReads = new AtomicInteger(-1);
         SwingUtilities.invokeAndWait(() -> {
             CountingModel model = new CountingModel(new Object[]{"名称", "金额"}, 3);
-            TableRowSorter<DefaultTableModel> sorter = new TableRowSorter<>(model);
+            TableRowSorter<CountingModel> sorter = new TableRowSorter<>(model);
             List<JComponent> comps = Arrays.asList(new JTextField(""), new JTextField(""));
             boolean didInstall = SummaryFlowPanel.installSummaryFilter(
                     sorter, comps, NO_TRACE, "", null);
@@ -65,7 +83,7 @@ public class SummaryFlowPanelFilterTest {
         AtomicInteger readsAfterSecond = new AtomicInteger();
         SwingUtilities.invokeAndWait(() -> {
             CountingModel model = new CountingModel(new Object[]{"名称", "金额"}, 3);
-            TableRowSorter<DefaultTableModel> sorter = new TableRowSorter<>(model);
+            TableRowSorter<CountingModel> sorter = new TableRowSorter<>(model);
             JTextField name = new JTextField("张三");
             List<JComponent> comps = Arrays.asList(name, new JTextField(""));
             String key = SummaryFlowPanel.summaryFilterCondKey(comps, NO_TRACE);
@@ -87,7 +105,7 @@ public class SummaryFlowPanelFilterTest {
         AtomicInteger filterIsNull = new AtomicInteger(-1);
         SwingUtilities.invokeAndWait(() -> {
             CountingModel model = new CountingModel(new Object[]{"名称", "金额"}, 3);
-            TableRowSorter<DefaultTableModel> sorter = new TableRowSorter<>(model);
+            TableRowSorter<CountingModel> sorter = new TableRowSorter<>(model);
             JTextField name = new JTextField("张三");
             List<JComponent> comps = Arrays.asList(name, new JTextField(""));
             String keyWithCondition = SummaryFlowPanel.summaryFilterCondKey(comps, NO_TRACE);

@@ -100,11 +100,11 @@ public class AccountProfileService {
     }
 
     /**
-     * 主体口径的资金集中度：本人全部对外流出中，前三大对手方合计占比与单一对手方最高占比（0-100）。
+     * 主体口径的资金集中度：本人全部对外流出中，前三大对手方合计占比与单一对手方最高占比（0-1）。
      * <p>唯一取数来源是分类落库的对手方汇总（{@link TransactionCategoryAnalyzer.Summary#partyStats}），
      * 不再遍历流水。口径：只统计流出；分母为有名有姓的全部转出（含理财申购、保费），
      * 不含本人对划与「对手方缺失」；分子再剔除自有理财申赎与保费，保证理财形态转换不会把集中度撑高。
-     * 供风险评分使用，一次算好写入 AnalysisResultStore。
+     * 供关注规则使用，一次算好写入 AnalysisResultStore。
      */
     public SubjectConcentration calculateSubjectConcentration(
             TransactionCategoryAnalyzer.Summary categorySummary) {
@@ -113,38 +113,81 @@ public class AccountProfileService {
         }
 
         BigDecimal totalOutflow = BigDecimal.ZERO;
-        List<BigDecimal> amounts = new ArrayList<>();
+        List<PartyAmount> candidates = new ArrayList<>();
         for (TransactionCategoryAnalyzer.PartyStat party : categorySummary.partyStats.values()) {
-            // 对手方缺失不进分母，也不进分子
             if (party.missing()) continue;
             totalOutflow = totalOutflow.add(party.expense);
             BigDecimal outflow = party.receiverExpense();
-            if (outflow.signum() > 0) amounts.add(outflow);
+            if (outflow.signum() > 0) {
+                candidates.add(new PartyAmount(party, outflow));
+            }
         }
-        if (totalOutflow.signum() <= 0 || amounts.isEmpty()) {
+        if (totalOutflow.signum() <= 0 || candidates.isEmpty()) {
             return new SubjectConcentration(0, 0);
         }
 
-        amounts.sort(Comparator.reverseOrder());
-        BigDecimal top1 = amounts.get(0);
+        candidates.sort((a, b) -> b.outflow.compareTo(a.outflow));
+        BigDecimal top1 = candidates.get(0).outflow;
         BigDecimal top3 = BigDecimal.ZERO;
-        for (int i = 0; i < Math.min(3, amounts.size()); i++) {
-            top3 = top3.add(amounts.get(i));
+        List<SubjectConcentration.Party> topParties = new ArrayList<>();
+        for (int i = 0; i < Math.min(3, candidates.size()); i++) {
+            PartyAmount candidate = candidates.get(i);
+            top3 = top3.add(candidate.outflow);
+            SubjectConcentration.Party party = new SubjectConcentration.Party();
+            party.name = candidate.party.displayName;
+            party.expense = candidate.outflow;
+            party.income = candidate.party.income;
+            party.count = candidate.party.receiverCount();
+            party.share = candidate.outflow.divide(totalOutflow, 8, RoundingMode.HALF_UP);
+            party.twoWay = party.income.signum() > 0;
+            topParties.add(party);
         }
-        BigDecimal hundred = BigDecimal.valueOf(100);
-        return new SubjectConcentration(
-                top3.multiply(hundred).divide(totalOutflow, 2, RoundingMode.HALF_UP).doubleValue(),
-                top1.multiply(hundred).divide(totalOutflow, 2, RoundingMode.HALF_UP).doubleValue());
+        double top1Rate = top1.divide(totalOutflow, 8, RoundingMode.HALF_UP).doubleValue();
+        double top3Rate = top3.divide(totalOutflow, 8, RoundingMode.HALF_UP).doubleValue();
+        double compositeRate = top3Rate * 0.6 + top1Rate * 0.4;
+        return new SubjectConcentration(top3Rate, top1Rate, compositeRate,
+                totalOutflow, Collections.unmodifiableList(topParties));
     }
 
-    /** 主体口径资金集中度结果（百分数 0-100） */
+    /** 主体口径资金集中度结果（比率为 0–1） */
     public static final class SubjectConcentration {
         public final double top3Rate;
         public final double top1Rate;
+        public final double compositeRate;
+        public final BigDecimal denominator;
+        public final List<Party> topParties;
 
         SubjectConcentration(double top3Rate, double top1Rate) {
+            this(top3Rate, top1Rate, top3Rate * 0.6 + top1Rate * 0.4,
+                    BigDecimal.ZERO, Collections.<Party>emptyList());
+        }
+
+        SubjectConcentration(double top3Rate, double top1Rate, double compositeRate,
+                             BigDecimal denominator, List<Party> topParties) {
             this.top3Rate = top3Rate;
             this.top1Rate = top1Rate;
+            this.compositeRate = compositeRate;
+            this.denominator = denominator;
+            this.topParties = topParties;
+        }
+
+        public static final class Party {
+            public String name;
+            public BigDecimal expense;
+            public BigDecimal income;
+            public int count;
+            public BigDecimal share;
+            public boolean twoWay;
+        }
+    }
+
+    private static final class PartyAmount {
+        private final TransactionCategoryAnalyzer.PartyStat party;
+        private final BigDecimal outflow;
+
+        private PartyAmount(TransactionCategoryAnalyzer.PartyStat party, BigDecimal outflow) {
+            this.party = party;
+            this.outflow = outflow;
         }
     }
 

@@ -47,4 +47,28 @@ public class VehicleRecord {
     public void setTemporaryAddress(String temporaryAddress) { this.temporaryAddress = temporaryAddress; }
     public String getVin() { return vin; }
     public void setVin(String vin) { this.vin = vin; }
+
+    public String ownerKey() {
+        return normalize(ownerName);
+    }
+
+    public String unitKey() {
+        String chassis = normalize(vin);
+        if (!chassis.isEmpty()) return chassis;
+        String plate = normalize(plateNumber);
+        if (!plate.isEmpty()) return plate;
+        return "row#" + Integer.toHexString(System.identityHashCode(this));
+    }
+
+    public String dedupKey() {
+        return ownerKey() + "#" + unitKey();
+    }
+
+    public boolean hasDedupKey() {
+        return !normalize(vin).isEmpty() || !normalize(plateNumber).isEmpty();
+    }
+
+    private static String normalize(String value) {
+        return value == null ? "" : value.replaceAll("\\s+", "").trim();
+    }
 }

@@ -52,6 +52,7 @@ public class ExcelReaderImpl {
     private boolean verboseLogging = true;
     private boolean parallelMode = true;
     private ExecutorService executorService;
+    private int parallelWorkerCount;
     
     private final CellValueExtractor cellExtractor;
     private final DateTimeParser dateTimeParser;
@@ -62,11 +63,13 @@ public class ExcelReaderImpl {
         this.cellExtractor = new CellValueExtractor();
         this.dateTimeParser = new DateTimeParser(logger.asConsumer());
         this.headerResolver = new HeaderResolver(cellExtractor, logger.asConsumer());
-        this.executorService = Executors.newFixedThreadPool(
-            Math.min(Runtime.getRuntime().availableProcessors(), 4)
+        this.parallelWorkerCount = Math.min(Runtime.getRuntime().availableProcessors(), 4);
+        this.executorService = new ThreadPoolExecutor(
+                parallelWorkerCount, parallelWorkerCount, 0L, TimeUnit.MILLISECONDS,
+                new ArrayBlockingQueue<>(parallelWorkerCount * 2)
         );
         logger.info("初始化完成，配置表头：" + (configTargetHeaders == null ? "无" : configTargetHeaders));
-        logger.info("并行处理模式：" + (parallelMode ? "开启" : "关闭") + "，线程数：" + executorService);
+        logger.info("并行处理模式：" + (parallelMode ? "开启" : "关闭") + "，线程数：" + parallelWorkerCount);
     }
 
     public void setFastReadMode(boolean fastReadMode) {
@@ -449,50 +452,88 @@ public class ExcelReaderImpl {
 
     private List<List<String>> readDirectoryParallel(List<File> excelFiles, List<String> targetHeaders) {
         logger.info("并行读取目录，文件数：" + excelFiles.size());
-        
-        List<Future<List<List<String>>>> futures = new ArrayList<>();
-        
-        for (File file : excelFiles) {
-            final File finalFile = file;
-            Future<List<List<String>>> future = executorService.submit(() -> {
-                try {
-                    return readSingleExcel(finalFile.getAbsolutePath(), targetHeaders);
-                } catch (Exception e) {
-                    logger.error("并行读取文件失败：" + finalFile.getName() + "，错误：" + e.getMessage());
-                    return new ArrayList<>();
-                }
-            });
-            futures.add(future);
-        }
-        
+        return readFilesInParallel(excelFiles, targetHeaders, "并行读取", index ->
+                readSingleExcel(excelFiles.get(index).getAbsolutePath(), targetHeaders));
+    }
+
+    private List<List<String>> readFilesInParallel(List<File> excelFiles, List<String> targetHeaders,
+                                                   String operation, FileReader reader) {
         List<List<String>> allData = new ArrayList<>();
-        // 使用配置的目标表头作为输出表头
         if (targetHeaders != null && !targetHeaders.isEmpty()) {
             allData.add(new ArrayList<>(targetHeaders));
         }
-        
+
+        ExecutorCompletionService<IndexedFileResult> completionService =
+                new ExecutorCompletionService<>(executorService);
+        List<List<List<String>>> orderedResults = new ArrayList<List<List<String>>>(
+                Collections.<List<List<String>>>nCopies(excelFiles.size(), null));
+        int maxInFlight = parallelWorkerCount * 2;
+        int nextSubmit = 0;
+        int nextMerge = 0;
+        int completed = 0;
         int totalRows = 0;
-        
-        for (int i = 0; i < futures.size(); i++) {
-            try {
-                List<List<String>> fileData = futures.get(i).get();
-                if (fileData.size() <= 1) {
-                    logger.debug("跳过空文件：" + excelFiles.get(i).getName());
-                    continue;
-                }
-                // 跳过文件表头（已经使用配置的表头）
-                allData.addAll(fileData.subList(1, fileData.size()));
-                totalRows += fileData.size() - 1;
-                logger.debug("已读取文件：" + excelFiles.get(i).getName() + "，新增数据行数：" + (fileData.size() - 1));
-            } catch (InterruptedException | ExecutionException e) {
-                logger.error("获取并行任务结果失败：" + e.getMessage());
-                Thread.currentThread().interrupt();
+
+        while (nextMerge < excelFiles.size()) {
+            while (nextSubmit < excelFiles.size() && nextSubmit - nextMerge < maxInFlight) {
+                final int index = nextSubmit++;
+                completionService.submit(() -> {
+                    List<List<String>> data;
+                    try {
+                        data = reader.read(index);
+                    } catch (Exception e) {
+                        logger.error(operation + "文件失败：" + excelFiles.get(index).getName()
+                                + "，错误：" + e.getMessage());
+                        data = new ArrayList<>();
+                    }
+                    return new IndexedFileResult(index, data);
+                });
             }
-            notifyFileProgress(i + 1, futures.size());
+
+            try {
+                IndexedFileResult result = completionService.take().get();
+                orderedResults.set(result.index, result.data);
+                completed++;
+                notifyFileProgress(completed, excelFiles.size());
+
+                while (nextMerge < excelFiles.size() && orderedResults.get(nextMerge) != null) {
+                    List<List<String>> fileData = orderedResults.get(nextMerge);
+                    if (fileData.size() > 1) {
+                        allData.addAll(fileData.subList(1, fileData.size()));
+                        totalRows += fileData.size() - 1;
+                        logger.debug("已读取文件：" + excelFiles.get(nextMerge).getName()
+                                + "，新增数据行数：" + (fileData.size() - 1));
+                    } else {
+                        logger.debug("跳过空文件：" + excelFiles.get(nextMerge).getName());
+                    }
+                    nextMerge++;
+                    orderedResults.set(nextMerge - 1, null);
+                }
+            } catch (InterruptedException e) {
+                Thread.currentThread().interrupt();
+                logger.error("获取" + operation + "任务结果被中断：" + e.getMessage());
+                break;
+            } catch (ExecutionException e) {
+                throw new RuntimeException("获取" + operation + "任务结果失败", e.getCause());
+            }
         }
 
-        logger.info("并行读取完成，总数据行数：" + totalRows);
+        logger.info(operation + "完成，总数据行数：" + totalRows);
         return allData;
+    }
+
+    @FunctionalInterface
+    private interface FileReader {
+        List<List<String>> read(int index) throws Exception;
+    }
+
+    private static final class IndexedFileResult {
+        private final int index;
+        private final List<List<String>> data;
+
+        private IndexedFileResult(int index, List<List<String>> data) {
+            this.index = index;
+            this.data = data;
+        }
     }
 
     private List<List<String>> readDirectoryWithNameAndTimeFilter(File dir, List<String> targetHeaders,
@@ -535,53 +576,11 @@ public class ExcelReaderImpl {
             List<File> excelFiles, List<String> targetHeaders,
             String nameHeader, List<String> selectedNames,
             LocalDateTime startTime, LocalDateTime endTime) {
-        
         logger.info("并行筛选读取目录，文件数：" + excelFiles.size());
-        
-        List<Future<List<List<String>>>> futures = new ArrayList<>();
-        
-        for (File file : excelFiles) {
-            final File finalFile = file;
-            Future<List<List<String>>> future = executorService.submit(() -> {
-                try {
-                    return readSingleExcelWithNameAndTimeFilter(
-                        finalFile.getAbsolutePath(), targetHeaders, nameHeader, 
-                        selectedNames, startTime, endTime
-                    );
-                } catch (Exception e) {
-                    logger.error("并行筛选读取文件失败：" + finalFile.getName() + "，错误：" + e.getMessage());
-                    return new ArrayList<>();
-                }
-            });
-            futures.add(future);
-        }
-        
-        // 使用配置的目标表头作为输出表头
-        List<List<String>> allData = new ArrayList<>();
-        if (targetHeaders != null && !targetHeaders.isEmpty()) {
-            allData.add(new ArrayList<>(targetHeaders));
-        }
-        
-        int totalRows = 0;
-        
-        for (int i = 0; i < futures.size(); i++) {
-            try {
-                List<List<String>> fileData = futures.get(i).get();
-                if (fileData.size() <= 1) {
-                    logger.debug("筛选后无数据，跳过文件：" + excelFiles.get(i).getName());
-                    continue;
-                }
-                // 跳过文件表头（已经使用配置的表头）
-                allData.addAll(fileData.subList(1, fileData.size()));
-                totalRows += fileData.size() - 1;
-            } catch (InterruptedException | ExecutionException e) {
-                logger.error("获取并行筛选任务结果失败：" + e.getMessage());
-                Thread.currentThread().interrupt();
-            }
-        }
-        
-        logger.info("并行筛选读取完成，总数据行数：" + totalRows);
-        return allData;
+        return readFilesInParallel(excelFiles, targetHeaders, "并行筛选读取", index ->
+                readSingleExcelWithNameAndTimeFilter(
+                        excelFiles.get(index).getAbsolutePath(), targetHeaders,
+                        nameHeader, selectedNames, startTime, endTime));
     }
 
     private List<List<String>> readSingleExcel(String excelPath, List<String> targetHeaders) {

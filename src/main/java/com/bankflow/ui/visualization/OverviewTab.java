@@ -8,8 +8,12 @@ import com.bankflow.model.CompanyRegistration;
 import com.bankflow.model.CounterpartyRelation;
 import com.bankflow.model.PersonInfo;
 import com.bankflow.model.RelationshipInfo;
-import com.bankflow.risk.RiskEvaluator;
-import com.bankflow.risk.RiskLevel;
+import com.bankflow.risk.concern.ConcernItem;
+import com.bankflow.risk.concern.ConcernLevel;
+import com.bankflow.risk.concern.ConcernResult;
+import com.bankflow.risk.concern.ConcernStatus;
+import com.bankflow.risk.concern.EvidenceRef;
+import com.bankflow.risk.concern.MetricValue;
 import com.bankflow.ui.UIConstants;
 
 import javax.imageio.ImageIO;
@@ -49,10 +53,9 @@ import static com.bankflow.ui.visualization.TabUIHelper.*;
 
 /**
  * 综合概览页签 - 30秒快速研判面板
- * 第1行：风险评估横幅（全宽）
- * 第2行：总流入 | 总流出（2列）
- * 第3行：关键发现（全宽，紧凑列表）
- * 第4行：个人资产情况 | 关键关联人TOP5（2列）
+ * 第1行：风险关注摘要 + 总流入 + 总流出（3列）
+ * 第2行：分析主体信息（全宽）
+ * 第3行：关键发现 | 个人资产情况（2列）
  */
 public class OverviewTab extends JPanel {
 
@@ -69,13 +72,12 @@ public class OverviewTab extends JPanel {
             TransactionCategoryAnalyzer.SUB_UNKNOWN
     };
 
-    // 风险评估
+    // 风险关注
     private JLabel riskLevelLabel;
-    private JLabel riskScoreLabel;
+    private JLabel riskSummaryLabel;
     private JLabel riskExplainLink;
-    private JProgressBar riskProgressBar;
-    /** 当前风险评分结果（用于"看依据"弹窗） */
-    private RiskEvaluator.RiskAssessment storedRiskAssessment;
+    private ConcernResult storedConcernResult;
+    private EvidenceHandler evidenceHandler;
     /** 收支缺口审计结果（与「收支缺口」页签同源），弹窗与卡片小字只读此结果 */
 
     // 收支
@@ -145,6 +147,7 @@ public class OverviewTab extends JPanel {
         gbc.gridy = 1;
         gbc.weighty = 1.0;
         gbc.fill = GridBagConstraints.BOTH;
+        gbc.insets = new Insets(0, 0, 10, 0);
         contentPanel.add(createTargetPersonCard(), gbc);
 
         // 第3行：关键发现 + 个人资产
@@ -254,37 +257,19 @@ public class OverviewTab extends JPanel {
         // 标题栏：右侧留出低权重入口，不再与分数挤在一行
         card.add(createRiskCardHeader(), BorderLayout.NORTH);
 
-        // 内容区
-        JPanel contentPanel = new JPanel(new BorderLayout(0, 2));
+        JPanel contentPanel = new JPanel(new BorderLayout(0, 6));
         contentPanel.setBackground(UIConstants.CARD_BG);
-        
-        // 风险等级和分数
-        JPanel valueRow = new JPanel(new FlowLayout(FlowLayout.LEFT, 8, 0));
-        valueRow.setBackground(UIConstants.CARD_BG);
-        
-        riskLevelLabel = new JLabel("未评估");
+
+        riskLevelLabel = new JLabel("未生成关注点");
         riskLevelLabel.setFont(TITLE_FONT);
         riskLevelLabel.setForeground(UIConstants.TEXT_SECONDARY);
-        valueRow.add(riskLevelLabel);
+        contentPanel.add(riskLevelLabel, BorderLayout.NORTH);
 
-        riskScoreLabel = new JLabel("0分");
-        riskScoreLabel.setFont(TITLE_FONT);
-        riskScoreLabel.setForeground(UIConstants.PRIMARY_COLOR);
-        valueRow.add(riskScoreLabel);
+        riskSummaryLabel = new JLabel("重点 0 · 建议 0 · 无法判断 0");
+        riskSummaryLabel.setFont(CAPTION_FONT);
+        riskSummaryLabel.setForeground(UIConstants.TEXT_SECONDARY);
+        contentPanel.add(riskSummaryLabel, BorderLayout.CENTER);
 
-        contentPanel.add(valueRow, BorderLayout.NORTH);
-
-        // 进度条
-        riskProgressBar = new JProgressBar(0, 100);
-        riskProgressBar.setPreferredSize(new Dimension(0, 4)); // 更细的进度条
-        riskProgressBar.setMaximumSize(new Dimension(Integer.MAX_VALUE, 4));
-        riskProgressBar.setValue(0);
-        riskProgressBar.setBackground(UIConstants.BORDER_LIGHT);
-        riskProgressBar.setForeground(UIConstants.PRIMARY_COLOR);
-        riskProgressBar.setBorderPainted(false);
-        riskProgressBar.setStringPainted(false);
-        contentPanel.add(riskProgressBar, BorderLayout.SOUTH);
-        
         card.add(contentPanel, BorderLayout.CENTER);
 
         installRiskCardInteraction(card);
@@ -309,7 +294,7 @@ public class OverviewTab extends JPanel {
         decorator.setPreferredSize(new Dimension(UIConstants.SECTION_BAR_W, UIConstants.SECTION_BAR_H));
         titleGroup.add(decorator);
 
-        JLabel titleLabel = new JLabel("风险评估");
+        JLabel titleLabel = new JLabel("风险关注");
         titleLabel.setFont(SUBTITLE_FONT);
         titleLabel.setForeground(UIConstants.TEXT_PRIMARY);
         titleLabel.setBorder(new EmptyBorder(0, 8, 0, 0));
@@ -318,7 +303,7 @@ public class OverviewTab extends JPanel {
 
         // 与两张资金卡同一创建路径：灰色 #5C6B7D、CAPTION_FONT、手型、同一悬停色
         riskExplainLink = createCardEntryLabel(RISK_ENTRY_TEXT, this::showRiskExplainDialog);
-        riskExplainLink.setToolTipText("查看评分依据");
+        riskExplainLink.setToolTipText("查看关注点依据");
         header.add(riskExplainLink, BorderLayout.EAST);
         return header;
     }
@@ -329,7 +314,7 @@ public class OverviewTab extends JPanel {
      */
     private void installRiskCardInteraction(final JPanel card) {
         card.setFocusable(true);
-        card.getAccessibleContext().setAccessibleName("风险评估，查看依据");
+        card.getAccessibleContext().setAccessibleName("风险关注，查看依据");
 
         MouseAdapter opener = new MouseAdapter() {
             @Override
@@ -380,6 +365,14 @@ public class OverviewTab extends JPanel {
                 || c instanceof JTextField || c instanceof JTextArea
                 || c instanceof JTable || c instanceof JList
                 || c instanceof JScrollBar || c instanceof JScrollPane;
+    }
+
+    public interface EvidenceHandler {
+        void openEvidence(EvidenceRef evidence);
+    }
+
+    public void setEvidenceHandler(EvidenceHandler handler) {
+        this.evidenceHandler = handler;
     }
 
     private JPanel createFlowCard(String title, boolean isIncome) {
@@ -581,7 +574,7 @@ public class OverviewTab extends JPanel {
             int transactionCount, int largeAmountCount,
             int anomalyCount, int highRiskCount,
             double concentrationRate,
-            RiskEvaluator.RiskAssessment riskAssessment,
+            ConcernResult concernResult,
             Map<String, Integer> anomalyTypeCountMap) {
 
         // 收支卡片统一读分类：totalIncome/totalExpense 已剔除本人互转（对划 + 同名本人划转），
@@ -593,7 +586,7 @@ public class OverviewTab extends JPanel {
                 ? storedCategorySummary.totalExpense
                 : (totalExpense != null ? totalExpense : BigDecimal.ZERO);
 
-        updateRiskDashboard(riskAssessment);
+        updateRiskDashboard(concernResult);
         updateIncomeExpenseCards(storedTotalIncome, storedTotalExpense);
         generateKeyFindings(anomalyTypeCountMap);
         updateTargetPersonInfo();
@@ -750,207 +743,377 @@ public class OverviewTab extends JPanel {
 
     // ==================== 内部更新方法 ====================
 
-    private void updateRiskDashboard(RiskEvaluator.RiskAssessment assessment) {
-        this.storedRiskAssessment = assessment;
-        if (riskExplainLink != null) {
-            boolean available = assessment != null;
-            // 颜色不随数据状态变化，始终与「钱从哪来 ›」「钱去了哪 ›」一致；只切换可用性提示
-            riskExplainLink.setForeground(RISK_ENTRY_COLOR);
-            riskExplainLink.setCursor(new Cursor(available ? Cursor.HAND_CURSOR : Cursor.DEFAULT_CURSOR));
-            riskExplainLink.setToolTipText(available ? "查看评分依据" : "暂无评估结果");
-        }
-        if (assessment == null) {
+    private void updateRiskDashboard(ConcernResult result) {
+        this.storedConcernResult = result;
+        boolean available = result != null;
+        riskExplainLink.setForeground(RISK_ENTRY_COLOR);
+        riskExplainLink.setCursor(new Cursor(available ? Cursor.HAND_CURSOR : Cursor.DEFAULT_CURSOR));
+        riskExplainLink.setToolTipText(available ? "查看关注点依据" : "暂无关注点结果");
+        if (!available) {
             riskLevelLabel.setText("未评估");
             riskLevelLabel.setForeground(UIConstants.TEXT_SECONDARY);
-            riskScoreLabel.setText("0分");
-            riskScoreLabel.setForeground(UIConstants.TEXT_SECONDARY);
-            riskProgressBar.setValue(0);
-            riskProgressBar.setForeground(UIConstants.TEXT_SECONDARY);
+            riskSummaryLabel.setText("暂无关注点结果");
             return;
         }
-        int score = assessment.getScore();
-        riskScoreLabel.setText(score + "分");
-        riskScoreLabel.setForeground(UIConstants.PRIMARY_COLOR);
-        riskProgressBar.setValue(score);
-        RiskLevel level = assessment.getLevel();
-        switch (level) {
-            case LOW:
-                riskLevelLabel.setText("低风险");
-                riskLevelLabel.setForeground(UIConstants.SUCCESS_COLOR);
-                riskProgressBar.setForeground(UIConstants.SUCCESS_COLOR);
-                break;
-            case MEDIUM:
-                riskLevelLabel.setText("中等风险");
-                riskLevelLabel.setForeground(UIConstants.WARNING_COLOR);
-                riskProgressBar.setForeground(UIConstants.WARNING_COLOR);
-                break;
-            case HIGH:
-                riskLevelLabel.setText("高风险");
-                riskLevelLabel.setForeground(UIConstants.STAR_ORANGE);
-                riskProgressBar.setForeground(UIConstants.STAR_ORANGE);
-                break;
-            case CRITICAL:
-                riskLevelLabel.setText("极高风险");
-                riskLevelLabel.setForeground(UIConstants.DANGER_COLOR);
-                riskProgressBar.setForeground(UIConstants.DANGER_COLOR);
-                break;
+        ConcernLevel level = result.getOverallLevel();
+        if (level == ConcernLevel.NONE && result.getUnknownCount() > 0) {
+            riskLevelLabel.setText("未见关注点");
+            riskLevelLabel.setForeground(UIConstants.TEXT_SECONDARY);
+            riskSummaryLabel.setText("当前数据下未见关注点 · " + result.getUnknownCount() + " 项无法判断");
+            return;
         }
+        riskLevelLabel.setText(level.getLabel());
+        riskLevelLabel.setForeground(concernColor(level));
+        riskSummaryLabel.setText("重点 " + result.getKeyCount() + " · 建议 " + result.getSuggestedCount()
+                + " · 无法判断 " + result.getUnknownCount());
     }
 
-    // ==================== 风险评分依据弹窗 ====================
+    private static Color concernColor(ConcernLevel level) {
+        if (level == ConcernLevel.KEY) return UIConstants.DANGER_COLOR;
+        if (level == ConcernLevel.SUGGESTED) return UIConstants.WARNING_COLOR;
+        return UIConstants.SUCCESS_COLOR;
+    }
 
-    private void showRiskExplainDialog() {
-        RiskEvaluator.RiskAssessment assessment = storedRiskAssessment;
-        if (assessment == null) return;
+    private static final int CONCERN_LABEL_WIDTH = 120;
+    private static final int CONCERN_STATUS_WIDTH = 96;
+    private static final int CONCERN_TEXT_WIDTH = 690;
 
-        List<RiskEvaluator.RiskPoint> hitPoints = new ArrayList<>();
-        List<RiskEvaluator.RiskPoint> missedPoints = new ArrayList<>();
-        for (RiskEvaluator.RiskPoint point : assessment.getRiskPoints()) {
-            if (point.isHit()) hitPoints.add(point); else missedPoints.add(point);
-        }
-        // 说明：按因子得分排序（权重在引擎内部，界面不换算，故不称"贡献度"）
-        Collections.sort(hitPoints, new Comparator<RiskEvaluator.RiskPoint>() {
+    private JPanel createConcernItemCard(ConcernItem item) {
+        boolean expanded = item.getStatus() == ConcernStatus.HIT;
+        JPanel card = new JPanel(new BorderLayout(0, 8)) {
             @Override
-            public int compare(RiskEvaluator.RiskPoint a, RiskEvaluator.RiskPoint b) {
-                return Integer.compare(b.getScore(), a.getScore());
-            }
-        });
-
-        Window owner = SwingUtilities.getWindowAncestor(this);
-        JDialog dialog;
-        if (owner instanceof Frame) {
-            dialog = new JDialog((Frame) owner, "分析结论与依据", false);
-        } else if (owner instanceof Dialog) {
-            dialog = new JDialog((Dialog) owner, "分析结论与依据", false);
-        } else {
-            dialog = new JDialog((Frame) null, "分析结论与依据", false);
-        }
-        dialog.setSize(820, 720);
-        dialog.setMinimumSize(new Dimension(720, 540));
-        dialog.setLocationRelativeTo(owner);
-
-        // ===== 顶部分数区（固定不滚动）：大号分数 + 等级 + 一句说明 =====
-        JPanel head = new JPanel();
-        head.setLayout(new BoxLayout(head, BoxLayout.Y_AXIS));
-        head.setBackground(UIConstants.CARD_BG);
-        head.setBorder(new EmptyBorder(20, 28, 0, 28));
-        head.setAlignmentX(Component.LEFT_ALIGNMENT);
-        final List<WrapTextArea> wrapLabels = new ArrayList<>();
-
-        Color levelColor = levelColor(assessment.getLevel());
-
-        JPanel scoreRow = new JPanel(new FlowLayout(FlowLayout.LEFT, 0, 0));
-        scoreRow.setBackground(UIConstants.CARD_BG);
-        scoreRow.setAlignmentX(Component.LEFT_ALIGNMENT);
-
-        JLabel scoreLabel = new JLabel(String.valueOf(assessment.getScore()));
-        scoreLabel.setFont(DISPLAY_FONT.deriveFont(Font.BOLD, 36f));
-        scoreLabel.setForeground(levelColor);
-        scoreRow.add(scoreLabel);
-
-        JLabel scoreUnit = new JLabel("分");
-        scoreUnit.setFont(SMALL_BOLD_FONT);
-        scoreUnit.setForeground(UIConstants.TEXT_SECONDARY);
-        scoreUnit.setBorder(new EmptyBorder(15, 4, 0, 0));
-        scoreRow.add(scoreUnit);
-
-        JLabel levelLabel = new JLabel(assessment.getLevel().getDescription());
-        levelLabel.setFont(SUBTITLE_FONT);
-        levelLabel.setForeground(levelColor);
-        levelLabel.setBorder(new EmptyBorder(12, 14, 0, 0));
-        scoreRow.add(levelLabel);
-
-        head.add(scoreRow);
-        head.add(Box.createVerticalStrut(4));
-
-        JLabel scoreHint = new JLabel("分数由因子加权得出，结论不计分");
-        scoreHint.setFont(CAPTION_FONT);
-        scoreHint.setForeground(UIConstants.TEXT_PLACEHOLDER);
-        scoreHint.setAlignmentX(Component.LEFT_ALIGNMENT);
-        head.add(scoreHint);
-        head.add(Box.createVerticalStrut(16));
-        head.add(divider());
-
-        dialog.add(head, BorderLayout.NORTH);
-
-        // 评分依据明细直接铺开，不再提供折叠开关
-        JPanel body = new ReflowBodyPanel();
-        body.setLayout(new BoxLayout(body, BoxLayout.Y_AXIS));
-        body.setBackground(UIConstants.CARD_BG);
-
-        if (hitPoints.isEmpty()) {
-            body.add(hintRow("本主体未命中任何风险因子"));
-        } else {
-            for (RiskEvaluator.RiskPoint point : hitPoints) {
-                body.add(hitRow(point, wrapLabels));
-            }
-        }
-        if (!missedPoints.isEmpty()) {
-            body.add(sectionTitle("未命中因子（" + missedPoints.size() + "，0 分，未计入总分）"));
-            for (RiskEvaluator.RiskPoint point : missedPoints) {
-                body.add(missedRow(point));
-            }
-        }
-
-        // ===== 资金叙事时间线：已按需求整块移除，不再提供入口 =====
-
-        final JScrollPane scroll = new JScrollPane(body);
-        scroll.setBorder(null);
-        scroll.getViewport().setBackground(UIConstants.CARD_BG);
-        scroll.getVerticalScrollBar().setUnitIncrement(24);
-        // 文本在组件内换行，不靠横向滚动条兜底
-        scroll.setHorizontalScrollBarPolicy(JScrollPane.HORIZONTAL_SCROLLBAR_NEVER);
-
-        final JViewport viewport = scroll.getViewport();
-        final Runnable reflow = () -> {
-            int width = viewport.getWidth() - 56;
-            if (width <= 0) return;
-            for (WrapTextArea label : wrapLabels) {
-                label.applyWidth(width);
+            public Dimension getMaximumSize() {
+                return new Dimension(Integer.MAX_VALUE, getPreferredSize().height);
             }
         };
-        viewport.addComponentListener(new ComponentAdapter() {
-            @Override
-            public void componentResized(ComponentEvent e) {
-                reflow.run();
+        card.setBackground(UIConstants.CARD_BG);
+        card.setAlignmentX(Component.LEFT_ALIGNMENT);
+        card.setBorder(BorderFactory.createCompoundBorder(
+                BorderFactory.createMatteBorder(0, 3, 0, 0, concernColor(item.getLevel())),
+                new EmptyBorder(12, 16, 12, 16)));
+
+        JPanel head = new JPanel(new BorderLayout(12, 0));
+        head.setOpaque(false);
+        JLabel title = new JLabel(item.getId() + "  " + item.getName());
+        title.setFont(BODY_BOLD_FONT);
+        title.setForeground(UIConstants.TEXT_PRIMARY);
+        head.add(title, BorderLayout.CENTER);
+
+        Color statusColor = item.getStatus() == ConcernStatus.HIT
+                ? concernColor(item.getLevel())
+                : (item.getStatus() == ConcernStatus.UNKNOWN ? UIConstants.TEXT_SECONDARY : UIConstants.TEXT_PLACEHOLDER);
+        JPanel rail = new JPanel(new BorderLayout(6, 0));
+        rail.setOpaque(false);
+        rail.setPreferredSize(new Dimension(CONCERN_STATUS_WIDTH, 24));
+        rail.setMinimumSize(new Dimension(CONCERN_STATUS_WIDTH, 24));
+        rail.setMaximumSize(new Dimension(CONCERN_STATUS_WIDTH, 24));
+        JLabel pill = new StatusPill(item.getStatus().getLabel(), statusColor);
+        pill.setToolTipText("数据状态：" + item.getDataStatus().getLabel());
+        rail.add(pill, BorderLayout.CENTER);
+
+        JButton toggle = new JButton(new ChevronIcon(expanded));
+        toggle.setBorder(null);
+        toggle.setContentAreaFilled(false);
+        toggle.setFocusPainted(false);
+        toggle.setCursor(new Cursor(Cursor.HAND_CURSOR));
+        toggle.setPreferredSize(new Dimension(24, 24));
+        toggle.setToolTipText(expanded ? "收起" : "展开");
+        rail.add(toggle, BorderLayout.EAST);
+        head.add(rail, BorderLayout.EAST);
+        card.add(head, BorderLayout.NORTH);
+
+        JPanel body = new JPanel(new GridBagLayout());
+        body.setOpaque(false);
+        int row = 0;
+        for (MetricValue value : item.getActualValues()) {
+            if (value.getNumericValue() != null) {
+                addNumericMetricRow(body, row++, value);
+            } else {
+                String text = value.getTextValue() == null ? "" : value.getTextValue().replace("；", "\n");
+                addTextMetricRow(body, row++, value.getName(), text, UIConstants.TEXT_PRIMARY);
             }
-        });
+        }
+        String note = item.getStatus() == ConcernStatus.UNKNOWN
+                ? item.getUnknownReason() : item.getTriggerCondition();
+        if (note != null && !note.isEmpty()) {
+            addTextMetricRow(body, row++, item.getStatus() == ConcernStatus.UNKNOWN ? "无法判断" : "触发条件",
+                    note, UIConstants.TEXT_SECONDARY);
+        }
+        String basis = item.getBasisNote();
+        if (basis != null && !basis.isEmpty()) {
+            addTextMetricRow(body, row++, "依据", basis, UIConstants.TEXT_SECONDARY);
+        }
+        addTextMetricRow(body, row++, "数据状态", item.getDataStatus().getLabel(), UIConstants.TEXT_SECONDARY);
+        if (!item.getEvidence().isEmpty()) {
+            addEvidenceRow(body, row++, item);
+        }
+        card.add(body, BorderLayout.CENTER);
 
-        dialog.add(scroll, BorderLayout.CENTER);
-        // 打开即在顶部：焦点给固定头部，不让正文滚动区成为初始焦点
-        head.setFocusable(true);
-        dialog.setVisible(true);
-        SwingUtilities.invokeLater(() -> {
-            reflow.run();
-            resetScrollToTop(viewport, scroll);
-            head.requestFocusInWindow();
-            // 首次布局稳定后再归零一次，兜住正文内部组件的延迟定位
-            SwingUtilities.invokeLater(() -> resetScrollToTop(viewport, scroll));
+        // 默认只展开命中的关注点；未命中/无法判断折叠，避免长列表淹没重点
+        body.setVisible(expanded);
+        toggle.addActionListener(e -> {
+            boolean next = !body.isVisible();
+            body.setVisible(next);
+            toggle.setIcon(new ChevronIcon(next));
+            toggle.setToolTipText(next ? "收起" : "展开");
+            card.revalidate();
+            card.repaint();
         });
+        return card;
     }
 
-    /** 视口归零：视图坐标与滚动条值一起复位，避免只改其一 */
-    private static void resetScrollToTop(JViewport viewport, JScrollPane scroll) {
-        viewport.setViewPosition(new Point(0, 0));
-        if (scroll.getVerticalScrollBar() != null) {
-            scroll.getVerticalScrollBar().setValue(0);
+    private static GridBagConstraints metricConstraints(int x, int y, int gridWidth) {
+        GridBagConstraints c = new GridBagConstraints();
+        c.gridx = x;
+        c.gridy = y;
+        c.gridwidth = gridWidth;
+        c.anchor = GridBagConstraints.WEST;
+        c.insets = new Insets(0, 0, 4, 8);
+        return c;
+    }
+
+    private static void addNumericMetricRow(JPanel body, int row, MetricValue value) {
+        JLabel label = new JLabel(value.getName());
+        label.setFont(CAPTION_FONT.deriveFont(12f));
+        label.setForeground(UIConstants.TEXT_SECONDARY);
+        label.setPreferredSize(new Dimension(CONCERN_LABEL_WIDTH, 20));
+        label.setMinimumSize(new Dimension(CONCERN_LABEL_WIDTH, 20));
+        GridBagConstraints c = metricConstraints(0, row, 1);
+        c.insets = new Insets(0, 0, 4, 10);
+        body.add(label, c);
+
+        JLabel number = new JLabel(formatMetricNumber(value) + formatMetricUnit(value));
+        number.setFont(SMALL_FONT);
+        number.setForeground(UIConstants.TEXT_PRIMARY);
+        // 所有值统一从标签列右侧起始，不再右推到卡片边缘
+        number.setHorizontalAlignment(SwingConstants.LEFT);
+        c = metricConstraints(1, row, 2);
+        c.weightx = 1;
+        c.fill = GridBagConstraints.HORIZONTAL;
+        c.anchor = GridBagConstraints.WEST;
+        c.insets = new Insets(0, 0, 4, 0);
+        body.add(number, c);
+    }
+
+    /** 数值与单位合并到同一个值标签，单位不再单独占一列 */
+    private static String formatMetricUnit(MetricValue value) {
+        String unitText = metricUnit(value);
+        return unitText.isEmpty() ? "" : " " + unitText;
+    }
+
+    private static void addTextMetricRow(JPanel body, int row, String name, String text, Color valueColor) {
+        JLabel label = new JLabel(name);
+        label.setFont(CAPTION_FONT.deriveFont(12f));
+        label.setForeground(UIConstants.TEXT_SECONDARY);
+        label.setPreferredSize(new Dimension(CONCERN_LABEL_WIDTH, 20));
+        label.setMinimumSize(new Dimension(CONCERN_LABEL_WIDTH, 20));
+        label.setToolTipText(name);
+        GridBagConstraints c = metricConstraints(0, row, 1);
+        c.anchor = GridBagConstraints.NORTHWEST;
+        c.insets = new Insets(3, 0, 7, 10);
+        body.add(label, c);
+
+        CardTextArea area = new CardTextArea(text, SMALL_FONT, valueColor);
+        c = metricConstraints(1, row, 2);
+        c.weightx = 1;
+        c.fill = GridBagConstraints.HORIZONTAL;
+        c.insets = new Insets(0, 0, 7, 0);
+        body.add(area, c);
+    }
+
+    private void addEvidenceRow(JPanel body, int row, ConcernItem item) {
+        JLabel label = new JLabel("证据");
+        label.setFont(CAPTION_FONT.deriveFont(12f));
+        label.setForeground(UIConstants.TEXT_SECONDARY);
+        label.setPreferredSize(new Dimension(CONCERN_LABEL_WIDTH, 20));
+        label.setMinimumSize(new Dimension(CONCERN_LABEL_WIDTH, 20));
+        GridBagConstraints c = metricConstraints(0, row, 1);
+        c.insets = new Insets(2, 0, 0, 10);
+        body.add(label, c);
+
+        JPanel links = new JPanel(new FlowLayout(FlowLayout.LEFT, 0, 0));
+        links.setOpaque(false);
+        for (EvidenceRef evidence : item.getEvidence()) {
+            if (links.getComponentCount() > 0) links.add(Box.createHorizontalStrut(16));
+            JButton link = new JButton(evidence.getLabel() + " ›");
+            link.setFont(CAPTION_FONT);
+            link.setForeground(RISK_ENTRY_COLOR);
+            link.setBorder(new EmptyBorder(0, 0, 0, 0));
+            link.setMargin(new Insets(0, 0, 0, 0));
+            link.setBorderPainted(false);
+            link.setContentAreaFilled(false);
+            link.setFocusPainted(false);
+            link.setCursor(new Cursor(Cursor.HAND_CURSOR));
+            link.addActionListener(e -> openEvidence(evidence));
+            links.add(link);
+        }
+        c = metricConstraints(1, row, 2);
+        c.weightx = 1;
+        c.fill = GridBagConstraints.HORIZONTAL;
+        c.insets = new Insets(0, 0, 0, 0);
+        body.add(links, c);
+    }
+
+    /** 纯绘制三角图标，避免依赖字体里的 ⌄/⌃ 字符 */
+    private static final class ChevronIcon implements Icon {
+        private final boolean up;
+
+        ChevronIcon(boolean up) {
+            this.up = up;
+        }
+
+        @Override
+        public int getIconWidth() {
+            return 10;
+        }
+
+        @Override
+        public int getIconHeight() {
+            return 6;
+        }
+
+        @Override
+        public void paintIcon(Component c, Graphics g, int x, int y) {
+            Graphics2D g2 = (Graphics2D) g.create();
+            g2.setRenderingHint(RenderingHints.KEY_ANTIALIASING, RenderingHints.VALUE_ANTIALIAS_ON);
+            g2.setColor(RISK_ENTRY_COLOR);
+            int mid = x + 5;
+            if (up) {
+                g2.fillPolygon(new int[]{x, x + 10, mid}, new int[]{y + 6, y + 6, y}, 3);
+            } else {
+                g2.fillPolygon(new int[]{x, x + 10, mid}, new int[]{y, y, y + 6}, 3);
+            }
+            g2.dispose();
         }
     }
 
-    private static Color levelColor(RiskLevel level) {
-        if (level == null) return UIConstants.TEXT_SECONDARY;
-        switch (level) {
-            case CRITICAL: return UIConstants.DANGER_COLOR;
-            case HIGH: return UIConstants.STAR_ORANGE;
-            case MEDIUM: return UIConstants.WARNING_COLOR;
-            default: return UIConstants.SUCCESS_COLOR;
+    /** 状态胶囊：固定宽度，避免“已触发 / 收起”挤压正文 */
+    private static final class StatusPill extends JLabel {
+        private final Color accent;
+
+        StatusPill(String text, Color accent) {
+            super(text);
+            this.accent = accent;
+            setOpaque(false);
+            setFont(CAPTION_FONT.deriveFont(Font.BOLD));
+            setForeground(accent);
+            setHorizontalAlignment(SwingConstants.CENTER);
+            setBorder(new EmptyBorder(2, 8, 2, 8));
+        }
+
+        @Override
+        protected void paintComponent(Graphics g) {
+            Graphics2D g2 = (Graphics2D) g.create();
+            g2.setRenderingHint(RenderingHints.KEY_ANTIALIASING, RenderingHints.VALUE_ANTIALIAS_ON);
+            g2.setColor(new Color(accent.getRed(), accent.getGreen(), accent.getBlue(), 26));
+            g2.fillRoundRect(0, 0, getWidth(), getHeight(), 12, 12);
+            g2.dispose();
+            super.paintComponent(g);
         }
     }
 
-    /**
-     * 自适应宽度的文本块：按组件实际宽度换行，宽度随弹窗视口重排。
-     * 窗口变窄时自动折行，变宽时重新利用空间，不依赖横向滚动条。
-     */
+    /** 卡片正文换行文本：按当前宽度缓存高度，避免反复整段重排 */
+    private static final class CardTextArea extends JTextArea {
+        private int cachedWidth = -1;
+        private int cachedHeight = 16;
+
+        CardTextArea(String text, Font font, Color color) {
+            super(text == null ? "" : text);
+            setLineWrap(true);
+            setWrapStyleWord(true);
+            setEditable(false);
+            setFocusable(false);
+            setOpaque(false);
+            setBorder(null);
+            setMargin(new Insets(0, 0, 0, 0));
+            setFont(font);
+            setForeground(color);
+        }
+
+        @Override
+        public Dimension getPreferredSize() {
+            int width = getWidth() > 0 ? getWidth() : CONCERN_TEXT_WIDTH;
+            if (width != cachedWidth) {
+                cachedWidth = width;
+                super.setSize(width, Integer.MAX_VALUE);
+                cachedHeight = super.getPreferredSize().height;
+            }
+            return new Dimension(width, cachedHeight);
+        }
+
+        @Override
+        public Dimension getMinimumSize() {
+            return new Dimension(0, getPreferredSize().height);
+        }
+
+        @Override
+        public Dimension getMaximumSize() {
+            return new Dimension(Integer.MAX_VALUE, getPreferredSize().height);
+        }
+    }
+
+    private void openEvidence(EvidenceRef evidence) {
+        if (evidenceHandler != null) {
+            evidenceHandler.openEvidence(evidence);
+        } else {
+            JOptionPane.showMessageDialog(this, "证据位置：" + evidence.getLabel());
+        }
+    }
+
+    private static String formatMetricNumber(MetricValue value) {
+        BigDecimal number = value.getNumericValue();
+        if (number == null) return value.getTextValue() == null ? "" : value.getTextValue();
+        String field = value.getSourceField() == null ? "" : value.getSourceField();
+        // 资产/收入倍数按“倍”展示，别落到普通金额或百分比
+        if ("registeredAssetValue/periodTaxIncome".equals(field)) {
+            return number.setScale(2, RoundingMode.HALF_UP).toPlainString() + " 倍";
+        }
+        if (isRatioMetric(value)) {
+            return number.multiply(new BigDecimal("100")).setScale(2, RoundingMode.HALF_UP).toPlainString() + "%";
+        }
+        if (isCountUnit(value.getUnit())) {
+            return new DecimalFormat("#,##0").format(number);
+        }
+        // 风险卡片金额统一万元口径：元先除以 1 万，万元保留两位
+        if ("元".equals(value.getUnit())) {
+            number = number.divide(new BigDecimal("10000"), 2, RoundingMode.HALF_UP);
+        } else if ("万元".equals(value.getUnit())) {
+            number = number.setScale(2, RoundingMode.HALF_UP);
+        }
+        return new DecimalFormat("#,##0.00").format(number);
+    }
+
+    private static String metricUnit(MetricValue value) {
+        if (value.getNumericValue() == null) return "";
+        String field = value.getSourceField() == null ? "" : value.getSourceField();
+        if ("registeredAssetValue/periodTaxIncome".equals(field) || isRatioMetric(value)) return "";
+        String unit = value.getUnit() == null ? "" : value.getUnit();
+        return "元".equals(unit) || "万元".equals(unit) ? "万元" : unit;
+    }
+
+    private static boolean isRatioMetric(MetricValue value) {
+        String field = value.getSourceField() == null ? "" : value.getSourceField();
+        return field.contains("Rate") || field.contains("Share") || field.contains("Ratio")
+                || field.contains("Density") || value.getName().contains("占比") || value.getName().contains("率");
+    }
+
+    private static boolean isCountUnit(String unit) {
+        if (unit == null) return false;
+        return "笔".equals(unit) || "套".equals(unit) || "辆".equals(unit) || "组".equals(unit)
+                || "年".equals(unit) || "个".equals(unit) || "次".equals(unit) || "人".equals(unit)
+                || "户".equals(unit) || "条".equals(unit);
+    }
+
+    private static String dataStatusText(ConcernResult result) {
+        List<String> missing = new ArrayList<>();
+        for (Map.Entry<String, com.bankflow.model.DataSourceStatus> entry : result.getDataStatuses().entrySet()) {
+            com.bankflow.model.DataSourceStatus status = entry.getValue();
+            if (status != null && !status.isJudgable()) missing.add(status.getLabel() + "（" + status.getState().getLabel() + "）");
+        }
+        return missing.isEmpty() ? "数据状态：所需数据均已采集或确认无记录"
+                : "数据状态：部分来源不可判断 — " + String.join("、", missing);
+    }
+
     private static class WrapTextArea extends JTextArea {
         private int appliedWidth = 640;
         private int prefHeight = 16;
@@ -978,13 +1141,8 @@ public class OverviewTab extends JPanel {
             repaint();
         }
 
-        /**
-         * 只读折行文本不参与滚动定位：默认 DefaultCaret 首次布局时的可见性调整
-         * 会逐级冒泡到外层 JScrollPane，把弹窗视口滚到光标所在段落（打开即居中）。
-         */
         @Override
         public void scrollRectToVisible(Rectangle rect) {
-            // 有意吞掉，正文滚动只由用户驱动
         }
 
         @Override
@@ -1003,23 +1161,81 @@ public class OverviewTab extends JPanel {
             Insets in = getInsets();
             int textWidth = Math.max(1, appliedWidth - in.left - in.right);
             setSize(textWidth, Short.MAX_VALUE);
-            // super 已含边框内边距，这里只留纯文字高度，避免 getPreferredSize 重复加一次
             prefHeight = super.getPreferredSize().height - in.top - in.bottom;
         }
     }
 
-    /** 纵向滚动内容容器：宽度始终跟随视口，文本按实际可用宽度折行 */
-    private static class ReflowBodyPanel extends JPanel implements Scrollable {
-        @Override public Dimension getPreferredScrollableViewportSize() { return getPreferredSize(); }
-        @Override public int getScrollableUnitIncrement(Rectangle visibleRect, int orientation, int direction) {
-            return 16;
+    // ==================== 风险关注点依据弹窗 ====================
+
+    private void showRiskExplainDialog() {
+        ConcernResult result = storedConcernResult;
+        if (result == null) return;
+        Window owner = SwingUtilities.getWindowAncestor(this);
+        JDialog dialog = owner instanceof Frame ? new JDialog((Frame) owner, "风险关注点与依据", false)
+                : new JDialog((Dialog) owner, "风险关注点与依据", false);
+        dialog.setSize(920, 760);
+        dialog.setResizable(false);
+        dialog.setLocationRelativeTo(owner);
+        dialog.getRootPane().setDoubleBuffered(true);
+        dialog.getLayeredPane().setDoubleBuffered(true);
+
+        JPanel head = new JPanel(new BorderLayout(0, 8));
+        head.setBackground(UIConstants.CARD_BG);
+        head.setBorder(new EmptyBorder(20, 24, 16, 24));
+        JLabel level = new JLabel(result.getOverallLevel().getLabel());
+        level.setFont(DISPLAY_FONT.deriveFont(Font.BOLD, 28f));
+        level.setForeground(concernColor(result.getOverallLevel()));
+        head.add(level, BorderLayout.NORTH);
+        JLabel summary = new JLabel("重点 " + result.getKeyCount() + " · 建议 " + result.getSuggestedCount()
+                + " · 无法判断 " + result.getUnknownCount());
+        summary.setFont(BODY_BOLD_FONT);
+        summary.setForeground(UIConstants.TEXT_SECONDARY);
+        head.add(summary, BorderLayout.CENTER);
+        JLabel status = new JLabel(dataStatusText(result));
+        status.setFont(CAPTION_FONT);
+        status.setForeground(UIConstants.TEXT_PLACEHOLDER);
+        head.add(status, BorderLayout.SOUTH);
+        dialog.add(head, BorderLayout.NORTH);
+
+        JPanel body = new JPanel();
+        body.setLayout(new BoxLayout(body, BoxLayout.Y_AXIS));
+        body.setBackground(UIConstants.CARD_BG);
+        body.setBorder(new EmptyBorder(4, 16, 16, 16));
+        body.setDoubleBuffered(true);
+        boolean first = true;
+        for (ConcernItem item : result.getItems()) {
+            if (item.getStatus() != ConcernStatus.NOT_HIT) {
+                if (!first) body.add(Box.createVerticalStrut(8));
+                body.add(createConcernItemCard(item));
+                first = false;
+            }
         }
-        @Override public int getScrollableBlockIncrement(Rectangle visibleRect, int orientation, int direction) {
-            return Math.max(16, visibleRect.height - 40);
+        List<ConcernItem> notHit = new ArrayList<>();
+        for (ConcernItem item : result.getItems()) {
+            if (item.getStatus() == ConcernStatus.NOT_HIT) notHit.add(item);
         }
-        @Override public boolean getScrollableTracksViewportWidth() { return true; }
-        @Override public boolean getScrollableTracksViewportHeight() { return false; }
+        if (!notHit.isEmpty()) {
+            if (!first) body.add(Box.createVerticalStrut(12));
+            JComponent section = sectionTitle("未触发关注点（" + notHit.size() + "）");
+            section.setBorder(new EmptyBorder(16, 6, 6, 0));
+            body.add(section);
+            for (ConcernItem item : notHit) {
+                body.add(Box.createVerticalStrut(8));
+                body.add(createConcernItemCard(item));
+            }
+        }
+        JScrollPane scroll = new JScrollPane(body);
+        scroll.setBorder(null);
+        scroll.getViewport().setBackground(UIConstants.CARD_BG);
+        scroll.getViewport().setScrollMode(JViewport.BLIT_SCROLL_MODE);
+        scroll.setHorizontalScrollBarPolicy(JScrollPane.HORIZONTAL_SCROLLBAR_NEVER);
+        scroll.getVerticalScrollBar().setUnitIncrement(24);
+        scroll.setDoubleBuffered(true);
+        dialog.add(scroll, BorderLayout.CENTER);
+        dialog.setVisible(true);
+        SwingUtilities.invokeLater(() -> scroll.getViewport().setViewPosition(new Point(0, 0)));
     }
+
 
     // ==================== 资金叙事（总述原文，供卡片浮层引用） ====================
 
@@ -1421,105 +1637,6 @@ public class OverviewTab extends JPanel {
         return label;
     }
 
-    /** 命中因子：统一栅格——左列名称+得分、右列满分，描述缩进在左列下方 */
-    private JComponent hitRow(RiskEvaluator.RiskPoint point, List<WrapTextArea> wrapLabels) {
-        JPanel row = new JPanel();
-        row.setLayout(new BoxLayout(row, BoxLayout.Y_AXIS));
-        row.setBackground(UIConstants.CARD_BG);
-        row.setBorder(BorderFactory.createCompoundBorder(
-                BorderFactory.createMatteBorder(0, 0, 1, 0, UIConstants.BORDER_LIGHT),
-                new EmptyBorder(12, 28, 12, 28)));
-        row.setAlignmentX(Component.LEFT_ALIGNMENT);
-        row.setMaximumSize(new Dimension(Integer.MAX_VALUE, Integer.MAX_VALUE));
-
-        row.add(factorHeadline(point.getType(), point.getScore() + " 分", false, point.getMaxScore()));
-
-        String desc = sanitizeRiskText(point.getDescription());
-        if (!desc.isEmpty()) {
-            row.add(Box.createVerticalStrut(5));
-            WrapTextArea descArea = new WrapTextArea(desc, UIConstants.TEXT_SECONDARY);
-            descArea.setFont(SMALL_FONT);
-            descArea.setAlignmentX(Component.LEFT_ALIGNMENT);
-            wrapLabels.add(descArea);
-            row.add(descArea);
-        }
-        return row;
-    }
-
-    /** 未命中因子：与命中行同一栅格，整行置灰 */
-    private JComponent missedRow(RiskEvaluator.RiskPoint point) {
-        JPanel row = new JPanel();
-        row.setLayout(new BoxLayout(row, BoxLayout.Y_AXIS));
-        row.setBackground(UIConstants.CARD_BG);
-        row.setBorder(BorderFactory.createCompoundBorder(
-                BorderFactory.createMatteBorder(0, 0, 1, 0, UIConstants.BORDER_LIGHT),
-                new EmptyBorder(12, 28, 12, 28)));
-        row.setAlignmentX(Component.LEFT_ALIGNMENT);
-        row.setMaximumSize(new Dimension(Integer.MAX_VALUE, Integer.MAX_VALUE));
-
-        row.add(factorHeadline(point.getType(), "未命中（0 分）", true, point.getMaxScore()));
-        return row;
-    }
-
-    /** 因子行首行：左列因子名+得分，右列满分，八行共用同一栅格与间距 */
-    private static JPanel factorHeadline(String nameText, String scoreText, boolean muted, int maxScore) {
-        JPanel line = new JPanel(new BorderLayout(16, 0));
-        line.setBackground(UIConstants.CARD_BG);
-        line.setAlignmentX(Component.LEFT_ALIGNMENT);
-        line.setMaximumSize(new Dimension(Integer.MAX_VALUE, Integer.MAX_VALUE));
-
-        JPanel left = new JPanel(new FlowLayout(FlowLayout.LEFT, 0, 0));
-        left.setBackground(UIConstants.CARD_BG);
-
-        JLabel name = new JLabel(nameText);
-        name.setFont(muted ? LABEL_FONT : BODY_BOLD_FONT);
-        name.setForeground(muted ? UIConstants.TEXT_PLACEHOLDER : UIConstants.TEXT_PRIMARY);
-        left.add(name);
-
-        JLabel score = new JLabel(scoreText);
-        score.setFont(muted ? SMALL_FONT : SMALL_BOLD_FONT);
-        score.setForeground(muted ? UIConstants.TEXT_PLACEHOLDER : UIConstants.PRIMARY_COLOR);
-        score.setBorder(new EmptyBorder(0, 10, 0, 0));
-        left.add(score);
-
-        line.add(left, BorderLayout.CENTER);
-        line.add(maxScoreLabel(maxScore), BorderLayout.EAST);
-        return line;
-    }
-
-    /** 右侧满分列：固定宽度、右对齐，保证各行竖直对齐 */
-    private static JLabel maxScoreLabel(int maxScore) {
-        JLabel label = new JLabel("满分 " + maxScore + " 分");
-        label.setFont(CAPTION_FONT);
-        label.setForeground(UIConstants.TEXT_SECONDARY);
-        label.setHorizontalAlignment(SwingConstants.RIGHT);
-        label.setVerticalAlignment(SwingConstants.TOP);
-        int height = label.getPreferredSize().height;
-        label.setPreferredSize(new Dimension(90, height));
-        label.setMinimumSize(new Dimension(90, height));
-        return label;
-    }
-
-    private static final String[] BANNED_WORDS = {"涉嫌", "疑似", "行贿", "受贿", "洗钱", "违法", "犯罪", "移送"};
-
-    /** 白名单：丢弃含定性/处置措辞的分句，只保留规则命中与数字 */
-    private static String sanitizeRiskText(String text) {
-        if (text == null || text.trim().isEmpty()) return "";
-        String[] parts = text.split("[，,；;。]");
-        StringBuilder sb = new StringBuilder();
-        for (String part : parts) {
-            String piece = part.trim();
-            if (piece.isEmpty()) continue;
-            boolean banned = false;
-            for (String word : BANNED_WORDS) {
-                if (piece.contains(word)) { banned = true; break; }
-            }
-            if (banned) continue;
-            if (sb.length() > 0) sb.append("，");
-            sb.append(piece);
-        }
-        return sb.toString();
-    }
 
     private static String escapeHtml(String text) {
         return text.replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;");

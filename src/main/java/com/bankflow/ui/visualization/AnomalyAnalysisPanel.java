@@ -29,7 +29,7 @@ import static com.bankflow.ui.visualization.TabUIHelper.*;
 public class AnomalyAnalysisPanel extends JPanel {
 
     /** KPI 卡点击筛选：对应 5 个异常类型（现金交易拆为取现/存现） */
-    private enum StatFilter { NONE, LARGE_AMOUNT, SPLIT, UNUSUAL_TIME, CASH_WITHDRAW, CASH_DEPOSIT, FREQUENT }
+    private enum StatFilter { NONE, LARGE_AMOUNT, SPLIT, UNUSUAL_TIME, CASH, CASH_WITHDRAW, CASH_DEPOSIT, FREQUENT }
     private StatFilter statFilter = StatFilter.NONE;
     /** 当前展示的 KPI 卡片与其主题色（卡片值来自统计结果，点击只切换过滤，不重算数值） */
     private final Map<StatFilter, JPanel> statCardPanels = new EnumMap<>(StatFilter.class);
@@ -63,6 +63,17 @@ public class AnomalyAnalysisPanel extends JPanel {
         updateAnomalyStats(anomalyTypeCountMap, largeAmountTotal, cashAnomalyTotal, withdrawAnomalyTotal);
         populateAnomalyTable();
         setupAnomalyTableSorting();
+    }
+
+    public void showAnomalyType(String type) {
+        StatFilter filter;
+        if ("拆分交易".equals(type)) filter = StatFilter.SPLIT;
+        else if ("非常规时间交易".equals(type)) filter = StatFilter.UNUSUAL_TIME;
+        else if ("现金交易".equals(type)) filter = StatFilter.CASH;
+        else if ("取现".equals(type)) filter = StatFilter.CASH_WITHDRAW;
+        else if ("存现".equals(type)) filter = StatFilter.CASH_DEPOSIT;
+        else filter = StatFilter.NONE;
+        applyStatFilter(filter);
     }
 
     public void clearAll() {
@@ -339,6 +350,7 @@ public class AnomalyAnalysisPanel extends JPanel {
             case SPLIT: return "拆分交易".equals(type);
             case UNUSUAL_TIME: return "非常规时间交易".equals(type);
             case FREQUENT: return "高频交易".equals(type);
+            case CASH: return "现金交易".equals(type);
             case CASH_WITHDRAW: return "现金交易".equals(type) && debitCreditOf(a).contains("出");
             case CASH_DEPOSIT: return "现金交易".equals(type) && debitCreditOf(a).contains("进");
             default: return true;
