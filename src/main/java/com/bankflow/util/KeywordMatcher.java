@@ -1,6 +1,7 @@
 package com.bankflow.util;
 
 import java.util.Set;
+import java.util.concurrent.ConcurrentHashMap;
 
 /**
  * 关键字匹配工具类
@@ -8,6 +9,9 @@ import java.util.Set;
  */
 public final class KeywordMatcher {
     
+    /** 关键词集合是静态配置，小写结果按关键词缓存，避免每次匹配重复 toLowerCase */
+    private static final ConcurrentHashMap<String, String> LOWER_KEYWORD_CACHE = new ConcurrentHashMap<>();
+
     private KeywordMatcher() {
         // 私有构造函数，防止实例化
     }
@@ -28,7 +32,12 @@ public final class KeywordMatcher {
         
         for (String keyword : keywords) {
             if (keyword == null) continue;
-            String lowerKeyword = keyword.toLowerCase();
+            String lowerKeyword = LOWER_KEYWORD_CACHE.get(keyword);
+            if (lowerKeyword == null) {
+                String computed = keyword.toLowerCase();
+                String previous = LOWER_KEYWORD_CACHE.putIfAbsent(keyword, computed);
+                lowerKeyword = previous != null ? previous : computed;
+            }
             
             if ("contains".equalsIgnoreCase(matchMode)) {
                 if (lowerText.contains(lowerKeyword)) {

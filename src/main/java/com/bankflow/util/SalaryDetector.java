@@ -70,7 +70,7 @@ public final class SalaryDetector {
         if (text == null) return false;
         String value = TextNormalizer.normalize(text);
         if (value.isEmpty()) return false;
-        String compact = TextNormalizer.compact(value);
+        String compact = value.replace(" ", "");
         for (String exclude : SALARY_TEXT_EXCLUDES) {
             if (value.contains(exclude) || compact.contains(exclude)) return false;
         }

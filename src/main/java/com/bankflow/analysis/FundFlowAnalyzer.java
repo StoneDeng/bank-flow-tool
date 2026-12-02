@@ -80,6 +80,15 @@ public class FundFlowAnalyzer implements Analyzer {
     private List<FundPath> fundPaths = new ArrayList<>();
     private Map<String, List<Transaction>> transactionMap = new HashMap<>();
     private Map<String, List<Transaction>> accountTransactionMap = new HashMap<>();
+    /** 系统账户关键词判定按文本缓存：建索引时同一交易类型/对手方会重复出现 */
+    private final Map<String, Boolean> systemTradeTypeCache = new HashMap<>();
+    private final Map<String, Boolean> systemCounterpartyCache = new HashMap<>();
+    /**
+     * 本人后续支出索引：按人建一次，只保留可作为后续支出的出账（出、非系统/日常/自转、≥5000、时间非空），
+     * 并按时间升序稳定排序。路径追踪时用二分取 [currentTime, currentTime+window] 窗口，
+     * 不再对本人全量流水逐节点 filter+sort。
+     */
+    private Map<String, List<Transaction>> personOutflowIndex = new HashMap<>();
     
     // 当前追踪结果路由：tracePath 断链时将路径写入此列表（全链路追踪时指向临时列表）
     private List<FundPath> currentPathResults;
@@ -108,6 +117,9 @@ public class FundFlowAnalyzer implements Analyzer {
         fundPaths.clear();
         transactionMap.clear();
         accountTransactionMap.clear();
+        personOutflowIndex.clear();
+        systemTradeTypeCache.clear();
+        systemCounterpartyCache.clear();
         previousToCurrentAccountMap.clear();
         previousAccountFlagged.clear();
         isStopped = false;
@@ -710,23 +722,9 @@ public class FundFlowAnalyzer implements Analyzer {
                 currentPathResults.add(path);
 
                 String personName = current.name;
-                LocalDateTime currentTime = current.time;
-                List<Transaction> personOtherTransactions = transactionMap.getOrDefault(personName, new ArrayList<>());
-
-                List<Transaction> subsequentOutflows = personOtherTransactions.stream()
-                    .filter(t -> t.id != current.id)
-                    .filter(t -> "出".equals(t.debitCredit))
-                    // 对方名称为空的出账（刷卡消费、取现等）同样纳入：钱已花出，去向由摘要/断链提示补充
-                    .filter(t -> !isSystemAutoTransaction(t.tradeType))
-                    .filter(t -> !isSystemCounterparty(t.counterparty))
-                    .filter(t -> !isDailyConsumption(t.counterparty))
-                    .filter(t -> !isSelfTransfer(t))
-                    .filter(t -> t.amount.compareTo(new BigDecimal("5000")) >= 0)
-                    .filter(t -> currentTime != null && t.time != null && t.time.isAfter(currentTime))
-                    // 时间窗口：后续支出限定在30天内，防止跨数月/数年的无关支出被串入（如买理财1年后买房）
-                    .filter(t -> currentTime != null && t.time != null && daysBetween(currentTime, t.time) <= trackWindowDays)
-                    .sorted((a, b) -> a.time.compareTo(b.time))
-                    .collect(Collectors.toList());
+                // 索引已在建图时按人/时间建好，这里只取 [currentTime, currentTime+window] 窗口，
+                // 不再逐节点对本人全量流水 filter+sort。过滤条件与排序口径保持不变。
+                List<Transaction> subsequentOutflows = getSubsequentOutflows(personName, current);
 
                 if (!subsequentOutflows.isEmpty()) {
                     // 多笔分叉：一笔大额进账可能分多笔转出，对所有金额匹配的支出分别追踪去向，
@@ -1128,9 +1126,10 @@ public class FundFlowAnalyzer implements Analyzer {
     }
     
     private boolean isSelfTransfer(Transaction t) {
-        // 比较前归一化去空格（buildTransactionMap 已处理，此处兜底防御）
-        String acct = t.account != null ? t.account.replaceAll("\\s+", "") : "";
-        String cpAcct = t.counterpartyAccount != null ? t.counterpartyAccount.replaceAll("\\s+", "") : "";
+        // 账号在 Transaction 构造时已一次性去空白，这里直接比较缓存值；
+        // 不再逐候选执行 replaceAll（路径追踪阶段此方法会被调用数千万次）
+        String acct = t.selfAccount;
+        String cpAcct = t.selfCounterpartyAccount;
         if (!acct.isEmpty() && !cpAcct.isEmpty()) {
             return acct.equals(cpAcct);
         }
@@ -1252,6 +1251,9 @@ public class FundFlowAnalyzer implements Analyzer {
         lastBuiltRecords = null;
         transactionMap.clear();
         accountTransactionMap.clear();
+        personOutflowIndex.clear();
+        systemTradeTypeCache.clear();
+        systemCounterpartyCache.clear();
         previousAccountFlagged.clear();
 
         for (List<String> row : data) {
@@ -1270,6 +1272,9 @@ public class FundFlowAnalyzer implements Analyzer {
         if (records == lastBuiltRecords && !transactionMap.isEmpty()) return;
         transactionMap.clear();
         accountTransactionMap.clear();
+        personOutflowIndex.clear();
+        systemTradeTypeCache.clear();
+        systemCounterpartyCache.clear();
         previousAccountFlagged.clear();
 
         int seen = 0;
@@ -1331,9 +1336,88 @@ public class FundFlowAnalyzer implements Analyzer {
         }
         logger.debug("曾用账号→主账号反向映射构建完成，共 " + previousToCurrentAccountMap.size() + " 个曾用账号条目");
 
+        buildPersonOutflowIndex();
+
         for (Map.Entry<String, List<Transaction>> entry : transactionMap.entrySet()) {
             logger.debug("账户 [" + entry.getKey() + "] 的交易数量: " + entry.getValue().size());
         }
+    }
+
+    /**
+     * 按人构建"可作为后续支出"的时间索引。
+     * 过滤条件与 tracePath 原逐节点 stream 完全一致，只是从每节点执行一次改为每人构建时执行一次；
+     * List.sort 为稳定排序，时间相同的交易仍保持 transactionMap 中的原始顺序。
+     */
+    private void buildPersonOutflowIndex() {
+        personOutflowIndex.clear();
+        for (Map.Entry<String, List<Transaction>> entry : transactionMap.entrySet()) {
+            List<Transaction> indexed = new ArrayList<>();
+            for (Transaction t : entry.getValue()) {
+                if (!"出".equals(t.debitCredit)) continue;
+                if (isSystemAutoTransaction(t.tradeType)) continue;
+                if (isSystemCounterparty(t.counterparty)) continue;
+                if (isDailyConsumption(t.counterparty)) continue;
+                if (isSelfTransfer(t)) continue;
+                if (t.amount == null || t.amount.compareTo(AMOUNT_THRESHOLD) < 0) continue;
+                if (t.time == null) continue;
+                indexed.add(t);
+            }
+            if (!indexed.isEmpty()) {
+                indexed.sort((a, b) -> a.time.compareTo(b.time));
+                personOutflowIndex.put(entry.getKey(), indexed);
+            }
+        }
+    }
+
+    /**
+     * 取 current 之后 trackWindowDays 天内的本人支出窗口。
+     * 等价于原实现：
+     * personOtherTransactions.filter(出/非系统/非日常/非自转/≥5000/时间非空)
+     *   .filter(t.id != current.id && t.time.isAfter(current.time))
+     *   .filter(daysBetween(current.time, t.time) <= trackWindowDays)
+     *   .sorted(by time asc)
+     * 二分边界：time > current.time；time < current.time.plusDays(trackWindowDays + 1)
+     * （Duration.toDays 向下取整，恰好 W+1 天时 toDays=W+1，应排除）。
+     */
+    private List<Transaction> getSubsequentOutflows(String personName, Transaction current) {
+        LocalDateTime currentTime = current.time;
+        if (currentTime == null) return Collections.emptyList();
+        List<Transaction> indexed = personOutflowIndex.get(personName);
+        if (indexed == null || indexed.isEmpty()) return Collections.emptyList();
+
+        int lo = lowerBoundAfter(indexed, currentTime);
+        LocalDateTime upperExclusive = currentTime.plusDays(trackWindowDays + 1L);
+        int hi = lowerBoundAtOrAfter(indexed, upperExclusive);
+        if (hi <= lo) return Collections.emptyList();
+
+        List<Transaction> window = new ArrayList<>(hi - lo);
+        for (int i = lo; i < hi; i++) {
+            Transaction t = indexed.get(i);
+            if (t.id != current.id) window.add(t);
+        }
+        return window;
+    }
+
+    /** 第一个 time > target 的下标 */
+    private static int lowerBoundAfter(List<Transaction> list, LocalDateTime target) {
+        int lo = 0, hi = list.size();
+        while (lo < hi) {
+            int mid = (lo + hi) >>> 1;
+            if (list.get(mid).time.compareTo(target) <= 0) lo = mid + 1;
+            else hi = mid;
+        }
+        return lo;
+    }
+
+    /** 第一个 time >= target 的下标 */
+    private static int lowerBoundAtOrAfter(List<Transaction> list, LocalDateTime target) {
+        int lo = 0, hi = list.size();
+        while (lo < hi) {
+            int mid = (lo + hi) >>> 1;
+            if (list.get(mid).time.compareTo(target) < 0) lo = mid + 1;
+            else hi = mid;
+        }
+        return lo;
     }
 
     /**
@@ -1441,8 +1525,10 @@ public class FundFlowAnalyzer implements Analyzer {
         if (tradeType == null) {
             return false;
         }
+        Boolean cached = systemTradeTypeCache.get(tradeType);
+        if (cached != null) return cached;
         String lowerTradeType = tradeType.toLowerCase();
-        return lowerTradeType.contains("利息") ||
+        boolean value = lowerTradeType.contains("利息") ||
                lowerTradeType.contains("结息") ||
                lowerTradeType.contains("股息") ||
                lowerTradeType.contains("分红") ||
@@ -1456,6 +1542,8 @@ public class FundFlowAnalyzer implements Analyzer {
                lowerTradeType.contains("转账费") ||
                lowerTradeType.contains("工本费") ||
                lowerTradeType.contains("服务费");
+        systemTradeTypeCache.put(tradeType, value);
+        return value;
         // 注意："理财"不作为系统自动交易过滤，理财申购/赎回是合法的资金流向节点
     }
     
@@ -1467,20 +1555,26 @@ public class FundFlowAnalyzer implements Analyzer {
         if (counterparty == null || counterparty.trim().isEmpty()) {
             return false;
         }
+        Boolean cached = systemCounterpartyCache.get(counterparty);
+        if (cached != null) return cached;
+        boolean value;
         // 理财产品/基金/信托/资管类交易对方不是系统内部账户，是合法的资金流向节点
         if (counterparty.contains("理财") || counterparty.contains("基金") || 
             counterparty.contains("信托") || counterparty.contains("资管") ||
             counterparty.contains("稳享") || counterparty.contains("添利")) {
-            return false;
+            value = false;
+        } else {
+            value = counterparty.contains("过渡户") ||
+                    counterparty.contains("代扣") ||
+                    counterparty.contains("代缴") ||
+                    counterparty.contains("待清算") ||
+                    counterparty.contains("待结算") ||
+                    counterparty.contains("内部账户") ||
+                    counterparty.contains("过渡账户") ||
+                    counterparty.contains("汇总账户");
         }
-        return counterparty.contains("过渡户") ||
-               counterparty.contains("代扣") ||
-               counterparty.contains("代缴") ||
-               counterparty.contains("待清算") ||
-               counterparty.contains("待结算") ||
-               counterparty.contains("内部账户") ||
-               counterparty.contains("过渡账户") ||
-               counterparty.contains("汇总账户");
+        systemCounterpartyCache.put(counterparty, value);
+        return value;
     }
     
     /**
@@ -1507,7 +1601,7 @@ public class FundFlowAnalyzer implements Analyzer {
         }
         return false;
     }
-    
+
     /**
      * 判断是否为取现交易
      * 取现后资金离开银行系统，无法继续追踪，应作为路径终点
@@ -2051,6 +2145,9 @@ public class FundFlowAnalyzer implements Analyzer {
 
         // 资金流追踪专用字段
         public final long id;
+        /** 本人账号/对方账号去空白后的缓存值：isSelfTransfer 在路径追踪中逐候选调用，不能再做 regex */
+        private final String selfAccount;
+        private final String selfCounterpartyAccount;
         // 原子自增保证并发追踪下 ID 唯一（非原子 ++ 可能撞号，导致 equals/hashCode 误判同一条交易）
         private static final AtomicLong nextId = new AtomicLong(0);
 
@@ -2087,6 +2184,8 @@ public class FundFlowAnalyzer implements Analyzer {
             this.tradeBranch = source.tradeBranch;
             this.account = source.account;
             this.counterpartyAccount = source.counterpartyAccount;
+            this.selfAccount = normalizeForSelf(source.accountClean, source.account);
+            this.selfCounterpartyAccount = normalizeForSelf(source.counterpartyAccountClean, source.counterpartyAccount);
             this.accountBank = source.accountBank;
             this.counterpartyBank = source.counterpartyBank;
             this.card = source.card;
@@ -2162,6 +2261,13 @@ public class FundFlowAnalyzer implements Analyzer {
             r.previousAccounts = splitPreviousAccounts(previousAccounts);
             r.originalRow = rawRow;
             return r;
+        }
+
+        /** 优先复用 TransactionRecord 已算好的 clean 字段；没有时按旧 isSelfTransfer 的口径兜底去空白 */
+        private static String normalizeForSelf(String clean, String raw) {
+            if (clean != null) return clean;
+            if (raw == null) return "";
+            return WS_PATTERN.matcher(raw).replaceAll("");
         }
 
         @Override

@@ -437,6 +437,23 @@ public class IncomeGapAnalyzer {
                                  List<PropertyRecord> properties,
                                  List<VehicleRecord> vehicles,
                                  TransactionCategoryAnalyzer.Summary categorySummary) {
+        return analyze(person, records, salaryCpFlows, investCpFlows,
+                taxIncomes, properties, vehicles, categorySummary, null);
+    }
+
+    /**
+     * @param precomputedTransfers 分类阶段已算好的本人内部划转结果；非空时直接复用，避免每人再算一遍。
+     *                             为 null 时保持旧行为，内部补算一次。
+     */
+    public static Result analyze(String person,
+                                 List<TransactionRecord> records,
+                                 Map<String, BigDecimal[]> salaryCpFlows,
+                                 Map<String, BigDecimal[]> investCpFlows,
+                                 List<TaxIncomeRecord> taxIncomes,
+                                 List<PropertyRecord> properties,
+                                 List<VehicleRecord> vehicles,
+                                 TransactionCategoryAnalyzer.Summary categorySummary,
+                                 InternalTransferAnalyzer.Result precomputedTransfers) {
         Result result = new Result();
         result.person = person;
         if (records == null) records = Collections.emptyList();
@@ -451,33 +468,11 @@ public class IncomeGapAnalyzer {
         // 对手方等于本人姓名的贷记：分类时仍整体跳过，但单独留档用于来源结论拆块（不改变既有分类结果）
         List<TransactionRecord> selfCredits = new ArrayList<>();
 
-        for (TransactionRecord r : records) {
-            if (r == null) continue;
-            if (r.time == null) continue;
-            if (TransactionClassifier.isInflow(r) || TransactionClassifier.isOutflow(r)) flowCount++;
-            BigDecimal amount = r.amountAbs != null ? r.amountAbs
-                    : (r.amount != null ? r.amount.abs() : BigDecimal.ZERO);
-            if (amount.compareTo(BigDecimal.ZERO) == 0) continue;
-
-            String counterparty = r.counterpartyClean != null ? r.counterpartyClean
-                    : cleanName(r.counterparty);
-            boolean income = isIncome(r);
-            // 本人账户互转：两侧都不计入；贷记侧单独留档
-            if (!counterparty.isEmpty() && counterparty.equals(personClean)) {
-                if (income) selfCredits.add(r);
-                continue;
-            }
-
-            String text = joinText(r.counterparty, r.summary, r.remark, r.tradeType);
-            int cat = income ? classifyIncome(r, counterparty, salaryCpFlows, investCpFlows)
-                             : classifyExpense(r, counterparty, text, salaryCpFlows, investCpFlows);
-
-            items.add(new Item(r, income, amount, r.time, cat));
-            if (r.accountClean != null && !r.accountClean.isEmpty()) accounts.add(r.accountClean);
-        }
-
-        // 五桶与资产对撞统一读分类落库：保险/理财/房产/车辆子类直接派生出逐笔集合，
-        // 下游不再按关键词各判一套；分类缺失时这些集合为空，不退回内部划转分析的识别结果
+        // 先准备内部划转与分类落库集合，主循环里顺带完成支出五桶拆分，避免再扫一遍 records
+        InternalTransferAnalyzer.Result transfers = precomputedTransfers != null
+                ? precomputedTransfers
+                : InternalTransferAnalyzer.analyze(person, records, salaryCpFlows.keySet());
+        result.transfers = transfers;
         Set<TransactionRecord> catInsOut = new HashSet<>();
         Set<TransactionRecord> catInsIn = new HashSet<>();
         Set<TransactionRecord> catWealthOut = new HashSet<>();
@@ -504,6 +499,43 @@ public class IncomeGapAnalyzer {
                         break;
                 }
             }
+        }
+        OutflowSplit split = new OutflowSplit();
+
+        for (TransactionRecord r : records) {
+            if (r == null) continue;
+            boolean explicitIn = TransactionClassifier.isInflow(r);
+            boolean explicitOut = TransactionClassifier.isOutflow(r);
+            BigDecimal amount = r.amountAbs != null ? r.amountAbs
+                    : (r.amount != null ? r.amount.abs() : BigDecimal.ZERO);
+            // 支出五桶与原 splitOutflows 同一套判定，并入主循环后就地累加，不再单独扫一遍
+            if (amount.signum() > 0) {
+                if (explicitIn) {
+                    accumulateCashDepositInflow(split, r, personClean, transfers, catInsIn, catWealthIn);
+                } else if (explicitOut) {
+                    accumulateOutflowSplit(split, r, amount, rawCounterparty(r), personClean,
+                            transfers, catInsOut, catWealthOut);
+                }
+            }
+            if (r.time == null) continue;
+            if (explicitIn || explicitOut) flowCount++;
+            if (amount.compareTo(BigDecimal.ZERO) == 0) continue;
+
+            String counterparty = r.counterpartyClean != null ? r.counterpartyClean
+                    : cleanName(r.counterparty);
+            boolean income = isIncome(r);
+            // 本人账户互转：两侧都不计入；贷记侧单独留档
+            if (!counterparty.isEmpty() && counterparty.equals(personClean)) {
+                if (income) selfCredits.add(r);
+                continue;
+            }
+
+            String text = joinText(r.counterparty, r.summary, r.remark, r.tradeType);
+            int cat = income ? classifyIncome(r, counterparty, salaryCpFlows, investCpFlows)
+                             : classifyExpense(r, counterparty, text, salaryCpFlows, investCpFlows);
+
+            items.add(new Item(r, income, amount, r.time, cat));
+            if (r.accountClean != null && !r.accountClean.isEmpty()) accounts.add(r.accountClean);
         }
 
         // 资产购置对撞（付款候选只取分类的「房产和车位」「机动车」子类；命中后改判为 CAT_ASSET，避免与消费重复计数）
@@ -548,9 +580,6 @@ public class IncomeGapAnalyzer {
 
         // 内部划转/理财申赎的扣减下沉到分析层：只从「其他流入」桶剔除，
         // 已被工资/理财列归集的对手方不重复扣，保险单列不扣（与面板原有口径一致）
-        InternalTransferAnalyzer.Result transfers = InternalTransferAnalyzer.analyze(
-                person, records, salaryCpFlows.keySet());
-        result.transfers = transfers;
         result.salaryCounterparties.addAll(salaryCpFlows.keySet());
         // 支出侧改读分类落库：消费类转出、理财类转入/转出、家庭保险转入/转出，统一一个来源
         applyCategoryExpense(yearMap, monthMap, categorySummary);
@@ -580,8 +609,7 @@ public class IncomeGapAnalyzer {
             if (result.latest == null || it.time.isAfter(result.latest)) result.latest = it.time;
         }
         result.counterparties = aggregateCounterparties(categorySummary, salaryCpFlows, investCpFlows);
-        result.outflowSplit = splitOutflows(records, personClean, transfers,
-                catInsOut, catWealthOut, catInsIn, catWealthIn);
+        result.outflowSplit = split;
         summarizeConcernCoverage(result, categorySummary, taxByYear);
         return result;
     }
@@ -664,50 +692,38 @@ public class IncomeGapAnalyzer {
      * 逐笔先判对划，再判同名、保险、理财，空对手方统一走 {@link RelationshipAnalyzer#resolveRelatedParty}
      * 补全（信用卡还款/商户名），补不出名字的才进 blank 桶，保证互斥且加总闭合。
      */
-    private static OutflowSplit splitOutflows(List<TransactionRecord> records, String personClean,
-                                              InternalTransferAnalyzer.Result transfers,
-                                              Set<TransactionRecord> insOut, Set<TransactionRecord> wealthOut,
-                                              Set<TransactionRecord> insIn, Set<TransactionRecord> wealthIn) {
-        OutflowSplit s = new OutflowSplit();
-        for (TransactionRecord r : records) {
-            if (r == null) continue;
-            if (TransactionClassifier.isInflow(r)) {
-                accumulateCashDepositInflow(s, r, personClean, transfers, insIn, wealthIn);
-                continue;
-            }
-            if (!TransactionClassifier.isOutflow(r)) continue;
-            BigDecimal amount = r.amountAbs != null ? r.amountAbs
-                    : (r.amount != null ? r.amount.abs() : BigDecimal.ZERO);
-            if (amount.signum() <= 0) continue;
-            String cp = rawCounterparty(r);
-            s.total = s.total.add(amount);
-            if (transfers != null && transfers.internalOutflowSet().contains(r)) {
-                s.pair = s.pair.add(amount);
-            } else if (!cp.isEmpty() && cp.equals(personClean)) {
+    /** 单笔出账计入五桶：逐笔先判对划，再判同名、保险、理财，空对手方补全后归 blank/receiver。 */
+    private static void accumulateOutflowSplit(OutflowSplit s, TransactionRecord r, BigDecimal amount,
+                                               String cp, String personClean,
+                                               InternalTransferAnalyzer.Result transfers,
+                                               Set<TransactionRecord> insOut,
+                                               Set<TransactionRecord> wealthOut) {
+        s.total = s.total.add(amount);
+        if (transfers != null && transfers.internalOutflowSet().contains(r)) {
+            s.pair = s.pair.add(amount);
+        } else if (!cp.isEmpty() && cp.equals(personClean)) {
+            s.selfUnpaired = s.selfUnpaired.add(amount);
+        } else if (insOut.contains(r)) {
+            // 保险、理财先于空名判定：空对手方不应把保费/申购算成「付给外人」
+            s.insurance = s.insurance.add(amount);
+            s.insuranceCount++;
+        } else if (wealthOut.contains(r)) {
+            s.wealth = s.wealth.add(amount);
+            s.wealthCount++;
+        } else {
+            // 只有原本就空的对手方才补全，已有名字的逐笔保持原样，避免解析口径改动误伤收款方
+            String name = cp.isEmpty() ? resolveCounterparty(r, personClean) : cp;
+            if (name == null || name.trim().isEmpty()
+                    || TransactionCategoryAnalyzer.isMissingName(name)) {
+                s.blank = s.blank.add(amount);
+                s.blankCount++;
+            } else if (personClean.equals(cleanName(name))) {
                 s.selfUnpaired = s.selfUnpaired.add(amount);
-            } else if (insOut.contains(r)) {
-                // 保险、理财先于空名判定：空对手方不应把保费/申购算成「付给外人」
-                s.insurance = s.insurance.add(amount);
-                s.insuranceCount++;
-            } else if (wealthOut.contains(r)) {
-                s.wealth = s.wealth.add(amount);
-                s.wealthCount++;
             } else {
-                // 只有原本就空的对手方才补全，已有名字的逐笔保持原样，避免解析口径改动误伤收款方
-                String name = cp.isEmpty() ? resolveCounterparty(r, personClean) : cp;
-                if (name == null || name.trim().isEmpty()
-                        || TransactionCategoryAnalyzer.isMissingName(name)) {
-                    s.blank = s.blank.add(amount);
-                    s.blankCount++;
-                } else if (personClean.equals(cleanName(name))) {
-                    s.selfUnpaired = s.selfUnpaired.add(amount);
-                } else {
-                    s.receiver = s.receiver.add(amount);
-                    s.receiverCount++;
-                }
+                s.receiver = s.receiver.add(amount);
+                s.receiverCount++;
             }
         }
-        return s;
     }
 
     /**

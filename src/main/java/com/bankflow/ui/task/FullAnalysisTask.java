@@ -446,7 +446,8 @@ public class FullAnalysisTask {
                         person,
                         personTargetRecords.get(person),
                         personAllRecords.get(person),
-                        10, 10);
+                        10, 10,
+                        ownTransfers);
 
                 // 收支缺口每人一份随人员缓存，切换主体时随 loadPersonAnalysis 还原
                 com.bankflow.analysis.IncomeGapAnalyzer.Result personGap = resultStore.getIncomeGapResult();

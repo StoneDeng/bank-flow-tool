@@ -39,7 +39,7 @@ public final class AppConfig {
     public static final String CASH_KEYWORD_MATCH_MODE = "cash.keyword.match.mode";
     public static final String CASH_KEYWORD_MATCH_MODE_DEFAULT = "CONTAINS";
 
-    // ==================== 壳指数评分（企业画像·经营特征） ====================
+    // ==================== 壳指数评分（企业综合概览） ====================
     // 100 分制，权重写死不开放配置：各项得分相加即总分，分档见末尾两个阈值
 
     /** 刚性支出（工资/社保/公积金/房租/水电/税费）一类未覆盖 +30；命中 1-2 类 +20；命中 3-4 类 +10 */

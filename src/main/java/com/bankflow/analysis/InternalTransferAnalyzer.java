@@ -291,6 +291,23 @@ public final class InternalTransferAnalyzer {
         return result;
     }
 
+    /**
+     * 复用已完成的规则①配对，只按另一套工资排除集合重算规则②（理财/保险）。
+     * 用于分类阶段（不排除工资对手方）与收支缺口（排除工资对手方）共用一次配对结果，
+     * 避免每人重复执行 matchPairs；两端口径与原两次独立 analyze 完全一致。
+     */
+    public static Result withSalaryExclusion(Result pairedBase, String subject,
+                                             List<TransactionRecord> records,
+                                             Set<String> salaryCounterparties) {
+        if (pairedBase == null) return analyze(subject, records, salaryCounterparties);
+        Result result = new Result(subject);
+        result.pairs.addAll(pairedBase.pairs);
+        result.internalInflows.addAll(pairedBase.internalInflows);
+        result.internalOutflows.addAll(pairedBase.internalOutflows);
+        classifyWealth(records, result, salaryCounterparties);
+        return result;
+    }
+
     /** 只做规则①配对：账户画像等只需要对划集合的调用方使用，不再重复判定理财/保险 */
     public static Result analyzePairs(String subject, List<TransactionRecord> records) {
         Result result = new Result(subject);

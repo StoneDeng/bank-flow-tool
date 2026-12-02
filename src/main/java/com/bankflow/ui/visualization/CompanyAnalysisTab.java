@@ -12,13 +12,12 @@ import java.util.List;
 
 /**
  * 企业画像分析页签（企业主体时替换「人物画像分析」整组）。
- * 子页签：经营特征 / 资金爆发 / 地址聚集 / 高管股东 / 时间碰撞。
+ * 子页签：资金爆发 / 地址聚集 / 高管股东 / 时间碰撞。
  * 「高管股东」合并原「关联自然人」「股东企业」，并补充与企业资金往来情况与人事档案两列。
  */
 public class CompanyAnalysisTab extends JPanel {
 
     private final JTabbedPane subTabbedPane;
-    private final CompanyOperationPanel operationPanel;
     private final FundBurstPanel fundBurstPanel;
     private final AddressCollisionTab addressCollisionTab;
     private final RelatedPartyPanel relatedPartyPanel;
@@ -31,9 +30,6 @@ public class CompanyAnalysisTab extends JPanel {
         subTabbedPane = new JTabbedPane(JTabbedPane.TOP, JTabbedPane.SCROLL_TAB_LAYOUT);
         subTabbedPane.setFont(UIConstants.LABEL_FONT);
         com.bankflow.ui.theme.UnderlineTabbedPaneUI.applySub(subTabbedPane);
-
-        operationPanel = new CompanyOperationPanel();
-        subTabbedPane.addTab("经营特征", operationPanel);
 
         // 资金爆发期：上方按大额进账事件聚段，下方对选中事件下钻上下游资金链路
         fundBurstPanel = new FundBurstPanel();
@@ -57,19 +53,16 @@ public class CompanyAnalysisTab extends JPanel {
     }
 
     public void setSubject(String subjectName) {
-        operationPanel.setSubject(subjectName);
         fundBurstPanel.setSubject(subjectName);
         timeCollisionPanel.setSubject(subjectName);
     }
 
     /** 当前主体的企业登记信息（壳指数用），须在 setTransactions 前推送 */
     public void setRegistration(com.bankflow.model.CompanyRegistration registration) {
-        operationPanel.setRegistration(registration);
         timeCollisionPanel.setRegistration(registration);
     }
 
     public void setTransactions(List<TransactionRecord> transactions) {
-        operationPanel.setTransactions(transactions);
         fundBurstPanel.setTransactions(transactions);
         relatedPartyPanel.setTransactions(transactions);
         timeCollisionPanel.setTransactions(transactions);
@@ -106,11 +99,6 @@ public class CompanyAnalysisTab extends JPanel {
         fundBurstPanel.setLocateCallback(callback);
     }
 
-    /** 刚性支出方块双击 → 按关键词穿透汇总流水 */
-    public void setRigidPenetrateCallback(java.util.function.BiConsumer<String, String> callback) {
-        operationPanel.setRigidPenetrateCallback(callback);
-    }
-
     /**
      * 推送资金链路计算所需的全局流水（跨主体追踪）与当前企业主体。
      */
@@ -119,7 +107,6 @@ public class CompanyAnalysisTab extends JPanel {
     }
 
     public void clearAll() {
-        operationPanel.clearAll();
         fundBurstPanel.clearAll();
         addressCollisionTab.clearAll();
         relatedPartyPanel.clearAll();

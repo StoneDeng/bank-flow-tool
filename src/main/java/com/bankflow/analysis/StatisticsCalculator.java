@@ -30,6 +30,8 @@ public class StatisticsCalculator {
 
     private final AnalysisResultStore resultStore;
     private final AnalysisService analysisEngine;
+    /** 分类阶段已算好的本人内部划转结果；非空时收支缺口直接复用，不再重算 */
+    private InternalTransferAnalyzer.Result precomputedOwnTransfers;
 
     public StatisticsCalculator(AnalysisResultStore resultStore, AnalysisService analysisEngine) {
         this.resultStore = resultStore;
@@ -44,13 +46,20 @@ public class StatisticsCalculator {
         try {
             com.bankflow.util.FamilyFlowClassifier.Result classified =
                     com.bankflow.util.FamilyFlowClassifier.classify(personAll);
+            // 分类阶段只算了"不排除工资对手方"的配对结果；收支缺口还要按其工资集合重算规则②，
+            // 复用同一份规则①配对，避免完整 analyze 再跑一遍
+            InternalTransferAnalyzer.Result gapTransfers = precomputedOwnTransfers != null
+                    ? InternalTransferAnalyzer.withSalaryExclusion(
+                            precomputedOwnTransfers, targetPerson, personAll, classified.salaryCpFlows.keySet())
+                    : null;
             IncomeGapAnalyzer.Result gap = IncomeGapAnalyzer.analyze(
                     targetPerson, personAll,
                     classified.salaryCpFlows, classified.investCpFlows,
                     resultStore.getTaxIncomeRecords(),
                     resultStore.getPropertyRecords(),
                     resultStore.getVehicleRecords(),
-                    resultStore.getCategorySummary());
+                    resultStore.getCategorySummary(),
+                    gapTransfers);
             resultStore.setIncomeGapResult(gap);
         } catch (Exception e) {
             log.warn("收支缺口计算失败，收入相关关注点按无法判断处理：" + e.getMessage());
@@ -79,6 +88,19 @@ public class StatisticsCalculator {
                                                 List<TransactionRecord> targetRelated,
                                                 List<TransactionRecord> personAll,
                                                 int incomeTopN, int expenseTopN) {
+        calculateFromPreFilteredRecords(targetPerson, targetRelated, personAll,
+                incomeTopN, expenseTopN, null);
+    }
+
+    /**
+     * @param ownTransfers 分类阶段已算好的本人内部划转结果；传入后收支缺口不再重算
+     */
+    public void calculateFromPreFilteredRecords(String targetPerson,
+                                                List<TransactionRecord> targetRelated,
+                                                List<TransactionRecord> personAll,
+                                                int incomeTopN, int expenseTopN,
+                                                InternalTransferAnalyzer.Result ownTransfers) {
+        this.precomputedOwnTransfers = ownTransfers;
         if (targetRelated == null || targetRelated.isEmpty() || personAll == null) {
             return;
         }

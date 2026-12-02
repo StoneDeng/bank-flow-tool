@@ -53,6 +53,8 @@ public class ExcelReaderImpl {
     private boolean parallelMode = true;
     private ExecutorService executorService;
     private int parallelWorkerCount;
+    /** 全局在途任务许可：多个批次/目录并发调用 readFilesInParallel 时共享同一个池，必须统一限流 */
+    private final Semaphore submissionPermits;
     
     private final CellValueExtractor cellExtractor;
     private final DateTimeParser dateTimeParser;
@@ -64,10 +66,14 @@ public class ExcelReaderImpl {
         this.dateTimeParser = new DateTimeParser(logger.asConsumer());
         this.headerResolver = new HeaderResolver(cellExtractor, logger.asConsumer());
         this.parallelWorkerCount = Math.min(Runtime.getRuntime().availableProcessors(), 4);
+        int queueCapacity = parallelWorkerCount * 2;
         this.executorService = new ThreadPoolExecutor(
                 parallelWorkerCount, parallelWorkerCount, 0L, TimeUnit.MILLISECONDS,
-                new ArrayBlockingQueue<>(parallelWorkerCount * 2)
+                new ArrayBlockingQueue<>(queueCapacity),
+                // 兜底：极端并发下由调用线程执行，避免直接抛 RejectedExecutionException
+                new ThreadPoolExecutor.CallerRunsPolicy()
         );
+        this.submissionPermits = new Semaphore(parallelWorkerCount + queueCapacity);
         logger.info("初始化完成，配置表头：" + (configTargetHeaders == null ? "无" : configTargetHeaders));
         logger.info("并行处理模式：" + (parallelMode ? "开启" : "关闭") + "，线程数：" + parallelWorkerCount);
     }
@@ -475,18 +481,36 @@ public class ExcelReaderImpl {
 
         while (nextMerge < excelFiles.size()) {
             while (nextSubmit < excelFiles.size() && nextSubmit - nextMerge < maxInFlight) {
+                // 多个批次会并发进入本方法并共享同一个线程池：先拿全局在途许可，再提交。
+                // 许可数 = 工作线程 + 队列容量，保证不会把队列压满；极端情况下 CallerRunsPolicy 再兜底。
+                try {
+                    submissionPermits.acquire();
+                } catch (InterruptedException e) {
+                    Thread.currentThread().interrupt();
+                    logger.error(operation + "提交任务被中断：" + e.getMessage());
+                    break;
+                }
                 final int index = nextSubmit++;
-                completionService.submit(() -> {
-                    List<List<String>> data;
-                    try {
-                        data = reader.read(index);
-                    } catch (Exception e) {
-                        logger.error(operation + "文件失败：" + excelFiles.get(index).getName()
-                                + "，错误：" + e.getMessage());
-                        data = new ArrayList<>();
-                    }
-                    return new IndexedFileResult(index, data);
-                });
+                try {
+                    completionService.submit(() -> {
+                        try {
+                            List<List<String>> data;
+                            try {
+                                data = reader.read(index);
+                            } catch (Exception e) {
+                                logger.error(operation + "文件失败：" + excelFiles.get(index).getName()
+                                        + "，错误：" + e.getMessage());
+                                data = new ArrayList<>();
+                            }
+                            return new IndexedFileResult(index, data);
+                        } finally {
+                            submissionPermits.release();
+                        }
+                    });
+                } catch (RuntimeException e) {
+                    submissionPermits.release();
+                    throw e;
+                }
             }
 
             try {

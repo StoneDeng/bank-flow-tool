@@ -41,7 +41,7 @@ public final class ShellIndexCalculator {
     /**
      * @param txs           当前主体本方流水
      * @param reg           企业登记信息，可为 null
-     * @param rigidHitCount 刚性支出命中类数（0-6，口径见 CompanyOperationPanel）
+     * @param rigidHitCount 刚性支出命中类数（0-6，口径见 CompanyOperationMetrics）
      */
     public static Result calculate(List<TransactionRecord> txs, CompanyRegistration reg, int rigidHitCount) {
         Result r = new Result();

@@ -121,6 +121,28 @@ public class AnnotationService {
         return Collections.unmodifiableMap(annotations);
     }
 
+    /** 构建标注缓存时用的稳定快照，避免后台线程迭代时被标注改动并发修改 */
+    public static synchronized Map<String, AnnotationRecord> snapshotMap() {
+        return new LinkedHashMap<>(annotations);
+    }
+
+    /**
+     * 行索引键：名称|本方账号|交易对方账号（跳过金额/时间两个需要解析归一的字段）。
+     * 与 fingerprint 的这些片段完全同源，用作候选行定位，命中后再算完整指纹校验。
+     */
+    public static String candidateKeyWithIndices(List<String> row, int[] idx) {
+        if (row == null || idx == null || idx.length < 5) return null;
+        return safeGet(row, idx[0]) + "|" + safeGet(row, idx[1]) + "|" + safeGet(row, idx[4]);
+    }
+
+    /** 从完整指纹反推候选键；指纹格式不是 5 段时返回 null，由调用方回退全量扫描 */
+    public static String candidateKeyFromFingerprint(String fingerprint) {
+        if (fingerprint == null) return null;
+        String[] parts = fingerprint.split("\\|", -1);
+        if (parts.length != 5) return null;
+        return parts[0] + "|" + parts[1] + "|" + parts[4];
+    }
+
     /** 设置标注状态；status 为 null 时连同批注一起清除 */
     public static synchronized void setStatus(String fingerprint, String status) {
         if (fingerprint == null) {

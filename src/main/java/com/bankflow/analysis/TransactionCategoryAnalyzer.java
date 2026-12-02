@@ -21,6 +21,7 @@ import java.util.Locale;
 import java.util.Map;
 import java.util.Set;
 import java.util.TreeMap;
+import java.util.regex.Pattern;
 
 /**
  * 交易类型统计：把 32 个子类映射到 6 个大类，并判定对手方性质。
@@ -55,6 +56,10 @@ import java.util.TreeMap;
  * </ul>
  */
 public class TransactionCategoryAnalyzer {
+
+    /** nameKey 是逐笔热路径：Pattern 只编译一次，避免每笔 replaceAll 重新编译 */
+    private static final Pattern NAME_KEY_PATTERN = Pattern.compile("[\\s\\u3000\\u200B]");
+    private static final Pattern MISSING_NAME_STRIP_PATTERN = Pattern.compile("[\\s*＊]+");
 
     public static final String MAJOR_INCOME = "收入类";
     /** 理财类：证券基金、家庭保险、信托理财（申赎/保费，净额通常只是资产搬家） */
@@ -466,6 +471,8 @@ public class TransactionCategoryAnalyzer {
         public BigDecimal amount = BigDecimal.ZERO;
         /** 关联对手方（与关系汇总同一套解析规则） */
         public String counterparty;
+        /** 归一后的对手方键，回填对手方集合时直接复用，避免再跑一遍 nameKey */
+        public String partyKey;
         /** 原始流水，双击明细行时用于在汇总流水中定位 */
         public TransactionRecord record;
     }
@@ -817,13 +824,14 @@ public class TransactionCategoryAnalyzer {
             String sub = family ? SUB_FAMILY : subTypeOf(name, relType, net);
             String major = majorOf(sub);
             if (!name.isEmpty()) {
+                String key = nameKey(name);
                 typeByName.put(name, relType);
-                typeByKey.put(nameKey(name), relType);
+                typeByKey.put(key, relType);
                 netByName.put(name, net);
-                netByKey.put(nameKey(name), net);
+                netByKey.put(key, net);
                 BigDecimal exp = rel.getExpenseAmount() != null ? rel.getExpenseAmount() : BigDecimal.ZERO;
                 expenseByName.put(name, exp);
-                expenseByKey.put(nameKey(name), exp);
+                expenseByKey.put(key, exp);
             }
 
             String nature = natureOfSub(name, sub);
@@ -912,7 +920,7 @@ public class TransactionCategoryAnalyzer {
         Map<String, String> natureByName = new HashMap<>();
         for (PeriodRecord r : all.records) {
             // 姓名归一后再去重：界面明细行也按同一归一规则匹配，行数才能与这里的计数一致
-            String party = nameKey(r.counterparty);
+            String party = r.partyKey != null ? r.partyKey : nameKey(r.counterparty);
             partiesBySub.computeIfAbsent(r.sub, k -> new HashSet<>()).add(party);
             partiesByMajor.computeIfAbsent(r.major, k -> new HashSet<>()).add(party);
             natureByName.putIfAbsent(party, natureOfSub(r.sub));
@@ -1027,6 +1035,7 @@ public class TransactionCategoryAnalyzer {
                 }
                 continue;
             }
+            String partyKey = nameKey(name);
             String sub;
             if (name == null || name.isEmpty()) {
                 // 占位符（"-"、"\\N" 等）归一后也是空串，必须与空对手方走同一条路径，
@@ -1056,15 +1065,16 @@ public class TransactionCategoryAnalyzer {
                 if (sub == null) sub = SUB_MISSING_PARTY;
             } else {
                 String relType = typeByName.get(name);
-                if (relType == null) relType = typeByKey.get(nameKey(name));
+                if (relType == null) relType = typeByKey.get(partyKey);
                 BigDecimal cpNet = netByName.get(name);
-                if (cpNet == null) cpNet = netByKey.get(nameKey(name));
+                if (cpNet == null) cpNet = netByKey.get(partyKey);
                 BigDecimal cpOut = expenseByName.get(name);
-                if (cpOut == null) cpOut = expenseByKey.get(nameKey(name));
+                if (cpOut == null) cpOut = expenseByKey.get(partyKey);
                 // 房产和车位、机动车按对手方累计转出定档；机构分流仍看对手方整体净额
                 // 外汇兑换在名字判定之前拦一道：文本口径为主，还要求对手方是银行或本人账户，
                 // 单看币种不算，保证外币账户的工资/消费/理财不受影响
-                if (isForeignExchangeRecord(r, name, targetPerson)) {
+                String loanText = loanTextOf(r);
+                if (isForeignExchangeRecord(r, name, targetPerson, loanText)) {
                     sub = SUB_FX;
                 } else if (familyNames != null && familyNames.contains(name)) {
                     sub = SUB_FAMILY;
@@ -1078,7 +1088,7 @@ public class TransactionCategoryAnalyzer {
                             InternalTransferAnalyzer.isInsuranceCounterparty(r),
                             isCreditCardRepayRecord(r),
                             isCashRecord(r),
-                            loanTextOf(r));
+                            loanText);
                 }
             }
             String major = majorOf(sub);
@@ -1086,13 +1096,23 @@ public class TransactionCategoryAnalyzer {
             int year = r.time.getYear();
             int month = r.time.getMonthValue();
             // 对手方金额汇总：与子类累计同一批记录，空对手方归「对手方缺失」桶
-            accumulateParty(summary, year, name, sub, income, amount);
-            PeriodStat yearStat = years.computeIfAbsent(year, k -> new PeriodStat(k, 0));
-            PeriodStat monthStat = months.computeIfAbsent(String.format("%d-%02d", year, month),
-                    k -> new PeriodStat(year, month));
-            accumulatePeriod(yearStat, major, sub, income, amount);
-            accumulatePeriod(monthStat, major, sub, income, amount);
-            accumulatePeriod(summary.allPeriod, major, sub, income, amount);
+            accumulateParty(summary, year, name, partyKey, sub, income, amount);
+            PeriodStat yearStat = years.get(year);
+            if (yearStat == null) {
+                yearStat = new PeriodStat(year, 0);
+                years.put(year, yearStat);
+            }
+            String monthKey = formatMonthKey(year, month);
+            PeriodStat monthStat = months.get(monthKey);
+            if (monthStat == null) {
+                monthStat = new PeriodStat(year, month);
+                months.put(monthKey, monthStat);
+            }
+            int ledgerBucket = GapBucketMapping.isLivingConsumption(sub) ? 1
+                    : (SUB_FINANCE.equals(sub) ? 2 : (SUB_INSURANCE.equals(sub) ? 3 : 0));
+            accumulatePeriod(yearStat, major, sub, income, amount, ledgerBucket);
+            accumulatePeriod(monthStat, major, sub, income, amount, ledgerBucket);
+            accumulatePeriod(summary.allPeriod, major, sub, income, amount, ledgerBucket);
 
             PeriodRecord record = new PeriodRecord();
             record.year = year;
@@ -1102,6 +1122,7 @@ public class TransactionCategoryAnalyzer {
             record.income = income;
             record.amount = amount;
             record.counterparty = name != null ? name : "";
+            record.partyKey = partyKey;
             record.record = r;
             yearStat.records.add(record);
             monthStat.records.add(record);
@@ -1114,13 +1135,23 @@ public class TransactionCategoryAnalyzer {
     }
 
     /** 对手方按姓名累加转入/转出/笔数，同时累计全期与年度两个层级（不存月度） */
-    private static void accumulateParty(Summary summary, int year, String name, String sub,
+    private static void accumulateParty(Summary summary, int year, String name, String key, String sub,
                                         boolean income, BigDecimal amount) {
-        String key = nameKey(name);
-        PartyStat all = summary.partyStats.computeIfAbsent(key, k -> newParty(k, name));
-        PartyStat yearly = summary.yearPartyStats
-                .computeIfAbsent(year, k -> new LinkedHashMap<>())
-                .computeIfAbsent(key, k -> newParty(k, name));
+        PartyStat all = summary.partyStats.get(key);
+        if (all == null) {
+            all = newParty(key, name);
+            summary.partyStats.put(key, all);
+        }
+        Map<String, PartyStat> yearMap = summary.yearPartyStats.get(year);
+        if (yearMap == null) {
+            yearMap = new LinkedHashMap<>();
+            summary.yearPartyStats.put(year, yearMap);
+        }
+        PartyStat yearly = yearMap.get(key);
+        if (yearly == null) {
+            yearly = newParty(key, name);
+            yearMap.put(key, yearly);
+        }
         addPartyRecord(all, sub, income, amount);
         addPartyRecord(yearly, sub, income, amount);
     }
@@ -1133,7 +1164,11 @@ public class TransactionCategoryAnalyzer {
     }
 
     private static void addPartyRecord(PartyStat party, String sub, boolean income, BigDecimal amount) {
-        CellStat cell = party.subCells.computeIfAbsent(sub, k -> new CellStat());
+        CellStat cell = party.subCells.get(sub);
+        if (cell == null) {
+            cell = new CellStat();
+            party.subCells.put(sub, cell);
+        }
         if (income) {
             party.income = party.income.add(amount);
             party.incomeCount++;
@@ -1190,9 +1225,17 @@ public class TransactionCategoryAnalyzer {
     }
 
     private static void accumulatePeriod(PeriodStat stat, String major, String sub,
-                                         boolean income, BigDecimal amount) {
-        CellStat majorCell = stat.majorCells.computeIfAbsent(major, k -> new CellStat());
-        CellStat subCell = stat.subCells.computeIfAbsent(sub, k -> new CellStat());
+                                         boolean income, BigDecimal amount, int ledgerBucket) {
+        CellStat majorCell = stat.majorCells.get(major);
+        if (majorCell == null) {
+            majorCell = new CellStat();
+            stat.majorCells.put(major, majorCell);
+        }
+        CellStat subCell = stat.subCells.get(sub);
+        if (subCell == null) {
+            subCell = new CellStat();
+            stat.subCells.put(sub, subCell);
+        }
         if (income) {
             majorCell.income = majorCell.income.add(amount);
             subCell.income = subCell.income.add(amount);
@@ -1208,15 +1251,15 @@ public class TransactionCategoryAnalyzer {
         subCell.count++;
 
         // 台账口径字段：只把生活消费子类转出计入 consumeExpense，房产和车位/机动车属资产购置，单列排除
-        if (GapBucketMapping.isLivingConsumption(sub)) {
+        if (ledgerBucket == 1) {
             // 生活消费只取转出；退款等转入不冲减消费
             if (income) return;
             stat.consumeExpense = stat.consumeExpense.add(amount);
             stat.consumeBySub.merge(sub, amount, BigDecimal::add);
-        } else if (SUB_FINANCE.equals(sub)) {
+        } else if (ledgerBucket == 2) {
             if (income) stat.financeIncome = stat.financeIncome.add(amount);
             else stat.financeExpense = stat.financeExpense.add(amount);
-        } else if (SUB_INSURANCE.equals(sub)) {
+        } else if (ledgerBucket == 3) {
             // 保险与理财同一条链路：期间转入/转出由逐笔分类直接累加，不另算一套
             if (income) stat.insuranceIncome = stat.insuranceIncome.add(amount);
             else stat.insuranceExpense = stat.insuranceExpense.add(amount);
@@ -1225,7 +1268,12 @@ public class TransactionCategoryAnalyzer {
 
     /** 姓名比对键：与界面一致，去掉普通空格、全角空格与零宽字符 */
     private static String nameKey(String name) {
-        return name == null ? "" : name.replaceAll("[\\s\\u3000\\u200B]", "");
+        return name == null ? "" : NAME_KEY_PATTERN.matcher(name).replaceAll("");
+    }
+
+    /** 月度键：与 String.format("%d-%02d", year, month) 等价的快速实现 */
+    private static String formatMonthKey(int year, int month) {
+        return month < 10 ? year + "-0" + month : year + "-" + month;
     }
 
     /** 子类 → 大类；未知类型归「待核实」，保证新增子类不会掉出六张卡 */
@@ -1610,7 +1658,7 @@ public class TransactionCategoryAnalyzer {
         String n = TextNormalizer.normalize(name);
         if (MISSING_NAMES.contains(n)) return true;
         // 只剩 * 或空白，视为缺失
-        String stripped = n.replaceAll("[\\s*＊]+", "");
+        String stripped = MISSING_NAME_STRIP_PATTERN.matcher(n).replaceAll("");
         return stripped.isEmpty();
     }
 
@@ -1695,9 +1743,13 @@ public class TransactionCategoryAnalyzer {
      * 「零售汇款」这类恰好含「售汇」二字的普通汇款由排除词挡掉。
      */
     private static boolean hasForeignExchangeText(TransactionRecord r) {
-        String text = loanTextOf(r);
-        if (containsAny(text, FX_EXCLUDE_WORDS)) return false;
-        return containsAny(text, FX_WORDS);
+        return hasForeignExchangeText(loanTextOf(r));
+    }
+
+    /** loanTextOf 已归一，这里不再重复 normalize */
+    private static boolean hasForeignExchangeText(String normalizedLoanText) {
+        if (containsAnyNormalized(normalizedLoanText, FX_EXCLUDE_WORDS)) return false;
+        return containsAnyNormalized(normalizedLoanText, FX_WORDS);
     }
 
     /** 开户行/反馈单位是否银行机构（兼容「XX银行股份有限公司」「XX农商行」「XX信用社」等写法） */
@@ -1715,9 +1767,10 @@ public class TransactionCategoryAnalyzer {
      * 币种不是人民币只作辅助线索，绝不单凭币种判定：外币账户的工资、消费、理财
      * 一律走各自原有的子类，不会被收进「外汇兑换」。
      */
-    private static boolean isForeignExchangeRecord(TransactionRecord r, String name, String targetPerson) {
+    private static boolean isForeignExchangeRecord(TransactionRecord r, String name, String targetPerson,
+                                                   String loanText) {
         if (r == null || name == null || name.trim().isEmpty()) return false;
-        if (!hasForeignExchangeText(r)) return false;
+        if (!hasForeignExchangeText(loanText)) return false;
         String n = name.trim();
         if (isBankInstitution(n)) return true;
         return targetPerson != null && !targetPerson.trim().isEmpty()
@@ -1846,9 +1899,13 @@ public class TransactionCategoryAnalyzer {
     }
 
     private static boolean containsAny(String s, String[] words) {
-        String value = TextNormalizer.normalize(s);
-        if (value.isEmpty()) return false;
-        String compact = TextNormalizer.compact(value);
+        return containsAnyNormalized(TextNormalizer.normalize(s), words);
+    }
+
+    /** 入参已归一（如 loanTextOf 的返回值），不再重复 normalize/compact */
+    private static boolean containsAnyNormalized(String value, String[] words) {
+        if (value == null || value.isEmpty()) return false;
+        String compact = value.replace(" ", "");
         for (String w : words) {
             if (w != null && (value.contains(w) || compact.contains(w))) return true;
         }

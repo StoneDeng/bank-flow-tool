@@ -8,6 +8,7 @@ import com.bankflow.model.CompanyRegistration;
 import com.bankflow.model.CounterpartyRelation;
 import com.bankflow.model.PersonInfo;
 import com.bankflow.model.RelationshipInfo;
+import com.bankflow.model.TransactionRecord;
 import com.bankflow.risk.concern.ConcernItem;
 import com.bankflow.risk.concern.ConcernLevel;
 import com.bankflow.risk.concern.ConcernResult;
@@ -34,6 +35,7 @@ import java.io.ByteArrayInputStream;
 import java.math.BigDecimal;
 import java.math.RoundingMode;
 import java.text.DecimalFormat;
+import java.time.LocalDate;
 import java.util.*;
 import java.util.List;
 import java.util.concurrent.ConcurrentHashMap;
@@ -71,6 +73,8 @@ public class OverviewTab extends JPanel {
             TransactionCategoryAnalyzer.SUB_MISSING_PARTY,
             TransactionCategoryAnalyzer.SUB_UNKNOWN
     };
+    /** 企业概览金额统一万元两位小数 */
+    private static final DecimalFormat WAN_FMT = new DecimalFormat("#,##0.00");
 
     // 风险关注
     private JLabel riskLevelLabel;
@@ -105,6 +109,18 @@ public class OverviewTab extends JPanel {
     private Map<String, CompanyRegistration> companyRegistrationMap = new LinkedHashMap<>(); // 企业登记信息（key=清洗后企业名）
     private List<RelationshipInfo> multiSourceRelationships;
     private Map<String, PersonInfo> allPersonsMap;
+
+    // 企业版综合概览：个人版保持原布局，仅企业主体切到三段式页面
+    private JPanel overviewHost;
+    private CardLayout overviewCards;
+    private JPanel enterprisePage;
+    private Boolean subjectOrganization;
+    private List<TransactionRecord> subjectTransactions = Collections.emptyList();
+    private CompanyOperationMetrics enterpriseMetrics;
+    private SwingWorker<CompanyOperationMetrics, Void> enterpriseMetricsWorker;
+    private int enterpriseMetricsGeneration;
+    /** 明细弹窗行 → 汇总流水穿透：由 VisualizationPanel 注入，按原始行号定位 */
+    private FlowPenetrationHandler flowPenetrationHandler;
 
     // 颜色方案已统一到 UIConstants
 
@@ -169,7 +185,34 @@ public class OverviewTab extends JPanel {
         pageScroll.setVerticalScrollBarPolicy(JScrollPane.VERTICAL_SCROLLBAR_AS_NEEDED);
         pageScroll.getVerticalScrollBar().setUnitIncrement(16);
 
-        add(pageScroll, BorderLayout.CENTER);
+        // 企业版高度分配：第一排复用个人版 KPI 高度，第二排企业身份卡吸收剩余高度，
+        // 第三排四张经营指标卡按内容取高；总高不足时整页滚动，不压缩身份卡文字。
+        enterprisePage = new JPanel(new GridBagLayout()) {
+            @Override
+            public Dimension getPreferredSize() {
+                Dimension size = super.getPreferredSize();
+                if (getParent() instanceof JViewport) {
+                    size.width = getParent().getWidth();
+                    size.height = Math.max(size.height, getParent().getHeight());
+                }
+                return size;
+            }
+        };
+        enterprisePage.setBackground(UIConstants.PAGE_BG);
+        JScrollPane enterpriseScroll = new JScrollPane(enterprisePage);
+        enterpriseScroll.setBorder(null);
+        enterpriseScroll.setOpaque(false);
+        enterpriseScroll.getViewport().setOpaque(false);
+        enterpriseScroll.setHorizontalScrollBarPolicy(JScrollPane.HORIZONTAL_SCROLLBAR_NEVER);
+        enterpriseScroll.setVerticalScrollBarPolicy(JScrollPane.VERTICAL_SCROLLBAR_AS_NEEDED);
+        enterpriseScroll.getVerticalScrollBar().setUnitIncrement(16);
+
+        overviewCards = new CardLayout();
+        overviewHost = new JPanel(overviewCards);
+        overviewHost.setBackground(UIConstants.PAGE_BG);
+        overviewHost.add(pageScroll, "personal");
+        overviewHost.add(enterpriseScroll, "enterprise");
+        add(overviewHost, BorderLayout.CENTER);
     }
 
     /**
@@ -373,6 +416,16 @@ public class OverviewTab extends JPanel {
 
     public void setEvidenceHandler(EvidenceHandler handler) {
         this.evidenceHandler = handler;
+    }
+
+    /** 企业概览明细弹窗的行穿透：subject=当前主体，counterparty 可空，sourceRows=原始明细行号 */
+    public interface FlowPenetrationHandler {
+        void open(String subject, String counterparty, java.util.Collection<Integer> sourceRows);
+    }
+
+    /** 企业概览明细弹窗行穿透入口 */
+    public void setFlowPenetrationHandler(FlowPenetrationHandler handler) {
+        this.flowPenetrationHandler = handler;
     }
 
     private JPanel createFlowCard(String title, boolean isIncome) {
@@ -628,14 +681,43 @@ public class OverviewTab extends JPanel {
     }
 
     public void setTargetPerson(String person) {
+        if (!Objects.equals(this.targetPerson, person)) {
+            invalidateEnterpriseMetrics();
+        }
         this.targetPerson = person;
+    }
+
+    /** 分析主体是否为企业（与左侧主体树/企业页签的判定保持一致） */
+    public void setSubjectOrganization(boolean organization) {
+        if (this.subjectOrganization == null || this.subjectOrganization != organization) {
+            this.subjectOrganization = organization;
+            invalidateEnterpriseMetrics();
+            updateTargetPersonInfo();
+        }
+    }
+
+    /** 静默换型：只落标记，不触发刷新（由随后的统一渲染负责） */
+    public void setSubjectOrganizationQuiet(boolean organization) {
+        if (this.subjectOrganization == null || this.subjectOrganization != organization) {
+            this.subjectOrganization = organization;
+            invalidateEnterpriseMetrics();
+        }
+    }
+
+    /** 当前主体的流水；企业概览的壳指数、刚性支出、对手方、留存率、等额进出都从这里算 */
+    public void setSubjectTransactions(List<TransactionRecord> transactions) {
+        List<TransactionRecord> next = transactions != null ? transactions : Collections.emptyList();
+        if (this.subjectTransactions == next) return;
+        this.subjectTransactions = next;
+        invalidateEnterpriseMetrics();
+        if (isCompanySubject()) updateTargetPersonInfo();
     }
 
 
     /** 企业登记信息（市场监管统一社会信用代码），企业主体的信息卡优先使用 */
     public void setCompanyRegistrations(Map<String, CompanyRegistration> map) {
         this.companyRegistrationMap = map != null ? map : new LinkedHashMap<>();
-        updateTargetPersonInfo();
+        if (isCompanySubject()) updateTargetPersonInfo();
     }
 
     public void clearOverview() {
@@ -650,6 +732,11 @@ public class OverviewTab extends JPanel {
         storedTotalIncome = BigDecimal.ZERO;
         storedTotalExpense = BigDecimal.ZERO;
         storedGap = null;
+        storedCategorySummary = null;
+        subjectOrganization = null;
+        subjectTransactions = Collections.emptyList();
+        invalidateEnterpriseMetrics();
+        showOverviewCard("personal");
 
         findingsPanel.removeAll();
         JLabel hint = new JLabel("暂无分析数据");
@@ -1664,6 +1751,7 @@ public class OverviewTab extends JPanel {
             summary = null;
         }
         this.storedCategorySummary = summary;
+        if (isCompanySubject()) refreshEnterpriseOverview();
     }
 
     /** 全期家庭保险转入：与交易类型统计、收支缺口页签同源，取分类落库子类；分类缺失时为空态 */
@@ -2098,6 +2186,13 @@ public class OverviewTab extends JPanel {
     }
 
     private void updateTargetPersonInfo() {
+        if (isCompanySubject()) {
+            showOverviewCard("enterprise");
+            refreshEnterpriseOverview();
+            return;
+        }
+        showOverviewCard("personal");
+
         targetPersonPanel.removeAll();
         if (targetPerson == null || targetPerson.isEmpty()) {
             JLabel hint = new JLabel("请在左侧选择分析主体");
@@ -2106,13 +2201,6 @@ public class OverviewTab extends JPanel {
             targetPersonPanel.add(hint);
             targetPersonPanel.revalidate();
             targetPersonPanel.repaint();
-            return;
-        }
-
-        // 企业主体：优先展示市场监管登记信息（统一社会信用代码定向查询）
-        CompanyRegistration reg = companyRegistrationMap.get(CompanyRegistration.cleanName(targetPerson));
-        if (reg != null) {
-            renderCompanyInfo(reg);
             return;
         }
 
@@ -2282,6 +2370,701 @@ public class OverviewTab extends JPanel {
      * 企业主体信息卡：市场监管登记信息（法定代表人/注册资本/成立日期/经营范围等）。
      * 与人员卡同一行式风格：bullet + 只读文本框；经营范围单独占整行。
      */
+    private boolean isCompanySubject() {
+        if (targetPerson == null || targetPerson.isEmpty()) return false;
+        if (subjectOrganization != null) return subjectOrganization;
+        return companyRegistrationMap.containsKey(CompanyRegistration.cleanName(targetPerson));
+    }
+
+    private void showOverviewCard(String card) {
+        if (overviewCards != null && overviewHost != null) {
+            overviewCards.show(overviewHost, card);
+        }
+    }
+
+    /**
+     * 企业概览：直接复用本页既有 createModernCard()/createCardHeader() 与字体颜色令牌，
+     * 不新建独立面板样式。第一排与个人版 KPI 同构，第二排身份卡吸收余量。
+     */
+    private void refreshEnterpriseOverview() {
+        if (enterprisePage == null || !isCompanySubject()) return;
+        CompanyRegistration reg = companyRegistrationMap.get(CompanyRegistration.cleanName(targetPerson));
+        enterprisePage.removeAll();
+
+        GridBagConstraints gbc = new GridBagConstraints();
+        gbc.gridx = 0;
+        gbc.weightx = 1;
+        gbc.fill = GridBagConstraints.HORIZONTAL;
+        gbc.insets = new Insets(0, 0, 10, 0);
+
+        // 第一排：按内容取高，与个人版三个 KPI 卡等高
+        gbc.gridy = 0;
+        gbc.weighty = 0;
+        enterprisePage.add(buildEnterpriseTopRow(enterpriseMetrics, storedCategorySummary), gbc);
+
+        // 第二排：企业身份卡吃掉剩余高度，地址/经营范围完整显示
+        gbc.gridy = 1;
+        gbc.weighty = 1;
+        gbc.fill = GridBagConstraints.BOTH;
+        enterprisePage.add(buildEnterpriseIdentityCard(reg), gbc);
+
+        // 第三排：四张经营指标卡保持按内容取高
+        gbc.gridy = 2;
+        gbc.weighty = 0;
+        gbc.fill = GridBagConstraints.HORIZONTAL;
+        gbc.insets = new Insets(0, 0, 0, 0);
+        enterprisePage.add(buildEnterpriseMetricRow(enterpriseMetrics), gbc);
+
+        enterprisePage.revalidate();
+        enterprisePage.repaint();
+        if (enterpriseMetrics == null && !subjectTransactions.isEmpty()
+                && (enterpriseMetricsWorker == null || enterpriseMetricsWorker.isDone())) {
+            scheduleEnterpriseMetrics();
+        }
+    }
+
+    private JPanel buildEnterpriseTopRow(CompanyOperationMetrics metrics,
+                                         TransactionCategoryAnalyzer.Summary summary) {
+        JPanel row = new JPanel(new GridLayout(1, 3, 10, 0));
+        row.setOpaque(false);
+        row.add(buildEnterpriseShellCard(metrics));
+        row.add(buildEnterpriseFlowCard("总流入", true, summary));
+        row.add(buildEnterpriseFlowCard("总流出", false, summary));
+        return row;
+    }
+
+    /**
+     * 壳指数卡：只保留标题与核心数值，结构与个人版风险卡一致
+     * （标题 bar + 一行主数值），高度与个人版第一排对齐。
+     */
+    private JPanel buildEnterpriseShellCard(CompanyOperationMetrics metrics) {
+        JPanel card = createModernCard();
+        card.setLayout(new BorderLayout(0, 4));
+        card.add(createCardHeaderWithEntry("壳指数",
+                createCardEntryLabel("查看明细 ›", this::showEnterpriseShellDetail)), BorderLayout.NORTH);
+
+        com.bankflow.analysis.ShellIndexCalculator.Result shell =
+                metrics != null ? metrics.shellResult : null;
+        String level = shell != null ? shell.getLevel() : "计算中";
+        Color levelColor = enterpriseShellColor(level);
+
+        // 与个人版风险卡主数值同字号字重（TITLE_FONT），仅按等级换颜色
+        JLabel value = new JLabel(shell != null ? shell.getScore() + " 分 · " + level : level);
+        value.setFont(TITLE_FONT);
+        value.setForeground(shell != null ? levelColor : UIConstants.TEXT_SECONDARY);
+        card.add(value, BorderLayout.CENTER);
+        return card;
+    }
+
+    /**
+     * 收支卡：只保留标题与金额，结构与个人版收支卡一致
+     * （主数值 VALUE_SM_FONT + 底部同字号占位），不再显示口径、笔数与净额小字。
+     */
+    private JPanel buildEnterpriseFlowCard(String title, boolean income,
+                                           TransactionCategoryAnalyzer.Summary summary) {
+        JPanel card = createModernCard();
+        card.setLayout(new BorderLayout(0, 4));
+        card.add(createCardHeader(title), BorderLayout.NORTH);
+
+        BigDecimal amount = summary != null
+                ? (income ? summary.totalIncome : summary.totalExpense) : null;
+        JLabel value = new JLabel(amount != null ? enterpriseWan(amount) + " 万元" : "—");
+        value.setFont(VALUE_SM_FONT);
+        value.setForeground(income ? UIConstants.SUCCESS_COLOR : UIConstants.DANGER_COLOR);
+        card.add(value, BorderLayout.CENTER);
+
+        // 与个人版收支卡底部小字同位置、同字号；留空占位，保证两张卡等高
+        JLabel foot = new JLabel(" ");
+        foot.setFont(CAPTION_FONT);
+        foot.setForeground(UIConstants.TEXT_SECONDARY);
+        card.add(foot, BorderLayout.SOUTH);
+        return card;
+    }
+
+    private JPanel buildEnterpriseIdentityCard(CompanyRegistration reg) {
+        JPanel card = createModernCard();
+        card.setLayout(new BorderLayout(0, 4));
+        card.add(createCardHeader("企业身份"), BorderLayout.NORTH);
+
+        // 与个人版「分析主体信息」一致：圆点 + 「标签：值」同一行，左右两列排布、中间留白。
+        // 用 GridBagLayout 而非 GridLayout：GridLayout 会把每行拉成最高行的统一高度，造成行间大片空白。
+        JPanel items = new JPanel(new GridBagLayout());
+        items.setOpaque(false);
+        GridBagConstraints gc = new GridBagConstraints();
+        addEnterpriseInfoItem(items, gc, 0, 0, "统一社会信用代码", reg != null ? reg.getCreditCode() : null);
+        addEnterpriseInfoItem(items, gc, 1, 0, "法定代表人", reg != null ? reg.getLegalRep() : null);
+        addEnterpriseInfoItem(items, gc, 0, 1, "注册资本", reg != null
+                ? enterpriseCapital(reg.getRegCapital(), reg.getCapitalCurrency()) : null);
+        addEnterpriseInfoItem(items, gc, 1, 1, "实收资本", reg != null
+                ? enterpriseMoneyWan(reg.getPaidInCapital()) : null);
+        addEnterpriseInfoItem(items, gc, 0, 2, "成立日期", reg != null ? reg.getEstablishDate() : null);
+        addEnterpriseInfoItem(items, gc, 1, 2, "经营期限", reg != null
+                ? buildPeriod(reg.getPeriodFrom(), reg.getPeriodTo()) : null);
+        addEnterpriseInfoItem(items, gc, 0, 3, "经营状态", reg != null ? reg.getStatus() : null);
+        addEnterpriseInfoItem(items, gc, 1, 3, "登记机关", reg != null ? reg.getRegAuthority() : null);
+        addEnterpriseInfoItem(items, gc, 0, 4, "机构地址", reg != null ? reg.getAddress() : null);
+
+        // 经营范围内容较长：独占最后一行整宽，圆点、标签、内容都从最左起同一行，长文本自然换行
+        gc.gridx = 0;
+        gc.gridy = 5;
+        gc.gridwidth = 2;
+        gc.weightx = 1;
+        gc.fill = GridBagConstraints.HORIZONTAL;
+        gc.anchor = GridBagConstraints.NORTHWEST;
+        gc.insets = new Insets(0, 0, 0, 0);
+        items.add(buildEnterpriseInfoRow("经营范围", reg != null ? reg.getBusinessScope() : null), gc);
+
+        // 标题占 NORTH；正文再包一层 NORTH，避免正文被拉伸，也避免两个 NORTH 互相覆盖
+        JPanel bodyHolder = new JPanel(new BorderLayout());
+        bodyHolder.setOpaque(false);
+        bodyHolder.add(items, BorderLayout.NORTH);
+        card.add(bodyHolder, BorderLayout.CENTER);
+        return card;
+    }
+
+    /** 企业身份两列中的一项：左右列等宽，列间留白 24px */
+    private void addEnterpriseInfoItem(JPanel items, GridBagConstraints gc,
+                                       int col, int row, String label, String value) {
+        gc.gridx = col;
+        gc.gridy = row;
+        gc.gridwidth = 1;
+        gc.weightx = 1;
+        gc.fill = GridBagConstraints.HORIZONTAL;
+        gc.anchor = GridBagConstraints.NORTHWEST;
+        gc.insets = new Insets(0, col == 0 ? 0 : 12, 8, col == 0 ? 12 : 0);
+        items.add(buildEnterpriseInfoRow(label, value), gc);
+    }
+
+    /**
+     * 企业身份单项：圆点 + 「标签：值」同行，长文本按列宽自然换行，不再另起一行。
+     * 字体颜色与个人版「分析主体信息」字段一致（LABEL_FONT / TEXT_PRIMARY）。
+     */
+    private JPanel buildEnterpriseInfoRow(String label, String value) {
+        JPanel row = new JPanel(new BorderLayout(6, 0));
+        row.setOpaque(false);
+        JLabel bullet = new JLabel("\u2022");
+        bullet.setFont(SMALL_BOLD_FONT);
+        bullet.setForeground(UIConstants.PRIMARY_COLOR);
+        bullet.setVerticalAlignment(SwingConstants.TOP);
+        row.add(bullet, BorderLayout.WEST);
+
+        String text = enterpriseClean(value);
+        if (text == null) {
+            JPanel line = new JPanel(new FlowLayout(FlowLayout.LEFT, 0, 0));
+            line.setOpaque(false);
+            JLabel name = new JLabel(label + "：");
+            name.setFont(LABEL_FONT);
+            name.setForeground(UIConstants.TEXT_PRIMARY);
+            line.add(name);
+            line.add(enterpriseEmpty());
+            row.add(line, BorderLayout.CENTER);
+            return row;
+        }
+        WrapTextArea area = new WrapTextArea(label + "：" + text, UIConstants.TEXT_PRIMARY);
+        area.setFont(LABEL_FONT);
+        // 列宽由 GridLayout 决定：布局完成后按实际宽度重算行数，长文本自然换行
+        area.addComponentListener(new ComponentAdapter() {
+            @Override
+            public void componentResized(ComponentEvent e) {
+                area.applyWidth(area.getWidth());
+            }
+        });
+        // 先按一个合法宽度量一次高度，避免首次布局前只剩单行高度
+        area.applyWidth(area.getWidth());
+        row.add(area, BorderLayout.CENTER);
+        return row;
+    }
+
+    private JLabel enterpriseEmpty() {
+        JLabel empty = new JLabel("— 空");
+        empty.setFont(SMALL_BOLD_FONT);
+        empty.setForeground(UIConstants.WARNING_COLOR);
+        empty.setOpaque(true);
+        empty.setBackground(UIConstants.RISK_MID_BG);
+        empty.setBorder(new EmptyBorder(1, 6, 1, 6));
+        empty.setHorizontalAlignment(SwingConstants.LEFT);
+        return empty;
+    }
+
+    private JPanel buildEnterpriseMetricRow(CompanyOperationMetrics metrics) {
+        JPanel row = new JPanel(new GridLayout(1, 4, 10, 0));
+        row.setOpaque(false);
+        row.add(buildEnterpriseRigidCard(metrics));
+        row.add(buildEnterpriseCounterpartyCard(metrics));
+        row.add(buildEnterpriseRetentionCard(metrics));
+        row.add(buildEnterpriseEqualCard(metrics));
+        return row;
+    }
+
+    private JPanel buildEnterpriseRigidCard(CompanyOperationMetrics metrics) {
+        JPanel card = createModernCard();
+        card.setLayout(new BorderLayout(0, 4));
+        card.add(createCardHeaderWithEntry("刚性支出覆盖",
+                createCardEntryLabel("查看明细 ›", this::showEnterpriseRigidDetail)), BorderLayout.NORTH);
+
+        int hits = metrics != null ? metrics.rigidHitCount : 0;
+        int missing = CompanyOperationMetrics.RIGID_CATEGORIES.length - hits;
+        Color color = missing == 0 ? UIConstants.RISK_LOW_FG
+                : missing <= 2 ? UIConstants.RISK_MID_FG : UIConstants.RISK_SEVERE_FG;
+
+        JLabel value = new JLabel(hits + " / " + CompanyOperationMetrics.RIGID_CATEGORIES.length);
+        value.setFont(VALUE_SM_FONT);
+        value.setForeground(color);
+        value.setHorizontalAlignment(SwingConstants.LEFT);
+
+        List<String> missingNames = new ArrayList<>();
+        for (int i = 0; i < CompanyOperationMetrics.RIGID_CATEGORIES.length; i++) {
+            if (metrics == null || metrics.rigidHits[i] <= 0) {
+                missingNames.add(CompanyOperationMetrics.RIGID_CATEGORIES[i][0]);
+            }
+        }
+        JLabel note = new JLabel(missingNames.isEmpty() ? "六类均有对应流水"
+                : "缺：" + String.join("、", missingNames));
+        note.setFont(CAPTION_FONT);
+        note.setForeground(missingNames.isEmpty() ? UIConstants.TEXT_SECONDARY : UIConstants.WARNING_COLOR);
+        note.setHorizontalAlignment(SwingConstants.LEFT);
+
+        // 分值 / 缺项说明铺满整行并左对齐，避免 BoxLayout 把内容居中
+        JPanel head = new JPanel(new GridBagLayout());
+        head.setOpaque(false);
+        GridBagConstraints hc = new GridBagConstraints();
+        hc.gridx = 0;
+        hc.gridy = 0;
+        hc.weightx = 1;
+        hc.fill = GridBagConstraints.HORIZONTAL;
+        hc.anchor = GridBagConstraints.WEST;
+        head.add(value, hc);
+        hc.gridy = 1;
+        hc.insets = new Insets(3, 0, 0, 0);
+        head.add(note, hc);
+
+        JPanel tiles = new JPanel(new GridLayout(2, 3, 4, 4));
+        tiles.setOpaque(false);
+        for (int i = 0; i < CompanyOperationMetrics.RIGID_CATEGORIES.length; i++) {
+            boolean hit = metrics != null && metrics.rigidHits[i] > 0;
+            JLabel tile = new JLabel(CompanyOperationMetrics.RIGID_CATEGORIES[i][0]);
+            tile.setFont(CAPTION_FONT);
+            tile.setOpaque(true);
+            tile.setBackground(hit ? UIConstants.SECTION_BG : UIConstants.MONEY_OUT_BG);
+            tile.setForeground(hit ? UIConstants.TEXT_PRIMARY : UIConstants.MONEY_OUT_FG);
+            tile.setBorder(BorderFactory.createCompoundBorder(
+                    BorderFactory.createLineBorder(hit ? UIConstants.BORDER_LIGHT : UIConstants.COLLISION_HIT_BORDER),
+                    new EmptyBorder(2, 6, 2, 6)));
+            tile.setHorizontalAlignment(SwingConstants.LEFT);
+            tiles.add(tile);
+        }
+        // 小格占满卡宽、顶部对齐，不再被纵向拉伸
+        JPanel tilesHolder = new JPanel(new BorderLayout());
+        tilesHolder.setOpaque(false);
+        tilesHolder.add(tiles, BorderLayout.NORTH);
+
+        JPanel body = new JPanel(new BorderLayout(0, 6));
+        body.setOpaque(false);
+        body.add(head, BorderLayout.NORTH);
+        body.add(tilesHolder, BorderLayout.CENTER);
+        card.add(body, BorderLayout.CENTER);
+        return card;
+    }
+
+    private JPanel buildEnterpriseCounterpartyCard(CompanyOperationMetrics metrics) {
+        JPanel card = createModernCard();
+        card.setLayout(new BorderLayout(0, 4));
+        card.add(createCardHeaderWithEntry("前 5 对手方占比",
+                createCardEntryLabel("查看明细 ›", this::showEnterpriseCounterpartyDetail)), BorderLayout.NORTH);
+
+        JPanel body = new JPanel();
+        body.setLayout(new BoxLayout(body, BoxLayout.Y_AXIS));
+        body.setOpaque(false);
+        String ratio = metrics != null ? enterprisePercent(metrics.top5Ratio) : "—";
+        JLabel value = new JLabel(ratio);
+        value.setFont(VALUE_SM_FONT);
+        value.setForeground(metrics != null && metrics.concentrationHigh
+                ? UIConstants.WARNING_COLOR : UIConstants.TEXT_PRIMARY);
+        value.setAlignmentX(Component.LEFT_ALIGNMENT);
+        body.add(value);
+        body.add(Box.createVerticalStrut(4));
+        body.add(enterpriseDetail("最大单一", metrics != null && metrics.top1Ratio != null
+                ? metrics.top1Ratio + "%" : "—"));
+        body.add(enterpriseDetail("对手方", metrics != null ? metrics.counterpartyCount + " 个" : "—"));
+        body.add(enterpriseDetail("判定", "按前 3 口径：≥80% / 单一 ≥40%"));
+        card.add(body, BorderLayout.CENTER);
+        return card;
+    }
+
+    private JPanel buildEnterpriseRetentionCard(CompanyOperationMetrics metrics) {
+        JPanel card = createModernCard();
+        card.setLayout(new BorderLayout(0, 4));
+        card.add(createCardHeader("资金留存率"), BorderLayout.NORTH);
+
+        JPanel body = new JPanel();
+        body.setLayout(new BoxLayout(body, BoxLayout.Y_AXIS));
+        body.setOpaque(false);
+        String ratio = metrics != null && metrics.retentionPct != null ? metrics.retentionPct + "%" : "—";
+        JLabel value = new JLabel(ratio);
+        value.setFont(VALUE_SM_FONT);
+        value.setForeground(metrics != null && metrics.retentionLow
+                ? UIConstants.MONEY_OUT_FG : UIConstants.MONEY_IN_FG);
+        value.setAlignmentX(Component.LEFT_ALIGNMENT);
+        body.add(value);
+        body.add(Box.createVerticalStrut(4));
+        if (metrics != null) {
+            body.add(enterpriseDetail("流入", enterpriseWan(metrics.inSum) + " 万"));
+            body.add(enterpriseDetail("流出", enterpriseWan(metrics.outSum) + " 万"));
+            body.add(enterpriseDetail("净额", (metrics.net().signum() >= 0 ? "+" : "")
+                    + enterpriseWan(metrics.net()) + " 万"));
+        }
+        body.add(enterpriseDetail("口径", "本主体原始流水"));
+        card.add(body, BorderLayout.CENTER);
+        return card;
+    }
+
+    private JPanel buildEnterpriseEqualCard(CompanyOperationMetrics metrics) {
+        JPanel card = createModernCard();
+        card.setLayout(new BorderLayout(0, 4));
+        card.add(createCardHeaderWithEntry("当日等额进出",
+                createCardEntryLabel("查看明细 ›", this::showEnterpriseEqualDetail)), BorderLayout.NORTH);
+
+        JPanel body = new JPanel();
+        body.setLayout(new BoxLayout(body, BoxLayout.Y_AXIS));
+        body.setOpaque(false);
+        int days = metrics != null ? metrics.equalDays.size() : 0;
+        JLabel value = new JLabel(days + " 天");
+        value.setFont(VALUE_SM_FONT);
+        value.setForeground(days >= 3 ? UIConstants.WARNING_COLOR : UIConstants.TEXT_PRIMARY);
+        value.setAlignmentX(Component.LEFT_ALIGNMENT);
+        body.add(value);
+        body.add(Box.createVerticalStrut(4));
+        body.add(enterpriseDetail("涉及金额", metrics != null
+                ? enterpriseWan(metrics.equalAmount) + " 万" : "—"));
+        body.add(enterpriseDetail("判定", "偏差 ≤1% 同额回转"));
+        body.add(enterpriseDetail("明细", "日期列表见「查看明细」"));
+        card.add(body, BorderLayout.CENTER);
+        return card;
+    }
+
+    // ==================== 四张经营指标卡「查看明细」弹窗 ====================
+    // 复用风险关注「查看依据」弹窗的头部、卡片与滚动结构，仅使用现有字体/颜色令牌。
+
+    private static Color enterpriseShellColor(String level) {
+        if ("高度疑似壳".equals(level)) return UIConstants.RISK_SEVERE_FG;
+        if ("关注".equals(level)) return UIConstants.RISK_MID_FG;
+        return UIConstants.RISK_LOW_FG;
+    }
+
+    private void showEnterpriseShellDetail() {
+        CompanyOperationMetrics metrics = enterpriseMetrics;
+        com.bankflow.analysis.ShellIndexCalculator.Result shell =
+                metrics != null ? metrics.shellResult : null;
+        List<JComponent> cards = new ArrayList<>();
+        if (shell == null) {
+            cards.add(enterpriseDetailCard("评分构成", UIConstants.BORDER_LIGHT,
+                    Collections.singletonList(enterprisePlainRow("流水或登记信息未就绪"))));
+        } else {
+            List<JComponent> rows = new ArrayList<>();
+            for (String line : shell.getDetailLines()) rows.add(enterprisePlainRow(line));
+            cards.add(enterpriseDetailCard("评分构成（含资本匹配、快进快出）",
+                    enterpriseShellColor(shell.getLevel()), rows));
+        }
+        showEnterpriseDetailDialog("壳指数 · 明细",
+                shell != null ? shell.getScore() + " 分 · " + shell.getLevel() : "计算中",
+                shell != null ? enterpriseShellColor(shell.getLevel()) : UIConstants.TEXT_SECONDARY,
+                "评分构成、资本匹配与快进快出明细",
+                metrics != null ? "刚性支出覆盖 " + metrics.rigidHitCount + " / "
+                        + CompanyOperationMetrics.RIGID_CATEGORIES.length + " 类" : "",
+                cards);
+    }
+
+    private void showEnterpriseRigidDetail() {
+        CompanyOperationMetrics metrics = enterpriseMetrics;
+        int total = CompanyOperationMetrics.RIGID_CATEGORIES.length;
+        int hits = metrics != null ? metrics.rigidHitCount : 0;
+        List<JComponent> rows = new ArrayList<>();
+        for (int i = 0; i < total; i++) {
+            String name = CompanyOperationMetrics.RIGID_CATEGORIES[i][0];
+            boolean hit = metrics != null && metrics.rigidHits[i] > 0;
+            String value = hit ? "命中 " + metrics.rigidHits[i] + " 笔 · "
+                    + enterpriseWan(metrics.rigidAmount[i]) + " 万元" : "缺失";
+            java.util.Set<Integer> sourceRows = hit
+                    ? metrics.rigidSourceRows.get(i) : Collections.emptySet();
+            rows.add(enterpriseDetailRow(name, value,
+                    hit ? UIConstants.TEXT_PRIMARY : UIConstants.WARNING_COLOR,
+                    hit ? "查看该类支出流水" : null,
+                    hit ? () -> openEnterprisePenetration(null, sourceRows) : null));
+        }
+        List<JComponent> cards = new ArrayList<>();
+        cards.add(enterpriseDetailCard("六类刚性支出（命中 " + hits + " / " + total + "）",
+                hits == total ? UIConstants.SUCCESS_COLOR : UIConstants.WARNING_COLOR, rows));
+        showEnterpriseDetailDialog("刚性支出覆盖 · 明细",
+                hits + " / " + total,
+                hits == total ? UIConstants.SUCCESS_COLOR : UIConstants.WARNING_COLOR,
+                "工资、社保、公积金、房租、水电、税费",
+                "命中行可点击穿透到对应流水", cards);
+    }
+
+    private void showEnterpriseCounterpartyDetail() {
+        CompanyOperationMetrics metrics = enterpriseMetrics;
+        List<JComponent> rows = new ArrayList<>();
+        if (metrics != null) {
+            int index = 0;
+            for (CompanyOperationMetrics.CounterpartyAgg cp : metrics.topCounterparties) {
+                index++;
+                String value = "流入 " + enterpriseWan(cp.inflow) + " 万 · 流出 "
+                        + enterpriseWan(cp.outflow) + " 万 · 占比 "
+                        + cp.ratio.stripTrailingZeros().toPlainString() + "%";
+                rows.add(enterpriseDetailRow(index + ". " + cp.name, value,
+                        UIConstants.TEXT_PRIMARY, "查看该对手方流水",
+                        () -> openEnterprisePenetration(cp.name, cp.sourceRows)));
+            }
+        }
+        if (rows.isEmpty()) rows.add(enterprisePlainRow("暂无可分析的对手方"));
+        List<JComponent> cards = new ArrayList<>();
+        cards.add(enterpriseDetailCard("前 5 名对手方", UIConstants.INFO_COLOR, rows));
+        String top5 = metrics != null ? enterprisePercent(metrics.top5Ratio) : "—";
+        showEnterpriseDetailDialog("前 5 对手方 · 明细",
+                "前 5 合计 " + top5, UIConstants.INFO_COLOR,
+                "共 " + (metrics != null ? metrics.counterpartyCount : 0) + " 个对手方",
+                "按进出总额降序，占比为该对手方对总量的占比",
+                cards);
+    }
+
+    private static String enterprisePercent(BigDecimal percent) {
+        return percent.stripTrailingZeros().toPlainString() + "%";
+    }
+
+    private void showEnterpriseEqualDetail() {
+        CompanyOperationMetrics metrics = enterpriseMetrics;
+        List<JComponent> rows = new ArrayList<>();
+        if (metrics != null) {
+            for (LocalDate day : metrics.equalDays) {
+                BigDecimal amount = metrics.equalDayAmount.getOrDefault(day, BigDecimal.ZERO);
+                java.util.Set<Integer> sourceRows = metrics.equalDayRows.getOrDefault(
+                        day, Collections.emptySet());
+                rows.add(enterpriseDetailRow(day.toString(),
+                        "等额 " + enterpriseWan(amount) + " 万元", UIConstants.TEXT_PRIMARY,
+                        "查看该日流水", () -> openEnterprisePenetration(null, sourceRows)));
+            }
+        }
+        if (rows.isEmpty()) rows.add(enterprisePlainRow("暂无当日等额进出"));
+        List<JComponent> cards = new ArrayList<>();
+        cards.add(enterpriseDetailCard("等额进出日期（" + (metrics != null
+                ? metrics.equalDays.size() : 0) + " 天）",
+                UIConstants.WARNING_COLOR, rows));
+        showEnterpriseDetailDialog("当日等额进出 · 明细",
+                (metrics != null ? metrics.equalDays.size() : 0) + " 天",
+                UIConstants.WARNING_COLOR,
+                "偏差 ≤1% 视为同额回转",
+                "日期行可点击穿透到当日流水", cards);
+    }
+
+    private void openEnterprisePenetration(String counterparty, java.util.Collection<Integer> rows) {
+        if (flowPenetrationHandler == null || rows == null || rows.isEmpty()) return;
+        flowPenetrationHandler.open(targetPerson, counterparty, rows);
+    }
+
+    /** 明细弹窗外壳：沿用风险关注弹窗的头部层级与滚动结构 */
+    private void showEnterpriseDetailDialog(String title, String headline, Color headlineColor,
+                                            String summary, String status, List<JComponent> cards) {
+        Window owner = SwingUtilities.getWindowAncestor(this);
+        JDialog dialog = owner instanceof Frame
+                ? new JDialog((Frame) owner, title, false)
+                : new JDialog((Dialog) owner, title, false);
+        dialog.setResizable(false);
+
+        JPanel head = new JPanel(new BorderLayout(0, 8));
+        head.setBackground(UIConstants.CARD_BG);
+        head.setBorder(new EmptyBorder(20, 24, 16, 24));
+        JLabel level = new JLabel(headline);
+        level.setFont(DISPLAY_FONT);
+        level.setForeground(headlineColor);
+        head.add(level, BorderLayout.NORTH);
+        JLabel sum = new JLabel(summary);
+        sum.setFont(BODY_BOLD_FONT);
+        sum.setForeground(UIConstants.TEXT_SECONDARY);
+        head.add(sum, BorderLayout.CENTER);
+        JLabel st = new JLabel(status);
+        st.setFont(CAPTION_FONT);
+        st.setForeground(UIConstants.TEXT_PLACEHOLDER);
+        head.add(st, BorderLayout.SOUTH);
+        dialog.add(head, BorderLayout.NORTH);
+
+        JPanel body = new JPanel();
+        body.setLayout(new BoxLayout(body, BoxLayout.Y_AXIS));
+        body.setBackground(UIConstants.CARD_BG);
+        body.setBorder(new EmptyBorder(4, 16, 16, 16));
+        for (int i = 0; i < cards.size(); i++) {
+            if (i > 0) body.add(Box.createVerticalStrut(8));
+            cards.get(i).setAlignmentX(Component.LEFT_ALIGNMENT);
+            body.add(cards.get(i));
+        }
+        JScrollPane scroll = new JScrollPane(body);
+        scroll.setBorder(null);
+        scroll.setOpaque(false);
+        scroll.getViewport().setOpaque(false);
+        scroll.getViewport().setBackground(UIConstants.CARD_BG);
+        scroll.setHorizontalScrollBarPolicy(JScrollPane.HORIZONTAL_SCROLLBAR_NEVER);
+        scroll.setVerticalScrollBarPolicy(JScrollPane.VERTICAL_SCROLLBAR_AS_NEEDED);
+        scroll.getVerticalScrollBar().setUnitIncrement(16);
+        dialog.add(scroll, BorderLayout.CENTER);
+
+        // 高度按内容自适应：窗口装饰高度 + 头部 + 内容面板实际高度；下限 320，上限为屏幕可用高度的 85%
+        dialog.pack();
+        Insets frameInsets = dialog.getInsets();
+        int contentHeight = head.getPreferredSize().height + body.getPreferredSize().height + 2;
+        int maxHeight = (int) Math.round(GraphicsEnvironment.getLocalGraphicsEnvironment()
+                .getMaximumWindowBounds().height * 0.85);
+        int windowHeight = Math.max(320, Math.min(maxHeight, contentHeight
+                + frameInsets.top + frameInsets.bottom));
+        dialog.setSize(920, windowHeight);
+        dialog.setLocationRelativeTo(owner);
+
+        dialog.setVisible(true);
+        scroll.getViewport().setViewPosition(new Point(0, 0));
+    }
+
+    private JPanel enterpriseDetailCard(String title, Color accent, List<JComponent> rows) {
+        JPanel card = new JPanel(new BorderLayout(0, 8));
+        card.setBackground(UIConstants.CARD_BG);
+        card.setMaximumSize(new Dimension(Integer.MAX_VALUE, Integer.MAX_VALUE));
+        card.setBorder(BorderFactory.createCompoundBorder(
+                BorderFactory.createMatteBorder(0, 3, 0, 0, accent),
+                new EmptyBorder(12, 16, 12, 16)));
+        JLabel head = new JLabel(title);
+        head.setFont(BODY_BOLD_FONT);
+        head.setForeground(UIConstants.TEXT_PRIMARY);
+        card.add(head, BorderLayout.NORTH);
+
+        JPanel body = new JPanel();
+        body.setLayout(new BoxLayout(body, BoxLayout.Y_AXIS));
+        body.setOpaque(false);
+        for (JComponent row : rows) {
+            row.setAlignmentX(Component.LEFT_ALIGNMENT);
+            body.add(row);
+        }
+        card.add(body, BorderLayout.CENTER);
+        return card;
+    }
+
+    private JPanel enterpriseDetailRow(String label, String value, Color valueColor,
+                                       String tooltip, Runnable action) {
+        JPanel row = new JPanel(new BorderLayout(10, 0));
+        row.setOpaque(false);
+        row.setMaximumSize(new Dimension(Integer.MAX_VALUE, 24));
+        JLabel name = new JLabel(label);
+        name.setFont(CAPTION_FONT);
+        name.setForeground(UIConstants.TEXT_SECONDARY);
+        name.setPreferredSize(new Dimension(200, 22));
+        JLabel text = new JLabel(value);
+        text.setFont(SMALL_FONT);
+        text.setForeground(valueColor);
+        row.add(name, BorderLayout.WEST);
+        row.add(text, BorderLayout.CENTER);
+        if (action != null) {
+            row.setCursor(new Cursor(Cursor.HAND_CURSOR));
+            row.setToolTipText(tooltip);
+            MouseAdapter click = new MouseAdapter() {
+                @Override
+                public void mouseClicked(MouseEvent e) {
+                    if (e.getButton() == MouseEvent.BUTTON1) action.run();
+                }
+            };
+            row.addMouseListener(click);
+            name.addMouseListener(click);
+            text.addMouseListener(click);
+        }
+        return row;
+    }
+
+    private JPanel enterprisePlainRow(String text) {
+        JPanel row = new JPanel(new BorderLayout());
+        row.setOpaque(false);
+        row.setMaximumSize(new Dimension(Integer.MAX_VALUE, 22));
+        JLabel label = new JLabel(text);
+        label.setFont(CAPTION_FONT);
+        label.setForeground(UIConstants.TEXT_SECONDARY);
+        row.add(label, BorderLayout.WEST);
+        return row;
+    }
+
+    private JPanel enterpriseDetail(String label, String value) {
+        JPanel line = new JPanel(new BorderLayout(8, 0));
+        line.setOpaque(false);
+        line.setAlignmentX(Component.LEFT_ALIGNMENT);
+        line.setMaximumSize(new Dimension(Integer.MAX_VALUE, 18));
+        JLabel name = new JLabel(label);
+        name.setFont(CAPTION_FONT);
+        name.setForeground(UIConstants.TEXT_PLACEHOLDER);
+        name.setPreferredSize(new Dimension(60, 18));
+        JLabel text = new JLabel(value);
+        text.setFont(CAPTION_FONT);
+        text.setForeground(UIConstants.TEXT_SECONDARY);
+        text.setHorizontalAlignment(SwingConstants.LEFT);
+        line.add(name, BorderLayout.WEST);
+        line.add(text, BorderLayout.CENTER);
+        return line;
+    }
+
+    private static String enterpriseClean(String value) {
+        if (value == null) return null;
+        String text = value.trim();
+        return text.isEmpty() || "null".equalsIgnoreCase(text) ? null : text;
+    }
+
+    private static String enterpriseMoneyWan(String raw) {
+        String value = enterpriseClean(raw);
+        if (value == null) return null;
+        try {
+            return WAN_FMT.format(new BigDecimal(value.replace(",", ""))) + " 万元";
+        } catch (NumberFormatException e) {
+            return value + " 万元";
+        }
+    }
+
+    private static String enterpriseCapital(String capital, String currency) {
+        String value = enterpriseMoneyWan(capital);
+        if (value == null) return null;
+        return value + (enterpriseClean(currency) == null ? "" : "（" + currency.trim() + "）");
+    }
+
+    private static String enterpriseWan(BigDecimal amount) {
+        return amount == null ? "—"
+                : WAN_FMT.format(amount.divide(WAN, 2, RoundingMode.HALF_UP));
+    }
+
+    private void scheduleEnterpriseMetrics() {
+        final int generation = ++enterpriseMetricsGeneration;
+        final String person = targetPerson;
+        final CompanyRegistration reg = person == null ? null
+                : companyRegistrationMap.get(CompanyRegistration.cleanName(person));
+        final List<TransactionRecord> data = new ArrayList<>(subjectTransactions);
+        enterpriseMetricsWorker = new SwingWorker<CompanyOperationMetrics, Void>() {
+            @Override
+            protected CompanyOperationMetrics doInBackground() {
+                return CompanyOperationMetrics.compute(data, reg);
+            }
+
+            @Override
+            protected void done() {
+                if (isCancelled() || generation != enterpriseMetricsGeneration) return;
+                try {
+                    enterpriseMetrics = get();
+                    if (isCompanySubject() && Objects.equals(person, targetPerson)) {
+                        refreshEnterpriseOverview();
+                    }
+                } catch (Exception e) {
+                    com.bankflow.util.BankFlowLogger.error(OverviewTab.class, "企业概览指标计算失败", e);
+                }
+            }
+        };
+        enterpriseMetricsWorker.execute();
+    }
+
+    private void invalidateEnterpriseMetrics() {
+        enterpriseMetricsGeneration++;
+        if (enterpriseMetricsWorker != null) enterpriseMetricsWorker.cancel(true);
+        enterpriseMetricsWorker = null;
+        enterpriseMetrics = null;
+    }
+
     private void renderCompanyInfo(CompanyRegistration reg) {
         List<String[]> fields = new ArrayList<>();
         addIfPresent(fields, "统一社会信用代码", reg.getCreditCode());

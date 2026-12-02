@@ -137,6 +137,10 @@ public class VisualizationPanel extends JPanel {
         // 2. 银行流水分析（内含4个子页签）
         bankFlowAnalysisTab = new BankFlowAnalysisTab();
         tabbedPane.addTab("银行流水分析", AppIcons.flow(), bankFlowAnalysisTab);
+        // 企业综合概览四张卡的「查看明细」弹窗 → 行点击按原始明细行号穿透汇总流水
+        overviewTab.setFlowPenetrationHandler(
+                (subject, counterparty, rows) ->
+                        bankFlowAnalysisTab.showSummaryFlowBySourceRows(subject, counterparty, rows));
 
         // 3. 人物画像分析（企业主体时整组替换为企业画像分析，位置不变）
         familyAssetTab = new FamilyAssetTab();
@@ -144,9 +148,6 @@ public class VisualizationPanel extends JPanel {
         companyAnalysisTab = new CompanyAnalysisTab();
         // 企业「资金链路」明细双击 → 银行流水分析页签的汇总流水定位（与人员版一致）
         companyAnalysisTab.setLocateCallback(tx -> bankFlowAnalysisTab.locateFundFlowTransaction(tx));
-        // 经营特征「刚性支出」方块双击 → 按关键词筛选汇总流水
-        companyAnalysisTab.setRigidPenetrateCallback(
-                (subject, keyword) -> bankFlowAnalysisTab.showSummaryFlowKeywordFiltered(subject, keyword));
         // 履历时间轴等子页签的明细双击 → 银行流水分析页签的汇总流水定位
         familyAssetTab.setPenetrateCallback(row -> bankFlowAnalysisTab.penetrateSummary(row));
         // 收支缺口「房产/车辆对撞」付款明细双击 → 按原始明细行号在汇总流水定位
@@ -288,6 +289,7 @@ public class VisualizationPanel extends JPanel {
      * 整组替换，其余页签位置不动，避免肌肉记忆失效。
      */
     public void setSubjectOrganization(boolean organization) {
+        overviewTab.setSubjectOrganization(organization);
         if (organization == companyTabActive) return;
         companyTabActive = organization;
         Component target = organization ? companyAnalysisTab : familyAssetTab;
@@ -309,6 +311,7 @@ public class VisualizationPanel extends JPanel {
      * 避免"组件已换、数据还是上一个主体"的陈旧画面闪现。
      */
     public void setSubjectOrganizationQuiet(boolean organization) {
+        overviewTab.setSubjectOrganizationQuiet(organization);
         if (organization == companyTabActive) return;
         companyTabActive = organization;
         Component target = organization ? companyAnalysisTab : familyAssetTab;
@@ -506,6 +509,8 @@ public class VisualizationPanel extends JPanel {
                     overviewTab.setMultiSourceRelationships(pendingMultiSourceRelationships);
                 }
                 overviewTab.setTargetPerson(pendingTargetPerson);
+                overviewTab.setSubjectOrganization(companyTabActive);
+                overviewTab.setSubjectTransactions(pendingSubjectTransactions);
                 // 概览只读分析层结果，卡片口径小字与关注点结论同源
                 overviewTab.setIncomeGapResult(pendingIncomeGapResult);
                 overviewTab.setCategorySummary(pendingCategorySummary);

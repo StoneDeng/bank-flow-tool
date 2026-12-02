@@ -1235,6 +1235,55 @@ public class SummaryFlowPanel extends JPanel {
         AnnotationRecord[] cache = new AnnotationRecord[Math.max(0, rowCount)];
         if (data == null || data.size() <= 1 || headers == null || headers.isEmpty()) return cache;
         int[] indices = AnnotationService.snapshotFingerprintColumnIndices(headers);
+        Map<String, AnnotationRecord> annotationMap = AnnotationService.snapshotMap();
+        if (annotationMap.isEmpty()) {
+            // 零标注仍保留 4096 行检查点语义：数据版本被替换时返回 null，由调用方丢弃结果
+            for (int i = 1; i < data.size() && (i - 1) < cache.length; i++) {
+                if ((i & 0xFFF) == 0 && !stillValid.test(i)) return null;
+            }
+            return cache;
+        }
+
+        // 标注指纹 -> 候选键（名称|本方账号|交易对方账号）。任一条无法反推则回退全量扫描，保证不漏标。
+        Map<String, List<String>> fingerprintsByKey = new LinkedHashMap<>();
+        for (String fingerprint : annotationMap.keySet()) {
+            String key = AnnotationService.candidateKeyFromFingerprint(fingerprint);
+            if (key == null) {
+                return buildAnnotationCacheFullScan(data, indices, cache, stillValid);
+            }
+            fingerprintsByKey.computeIfAbsent(key, k -> new ArrayList<>()).add(fingerprint);
+        }
+
+        // 轻量行索引：只读 3 个字符串列，不解析金额/时间；行号直接记录，供标注回填定位
+        Map<String, List<Integer>> rowsByKey = new HashMap<>();
+        for (int i = 1; i < data.size() && (i - 1) < cache.length; i++) {
+            if ((i & 0xFFF) == 0 && !stillValid.test(i)) return null;
+            List<String> row = data.get(i);
+            if (row == null) continue;
+            String key = AnnotationService.candidateKeyWithIndices(row, indices);
+            if (key == null || !fingerprintsByKey.containsKey(key)) continue;
+            rowsByKey.computeIfAbsent(key, k -> new ArrayList<>()).add(i - 1);
+        }
+
+        // 仅对候选行计算完整指纹并校验，行号直接写回缓存
+        for (Map.Entry<String, List<String>> entry : fingerprintsByKey.entrySet()) {
+            List<Integer> rows = rowsByKey.get(entry.getKey());
+            if (rows == null || rows.isEmpty()) continue;
+            for (Integer rowIndex : rows) {
+                List<String> row = data.get(rowIndex + 1);
+                if (row == null) continue;
+                AnnotationRecord record = annotationMap.get(
+                        AnnotationService.fingerprintWithIndices(row, indices));
+                if (record != null) cache[rowIndex] = record;
+            }
+        }
+        return cache;
+    }
+
+    /** 指纹格式异常时的兼容路径：与原实现完全一致的逐行全量扫描 */
+    private static AnnotationRecord[] buildAnnotationCacheFullScan(List<List<String>> data, int[] indices,
+                                                                   AnnotationRecord[] cache,
+                                                                   IntPredicate stillValid) {
         for (int i = 1; i < data.size() && (i - 1) < cache.length; i++) {
             if ((i & 0xFFF) == 0 && !stillValid.test(i)) return null;
             List<String> row = data.get(i);
@@ -2982,7 +3031,7 @@ public class SummaryFlowPanel extends JPanel {
 
     /**
      * 打开汇总流水弹窗并按「主体名 + 关键词」筛选。
-     * 供经营特征页「刚性支出」方块双击穿透使用（如点「工资」→ 筛出摘要含"工资"的流水）。
+     * 供刚性支出明细弹窗行穿透使用（如点「工资」→ 筛出摘要含"工资"的流水）。
      */
     public void showFilteredByKeyword(String targetPerson, String keyword) {
         showDialog();
