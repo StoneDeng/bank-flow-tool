@@ -47,14 +47,10 @@ final class CompanyOperationMetrics {
     final List<CounterpartyAgg> topCounterparties = new ArrayList<>();
     int counterpartyCount;
     BigDecimal totalCounterparty = BigDecimal.ZERO;
-    BigDecimal top3Ratio;
     BigDecimal top5Ratio;
     BigDecimal top1Ratio;
     String top1Name;
     boolean concentrationHigh;
-
-    BigDecimal retentionPct;
-    boolean retentionLow;
 
     final TreeSet<LocalDate> equalDays = new TreeSet<>();
     BigDecimal equalAmount = BigDecimal.ZERO;
@@ -133,17 +129,9 @@ final class CompanyOperationMetrics {
                 BigDecimal tb = b.getValue()[0].add(b.getValue()[1]);
                 return tb.compareTo(ta);
             });
-            BigDecimal top3 = BigDecimal.ZERO;
-            for (int i = 0; i < Math.min(3, sorted.size()); i++) {
-                BigDecimal[] p = sorted.get(i).getValue();
-                top3 = top3.add(p[0]).add(p[1]);
-            }
-            stats.top3Ratio = percent(top3, stats.totalCounterparty);
             Map.Entry<String, BigDecimal[]> first = sorted.get(0);
             stats.top1Name = first.getKey();
             stats.top1Ratio = percent(first.getValue()[0].add(first.getValue()[1]), stats.totalCounterparty);
-            stats.concentrationHigh = stats.top3Ratio.compareTo(new BigDecimal("80")) >= 0
-                    || stats.top1Ratio.compareTo(new BigDecimal("40")) >= 0;
             BigDecimal top5 = BigDecimal.ZERO;
             for (Map.Entry<String, BigDecimal[]> e : sorted) {
                 if (stats.topCounterparties.size() >= 5) break;
@@ -154,13 +142,8 @@ final class CompanyOperationMetrics {
                 top5 = top5.add(sum);
             }
             stats.top5Ratio = percent(top5, stats.totalCounterparty);
-        }
-
-        if (stats.inSum.signum() > 0) {
-            stats.retentionPct = stats.inSum.subtract(stats.outSum)
-                    .multiply(new BigDecimal("100"))
-                    .divide(stats.inSum, 1, RoundingMode.HALF_UP);
-            stats.retentionLow = stats.retentionPct.compareTo(new BigDecimal("5")) <= 0;
+            stats.concentrationHigh = stats.top5Ratio.compareTo(new BigDecimal("70")) >= 0
+                    || stats.top1Ratio.compareTo(new BigDecimal("40")) >= 0;
         }
 
         BigDecimal tolerance = new BigDecimal("0.01");
