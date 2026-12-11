@@ -39,6 +39,23 @@ public final class AppConfig {
     public static final String CASH_KEYWORD_MATCH_MODE = "cash.keyword.match.mode";
     public static final String CASH_KEYWORD_MATCH_MODE_DEFAULT = "CONTAINS";
 
+    /**
+     * 不采信「现金标志」列的银行名单（银行名关键词，逗号分隔）
+     * 命中名单的银行，其现金标志列不作为现金判定依据（部分银行该列几乎整列标「现金交易」），
+     * 仍按交易类型、摘要关键词等规则识别现金交易。
+     */
+    public static final String CASH_IGNORE_FLAG_BANKS = "cash.ignoreCashFlagBanks";
+    public static final String CASH_IGNORE_FLAG_BANKS_DEFAULT = "兴业";
+
+    /**
+     * 利息类排除词表（逗号分隔）
+     * 交易类型 / 摘要命中这些词的记录不属于现金存取（如「存款利息」不是存现），
+     * 在现金判定最前面直接排除，不再走存现 / 取现 / 现金标志等分支。
+     */
+    public static final String CASH_INTEREST_EXCLUDE_KEYWORDS = "cash.interest.exclude.keywords";
+    public static final String CASH_INTEREST_EXCLUDE_KEYWORDS_DEFAULT =
+        "利息,结息,派息,存款利息,结息入账,利息入账,利息收入,利息支出,活期结息,定期结息";
+
     // ==================== 壳指数评分（企业综合概览） ====================
     // 100 分制，权重写死不开放配置：各项得分相加即总分，分档见末尾两个阈值
 
@@ -359,6 +376,8 @@ public final class AppConfig {
             CASH_DEPOSIT_KEYWORDS,
             CASH_WITHDRAW_KEYWORDS,
             CASH_KEYWORD_MATCH_MODE,
+            CASH_IGNORE_FLAG_BANKS,
+            CASH_INTEREST_EXCLUDE_KEYWORDS,
             TARGET_HEADERS,
             DEDUPLICATION_FIELDS,
             NO_SCIENTIFIC_FIELDS,

@@ -208,7 +208,9 @@ public class MultiSourceIntegrationService {
 
             List<String> headers = data.get(0);
             CounterpartyExtractor extractor = new CounterpartyExtractor();
-            Map<String, List<CounterpartyRelation>> relations = extractor.extract(data, headers);
+            // 本方主体名单直接放行，避免匿名化主体名（如“1号”）被名字校验误杀
+            Map<String, List<CounterpartyRelation>> relations =
+                    extractor.extract(data, headers, resultStore.getUniqueNames());
             resultStore.setCounterpartyRelations(relations);
 
             int totalRelations = relations.values().stream().mapToInt(List::size).sum();

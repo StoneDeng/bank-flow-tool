@@ -20,6 +20,13 @@ $ErrorActionPreference = 'Stop'
 $root = Split-Path -Parent $MyInvocation.MyCommand.Path
 Set-Location $root
 
+# 控制台与管道统一为 UTF-8：logback 的 STDOUT/FILE encoder 已是 UTF-8，
+# 而 Windows PowerShell 5 默认代码页为 GBK，不统一会把中文日志显示成乱码。
+$utf8 = New-Object System.Text.UTF8Encoding($false)
+[Console]::OutputEncoding = $utf8
+[Console]::InputEncoding = $utf8
+$OutputEncoding = $utf8
+
 function Fail([string]$message) {
     Write-Host ""
     Write-Host "[ERROR] $message" -ForegroundColor Red

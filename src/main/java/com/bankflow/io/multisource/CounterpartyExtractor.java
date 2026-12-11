@@ -3,42 +3,68 @@ package com.bankflow.io.multisource;
 import com.bankflow.config.ColumnNameConfig;
 import com.bankflow.model.CounterpartyRelation;
 import com.bankflow.util.BankFlowLogger;
+import com.bankflow.util.NameNormalizer;
 
 import java.util.*;
 import java.util.regex.Pattern;
 
 /**
  * 交易对方提取器
- * 从银行流水数据中提取每个人的关联人（交易对方）
- * 过滤规则：黑名单关键词 + 姓名模式匹配
+ * 从银行流水数据中提取每个人的关联人（交易对方）。
+ *
+ * 名字校验采用排除式：先排除纯数字、卡号/账号、银行/平台关键词和超长串，
+ * 再识别机构；其余 2–12 字（允许间隔号、字母）归为个人，判不准的归为未知类型并保留。
+ * 已确认的本方主体直接放行，避免匿名化名称（如“1号”）再次被误杀。
  */
 public class CounterpartyExtractor {
     private static final BankFlowLogger log = BankFlowLogger.getLogger(CounterpartyExtractor.class);
 
-    // 黑名单关键词（排除机构、平台等）
-    private static final Set<String> BLACKLIST_KEYWORDS = new HashSet<>(Arrays.asList(
-            "支付宝", "财付通", "微信", "银联", "信用社",
-            "交易所", "营业部", "分公司",
-            "超市", "商场", "酒店", "宾馆", "餐厅", "药房", "医院", "学校",
-            "水电", "燃气", "电信", "移动", "联通", "邮政", "快递", "物流",
-            "税务局", "社保", "公积金", "财政", "国库"
+    /** 超过该长度的名称视为拼接串/噪音，直接过滤。 */
+    private static final int MAX_NAME_LENGTH = 50;
+    /** 个人名建议长度 2–12；超出但未命中的归入未知类型，不丢弃。 */
+    private static final int MAX_PERSON_LENGTH = 12;
+
+    /** 纯数字（账号、序号等）。 */
+    private static final Pattern PURE_DIGITS = Pattern.compile("^\\d+$");
+    /** 卡号/账号格式：至少 12 位数字，允许空格和连字符。 */
+    private static final Pattern ACCOUNT_LIKE = Pattern.compile("^[\\d\\s\\-]{12,}$");
+    /** 个人名：汉字、字母、数字、间隔号/点、连字符、空格，长度 2–12。 */
+    private static final Pattern PERSON_LIKE = Pattern.compile("^[\\p{IsHan}A-Za-z0-9·•.\\-\\s]{2,12}$");
+    /** 机构名关键词（在排除银行/平台关键词之后使用）。 */
+    private static final Pattern ORGANIZATION_LIKE = Pattern.compile(
+            ".*(?:公司|企业|有限|股份|集团|中心|局|院|所|厅|部|委|办|校|医院|大学|学院|协会|基金会|事务所|分行|支行|食堂|营业部).*");
+
+    /** 银行/平台关键词：这些主体不作为“人员”进入关联人列表。 */
+    private static final String[] BANK_PLATFORM_KEYWORDS = {
+            "信用社", "支付宝", "财付通", "微信", "银联", "交易所"
+    };
+
+    /** 短占位噪音：必须整名命中，避免“无锡”等正常名称被“无”误伤。 */
+    private static final Set<String> EXACT_NOISE_NAMES = new HashSet<>(Arrays.asList(
+            "无", "其他", "未知", "不详", "待清算账户", "现金", "摘要", "备注", "商户", "系统"
     ));
 
-    // 真实人名模式：2-4个纯汉字
-    private static final Pattern NAME_PATTERN = Pattern.compile("^[\\u4e00-\\u9fa5]{2,4}$");
+    /** 历史沿用的机构/平台噪音词，保持原有过滤口径。 */
+    private static final String[] LEGACY_NOISE_KEYWORDS = {
+            "分公司", "超市", "商场", "酒店", "宾馆", "餐厅", "药房", "医院",
+            "学校", "水电", "燃气", "电信", "移动", "联通", "邮政", "快递", "物流",
+            "税务局", "社保", "公积金", "财政", "国库"
+    };
 
-    // 公司/机构关键词（用于智能判断名称类型）
-    private static final String COMPANY_KEYWORDS_REGEX = ".*(?:公司|企业|有限|股份|集团|中心|局|院|所|厅|部|委|办|校|医院|大学|学院|协会|基金会|事务所|分行|支行|食堂|营业部).*";
-    private static final Pattern COMPANY_PATTERN = Pattern.compile(COMPANY_KEYWORDS_REGEX);
+    private enum NameKind {
+        SUBJECT, PERSON, ORGANIZATION, UNKNOWN
+    }
 
     /**
-     * 从银行流水数据中提取每个人的交易对方关联关系
+     * 从银行流水数据中提取每个人的交易对方关联关系。
      *
-     * @param data    去重后的交易数据（第一行为表头）
-     * @param headers 表头列表
+     * @param data         去重后的交易数据（第一行为表头）
+     * @param headers      表头列表
+     * @param subjectNames 已确认的本方主体名称（可为空）；命中后直接放行，不走名字校验
      * @return Map<账户持有人姓名, List<关联关系>>
      */
-    public Map<String, List<CounterpartyRelation>> extract(List<List<String>> data, List<String> headers) {
+    public Map<String, List<CounterpartyRelation>> extract(List<List<String>> data, List<String> headers,
+                                                           Set<String> subjectNames) {
         Map<String, List<CounterpartyRelation>> result = new LinkedHashMap<>();
 
         if (data == null || data.size() <= 1 || headers == null) {
@@ -57,8 +83,26 @@ public class CounterpartyExtractor {
             return result;
         }
 
+        Set<String> normalizedSubjects = new LinkedHashSet<>();
+        if (subjectNames != null) {
+            for (String subject : subjectNames) {
+                String normalized = NameNormalizer.normalize(subject);
+                if (!normalized.isEmpty()) {
+                    normalizedSubjects.add(normalized);
+                }
+            }
+        }
+
         // 临时存储：Map<账户持有人, Map<交易对方名称, CounterpartyRelation>>
         Map<String, Map<String, CounterpartyRelation>> tempMap = new LinkedHashMap<>();
+
+        int personRows = 0;
+        int organizationRows = 0;
+        int unknownRows = 0;
+        int subjectRows = 0;
+        int filteredRows = 0;
+        Set<String> filteredNames = new LinkedHashSet<>();
+        List<String> filteredSamples = new ArrayList<>();
 
         // 遍历数据行（跳过表头）
         for (int i = 1; i < data.size(); i++) {
@@ -67,20 +111,31 @@ public class CounterpartyExtractor {
                 continue;
             }
 
-            String accountHolder = getCellValue(row, nameCol);
-            String counterparty = getCellValue(row, counterpartyCol);
-
-            // 清理空白：Java默认\s不匹配\u00a0(NBSP)和\u3000(全角空格)，必须显式处理
-            accountHolder = accountHolder.replace('\u00a0', ' ').replace('\u3000', ' ').replaceAll("\\s+", "");
-            counterparty = counterparty.replace('\u00a0', ' ').replace('\u3000', ' ').replaceAll("\\s+", "");
+            String accountHolder = NameNormalizer.normalize(getCellValue(row, nameCol));
+            String counterparty = NameNormalizer.normalize(getCellValue(row, counterpartyCol));
 
             if (accountHolder.isEmpty() || counterparty.isEmpty()) {
+                if (!counterparty.isEmpty()) {
+                    filteredRows++;
+                    filteredNames.add(counterparty);
+                    addSample(filteredSamples, counterparty);
+                }
                 continue;
             }
 
-            // 过滤交易对方
-            if (!isValidCounterparty(counterparty)) {
+            NameKind kind = classifyCounterparty(counterparty, normalizedSubjects);
+            if (kind == null) {
+                filteredRows++;
+                filteredNames.add(counterparty);
+                addSample(filteredSamples, counterparty);
                 continue;
+            }
+            switch (kind) {
+                case SUBJECT: subjectRows++; break;
+                case PERSON: personRows++; break;
+                case ORGANIZATION: organizationRows++; break;
+                case UNKNOWN: unknownRows++; break;
+                default: break;
             }
 
             // 获取金额和方向
@@ -115,44 +170,75 @@ public class CounterpartyExtractor {
             result.put(entry.getKey(), relations);
         }
 
+        log.info("交易对方名字校验完成：保留个人=" + personRows + "、机构=" + organizationRows
+                + "、未知=" + unknownRows + "、本方主体直通=" + subjectRows
+                + "；过滤=" + filteredRows + " 条（唯一名称=" + filteredNames.size()
+                + "），过滤样本=" + filteredSamples);
         log.info("交易对方提取完成：共 " + result.size() + " 个账户持有人，" +
                 result.values().stream().mapToInt(List::size).sum() + " 个关联人");
 
         return result;
     }
 
+    /** 兼容旧调用：不传本方主体名单。 */
+    public Map<String, List<CounterpartyRelation>> extract(List<List<String>> data, List<String> headers) {
+        return extract(data, headers, Collections.<String>emptySet());
+    }
+
+    private static void addSample(List<String> samples, String name) {
+        if (samples.size() < 8 && !samples.contains(name)) {
+            samples.add(name);
+        }
+    }
+
     /**
-     * 判断交易对方是否为有效个人（过滤机构、平台等）
+     * 名字分类。返回 null 表示过滤；SUBJECT/PERSON/ORGANIZATION/UNKNOWN 均保留。
      */
-    private boolean isValidCounterparty(String name) {
-        if (name == null || name.trim().isEmpty()) {
-            return false;
+    private NameKind classifyCounterparty(String name, Set<String> normalizedSubjects) {
+        String cleaned = NameNormalizer.normalize(name);
+        if (cleaned.isEmpty()) {
+            return null;
         }
 
-        // 去掉所有空白字符（含NBSP\u00a0、全角空格\u3000），避免名称尾随空格导致正则不匹配
-        String cleaned = name.replace('\u00a0', ' ').replace('\u3000', ' ').replaceAll("\\s+", "");
-
-        // 排除空值/无意义值
-        if (cleaned.equals("无") || cleaned.equals("-") || cleaned.equals("/")) {
-            return false;
+        // 已确认的本方主体优先直通，不再进行名字形态校验
+        if (normalizedSubjects.contains(cleaned)) {
+            return NameKind.SUBJECT;
         }
 
-        // 黑名单关键词匹配
-        for (String keyword : BLACKLIST_KEYWORDS) {
-            if (cleaned.contains(keyword)) {
-                return false;
+        // 超长串、纯数字、卡号/账号格式
+        if (cleaned.length() > MAX_NAME_LENGTH
+                || PURE_DIGITS.matcher(cleaned).matches()
+                || ACCOUNT_LIKE.matcher(cleaned).matches()) {
+            return null;
+        }
+
+        // 银行/平台、历史机构噪音
+        if (EXACT_NOISE_NAMES.contains(cleaned)
+                || containsAny(cleaned, BANK_PLATFORM_KEYWORDS)
+                || containsAny(cleaned, LEGACY_NOISE_KEYWORDS)) {
+            return null;
+        }
+
+        // 机构名先按关键词判定，避免被后面的个人名长度/字符规则误伤
+        if (ORGANIZATION_LIKE.matcher(cleaned).matches()) {
+            return NameKind.ORGANIZATION;
+        }
+
+        // 2–12 字，允许间隔号和字母；其余归入未知类型，仍保留
+        if (cleaned.length() >= 2 && cleaned.length() <= MAX_PERSON_LENGTH
+                && PERSON_LIKE.matcher(cleaned).matches()) {
+            return NameKind.PERSON;
+        }
+        return NameKind.UNKNOWN;
+    }
+
+    private static boolean containsAny(String value, String[] keywords) {
+        for (String keyword : keywords) {
+            if (value.contains(keyword)) {
+                return true;
             }
         }
-
-        // 智能判断：区分纯人名与公司/机构名
-        boolean isCompany = COMPANY_PATTERN.matcher(cleaned).matches();
-        if (isCompany) {
-            // 公司/机构名：允许2-30字
-            return cleaned.length() >= 2 && cleaned.length() <= 30;
-        } else {
-            // 纯人名：保持2-4字限制
-            return NAME_PATTERN.matcher(cleaned).matches();
-        }
+        return false;
     }
 
     /**

@@ -9,10 +9,10 @@ import com.bankflow.model.AnalysisResultStore;
 import com.bankflow.ui.AnalysisView;
 import com.bankflow.util.BankFlowLogger;
 import com.bankflow.util.ColumnIndices;
+import com.bankflow.util.NameNormalizer;
 
 import java.util.*;
 import java.util.concurrent.*;
-import java.util.regex.Pattern;
 
 /**
  * 名称加载任务 - 读取Excel并提取不重复人员名称列表
@@ -23,8 +23,6 @@ public class LoadNameTask {
     private static final BankFlowLogger log = BankFlowLogger.getLogger(LoadNameTask.class);
     private static final String FIXED_NAME_HEADER = "名称";
     private static final String FIXED_TIME_HEADER = "交易时间";
-    private static final Pattern NAME_CLEAN_PATTERN =
-            Pattern.compile("[\\s\\u3000\\u200B\\u200C\\u200D\\uFEFF]+");
 
     /**
      * 当 ConfigUtils.getTargetHeaders() 因运行目录 application.properties 缺失 / 损坏返回 null 时的兜底表头。
@@ -142,7 +140,7 @@ public class LoadNameTask {
             if (row != null && row.size() > nameColumnIndex) {
                 String name = row.get(nameColumnIndex);
                 if (name != null) {
-                    String cleaned = NAME_CLEAN_PATTERN.matcher(name).replaceAll("").trim();
+                    String cleaned = NameNormalizer.normalize(name);
                     if (!name.equals(cleaned)) {
                         row.set(nameColumnIndex, cleaned);
                         nameCleanCount++;
@@ -161,7 +159,7 @@ public class LoadNameTask {
             }
             List<String> row = tempExcelData.get(i);
             if (row != null && row.size() > nameColumnIndex) {
-                String name = row.get(nameColumnIndex).trim();
+                String name = NameNormalizer.normalize(row.get(nameColumnIndex));
                 if (!name.isEmpty()) {
                     uniqueNames.add(name);
                 }

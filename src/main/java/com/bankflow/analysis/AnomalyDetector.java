@@ -32,6 +32,7 @@ public class AnomalyDetector implements Analyzer {
     private int tellerIndex = -1; // 交易柜员号列索引
     private int counterpartyNameIndex = -1; // 交易对方名称列索引
     private int tradeTypeCategoryIndex = -1; // 交易类型列索引（如"现金"、"转账"）
+    private int feedbackUnitIndex = -1; // 反馈单位（开户行）列索引
     
     // 检测配置
     private BigDecimal largeAmountThreshold;
@@ -60,6 +61,7 @@ public class AnomalyDetector implements Analyzer {
         tellerIndex = -1;
         counterpartyNameIndex = -1;
         tradeTypeCategoryIndex = -1;
+        feedbackUnitIndex = -1;
         depositKeywords = null;
         withdrawKeywords = null;
         keywordMatchMode = null;
@@ -81,6 +83,7 @@ public class AnomalyDetector implements Analyzer {
         this.tradeBranchIndex = cols.tradeBranchIndex;
         this.tellerIndex = cols.tellerIndex;
         this.counterpartyNameIndex = cols.counterpartyNameIndex;
+        this.feedbackUnitIndex = cols.feedbackUnitIndex;
         
         // 从配置加载阈值
         this.largeAmountThreshold = BigDecimal.valueOf(ConfigUtils.getAnomalyLargeAmountThreshold());
@@ -153,10 +156,11 @@ public class AnomalyDetector implements Analyzer {
      * @param tradeTypeCategory 交易类型（如"现金"、"转账"）
      * @param tradeSummary 交易摘要
      * @param cashFlag 现金标志
+     * @param bank 交易银行（反馈单位/开户行），用于判断是否采信现金标志列
      * @return true-是现金交易，false-非现金交易
      */
-    private boolean isCashTransaction(String tradeTypeCategory, String tradeSummary, String cashFlag) {
-        return isCashTransaction(tradeTypeCategory, tradeSummary, cashFlag,
+    private boolean isCashTransaction(String tradeTypeCategory, String tradeSummary, String cashFlag, String bank) {
+        return isCashTransaction(tradeTypeCategory, tradeSummary, cashFlag, bank,
                 depositKeywords, withdrawKeywords, keywordMatchMode);
     }
 
@@ -166,13 +170,25 @@ public class AnomalyDetector implements Analyzer {
      * @param tradeTypeCategory 交易类型
      * @param tradeSummary      交易摘要
      * @param cashFlag          现金标志
+     * @param bank              交易银行（反馈单位/开户行）；命中 cash.ignoreCashFlagBanks 时现金标志分支不生效
      * @param depositKeywords   存现词表（与异常检测同一份配置）
      * @param withdrawKeywords  取现词表（与异常检测同一份配置）
      * @param keywordMatchMode  匹配模式（CONTAINS/EQUALS）
      */
     public static boolean isCashTransaction(String tradeTypeCategory, String tradeSummary, String cashFlag,
-                                            Set<String> depositKeywords, Set<String> withdrawKeywords,
+                                            String bank, Set<String> depositKeywords, Set<String> withdrawKeywords,
                                             String keywordMatchMode) {
+        // 利息类（利息/结息/派息等）是银行付息，不属于现金存取。
+        // 前置排除，避免「存款利息」被存现词表「存款」误判；命中后不再走后续任何分支。
+        if (containsInterestKeyword(tradeTypeCategory) || containsInterestKeyword(tradeSummary)) {
+            return false;
+        }
+        // 部分银行（如兴业）的现金标志列不可靠，几乎全量标「现金交易」；
+        // 命中 cash.ignoreCashFlagBanks 的银行，现金标志分支按不成立处理，其它判定保持原样。
+        boolean ignoreCashFlag = isIgnoreCashFlagBank(bank);
+        // 交易类型/摘要已写明贷款类文本时，现金标志不作为现金判定依据，交由后续贷款分类识别。
+        // 只屏蔽现金标志，存现/取现关键词命中的记录仍按现金处理。
+        boolean loanText = containsLoanText(tradeTypeCategory) || containsLoanText(tradeSummary);
         boolean transferTradeType = false;
         // 交易类型列直接标注"现金"（trim + contains 双重保护）
         if (tradeTypeCategory != null) {
@@ -193,7 +209,7 @@ public class AnomalyDetector implements Analyzer {
         }
         // 摘要含"转账/转帐"（如"转帐存入"）时，仅凭现金标志判断，不走关键词匹配
         if (tradeSummary != null && (tradeSummary.contains("转账") || tradeSummary.contains("转帐"))) {
-            return "是".equals(cashFlag) || (cashFlag != null && cashFlag.contains("现金交易"));
+            return !ignoreCashFlag && !loanText && ("是".equals(cashFlag) || (cashFlag != null && cashFlag.contains("现金交易")));
         }
         // 信用卡相关交易不属于现金交易（如"信用卡存款"实为还款/转账）
         if (tradeSummary != null && tradeSummary.contains("信用卡")) {
@@ -218,14 +234,38 @@ public class AnomalyDetector implements Analyzer {
                             || ((tradeSummary.contains("支取")) && (tradeSummary.contains("现金")
                                     || tradeSummary.contains("ATM") || tradeSummary.contains("ＡＴＭ"))));
             return cashSpecific
-                    || "是".equals(cashFlag)
-                    || (cashFlag != null && cashFlag.contains("现金交易"));
+                    || (!ignoreCashFlag && !loanText && ("是".equals(cashFlag)
+                            || (cashFlag != null && cashFlag.contains("现金交易"))));
         }
         return exactDepositMatch ||
                KeywordMatcher.matches(tradeSummary, depositKeywords, keywordMatchMode) ||
                KeywordMatcher.matches(tradeSummary, withdrawKeywords, keywordMatchMode) ||
-               "是".equals(cashFlag) ||
-               (cashFlag != null && cashFlag.contains("现金交易"));
+               (!ignoreCashFlag && !loanText && ("是".equals(cashFlag)
+                       || (cashFlag != null && cashFlag.contains("现金交易"))));
+    }
+
+    /** 该笔交易银行是否命中 cash.ignoreCashFlagBanks（银行名关键词包含匹配，空名单恒为 false） */
+    private static boolean isIgnoreCashFlagBank(String bank) {
+        if (bank == null || bank.trim().isEmpty()) return false;
+        String text = bank.trim().toLowerCase();
+        for (String keyword : ConfigUtils.getCashIgnoreFlagBanks()) {
+            if (!keyword.isEmpty() && text.contains(keyword.toLowerCase())) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    /** 交易类型/摘要是否命中利息类排除词表（前置排除利息，避免「存款利息」被存现关键词误判） */
+    private static boolean containsInterestKeyword(String text) {
+        return KeywordMatcher.matches(text, ConfigUtils.getInterestExcludeKeywords());
+    }
+
+    /** 交易类型/摘要是否写明贷款类文本（用于屏蔽不可靠的现金标志） */
+    private static boolean containsLoanText(String text) {
+        if (text == null || text.isEmpty()) return false;
+        return text.contains("贷款") || text.contains("放款")
+                || text.contains("按揭") || text.contains("还贷");
     }
     
     /**
@@ -258,6 +298,7 @@ public class AnomalyDetector implements Analyzer {
                 String teller = getValue(row, tellerIndex);
                 String counterparty = getValue(row, counterpartyNameIndex);
                 String debitCreditFlag = getValue(row, debitCreditIndex);
+                String bank = getValue(row, feedbackUnitIndex);
 
                 // 采样日志：前10行打印交易类型列值，帮助排查
                 if (_sampleCount < 10) {
@@ -266,7 +307,7 @@ public class AnomalyDetector implements Analyzer {
                 }
 
                 if (name != null && !name.trim().isEmpty() && amount != null && time != null) {
-                    boolean isCash = isCashTransaction(tradeTypeCategory, tradeType, cashFlag);
+                    boolean isCash = isCashTransaction(tradeTypeCategory, tradeType, cashFlag, bank);
                     if (isCash) _cashCount++;
 
                     TransactionRecord record = TransactionRecord.builder()
@@ -326,7 +367,7 @@ public class AnomalyDetector implements Analyzer {
                     || record.amount == null || record.time == null) continue;
 
             // 重新计算现金标志（Pipeline 产出的 record 不含业务判断）
-            record.isCashTransaction = isCashTransaction(record.tradeType, record.summary, record.cashFlag);
+            record.isCashTransaction = isCashTransaction(record.tradeType, record.summary, record.cashFlag, record.bank);
             if (record.isCashTransaction) cashCount++;
 
             parsedRecords.add(record);

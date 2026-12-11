@@ -16,7 +16,7 @@ import java.util.List;
 import static com.bankflow.ui.visualization.TabUIHelper.*;
 
 /**
- * 银行流水分析页签 - 包含4个子页签：异常交易/关联账号/资金流向追踪/账户画像
+ * 资金流水页签 - 包含4个子页签：异常交易/交易分类/资金流向/账户画像
  * （汇总流水通过弹窗查看，由"查看汇总流水"按钮或异常交易双击触发）
  */
 public class BankFlowAnalysisTab extends JPanel {
@@ -64,7 +64,7 @@ public class BankFlowAnalysisTab extends JPanel {
         // 1. 异常交易
         anomalyPanel = new AnomalyAnalysisPanel();
         anomalyPanel.setPenetrateCallback(row -> summaryFlowPanel.penetrate(row));
-        subTabbedPane.addTab("异常交易检测", anomalyPanel);
+        subTabbedPane.addTab("异常交易", anomalyPanel);
 
         // 2. 交易类型统计
         relationshipPanel = new RelationshipAnalysisPanel();
@@ -75,16 +75,16 @@ public class BankFlowAnalysisTab extends JPanel {
                 summaryFlowPanel.showFiltered(person, name);
             }
         });
-        subTabbedPane.addTab("交易类型统计", relationshipPanel);
+        subTabbedPane.addTab("交易分类", relationshipPanel);
 
         // 3. 资金流向追踪
         fundFlowPanel = new FundFlowTrackingPanel();
         fundFlowPanel.setLocateCallback(tx -> summaryFlowPanel.locateTransactionInSummary(tx));
-        subTabbedPane.addTab("资金流向追踪", fundFlowPanel);
+        subTabbedPane.addTab("资金流向", fundFlowPanel);
 
         // 4. 账户画像
         accountProfilePanel = new AccountProfilePanel();
-        subTabbedPane.addTab("银行账户画像", accountProfilePanel);
+        subTabbedPane.addTab("账户画像", accountProfilePanel);
 
         // 5. 汇总流水面板（通过弹窗查看，不作为页签）
         summaryFlowPanel = new SummaryFlowPanel();
@@ -135,6 +135,14 @@ public class BankFlowAnalysisTab extends JPanel {
         summaryFlowPanel.setGenerateCallback(callback);
     }
 
+    /**
+     * 导出用：当前汇总流水表格视图可见行对应的模型行号（按视图顺序）；null=无筛选无排序的整表恒等顺序。
+     * 必须在 EDT 上调用。
+     */
+    public int[] snapshotSummaryVisibleRowsForExport() {
+        return summaryFlowPanel != null ? summaryFlowPanel.snapshotVisibleRowsForExport() : null;
+    }
+
     public void setOpenDirCallback(Runnable callback) {
         summaryFlowPanel.setOpenDirCallback(callback);
     }
@@ -148,13 +156,13 @@ public class BankFlowAnalysisTab extends JPanel {
     }
 
     public void showAnomalyType(String type) {
-        selectSubTab("异常交易检测");
+        selectSubTab("异常交易");
         doUpdateAnomalyAnalysis();
         anomalyPanel.showAnomalyType(type);
     }
 
     public void showTransactionTypeStatistics() {
-        selectSubTab("交易类型统计");
+        selectSubTab("交易分类");
         doUpdateRelationshipAnalysis();
     }
 

@@ -232,8 +232,8 @@ public class AccountProfilePanel extends JPanel {
         contentPanel.add(flowInfoCard);
         contentPanel.add(Box.createVerticalStrut(8));
 
-        // ======== 3. 办案关注点 ========
-        JPanel basicInfoCard = createInfoCard("办案关注点");
+        // ======== 3. 账户概况 ========
+        JPanel basicInfoCard = createInfoCard("账户概况");
         JPanel basicGrid = new JPanel(new GridLayout(3, 2, 12, 4));
         basicGrid.setBackground(Color.WHITE);
         basicGrid.setMaximumSize(new Dimension(Integer.MAX_VALUE, 80));
@@ -251,8 +251,8 @@ public class AccountProfilePanel extends JPanel {
         contentPanel.add(basicInfoCard);
         contentPanel.add(Box.createVerticalStrut(8));
 
-        // ======== 4. 重点关注 ========
-        JPanel focusInfoCard = createInfoCard("重点关注");
+        // ======== 4. 账户特征 ========
+        JPanel focusInfoCard = createInfoCard("账户特征");
         JPanel focusGrid = new JPanel(new GridLayout(2, 2, 12, 4));
         focusGrid.setBackground(Color.WHITE);
         focusGrid.setMaximumSize(new Dimension(Integer.MAX_VALUE, 56));

@@ -12,10 +12,10 @@ import com.bankflow.model.AnalysisResultStore;
 import com.bankflow.ui.AnalysisView;
 import com.bankflow.util.BankFlowLogger;
 import com.bankflow.util.ColumnIndices;
+import com.bankflow.util.NameNormalizer;
 
 import java.io.File;
 import java.util.*;
-import java.util.regex.Pattern;
 
 /**
  * 追加流水任务 - 读取新数据合并到已有数据，重新提取人员列表
@@ -24,9 +24,6 @@ import java.util.regex.Pattern;
 public class AppendDataTask {
 
     private static final BankFlowLogger log = BankFlowLogger.getLogger(AppendDataTask.class);
-
-    private static final Pattern NAME_CLEAN_PATTERN =
-            Pattern.compile("[\\s\\u3000\\u200B\\u200C\\u200D\\uFEFF]+");
 
     /**
      * 配置缺失时的兜底表头：须与主流程 21 列标准表头保持一致
@@ -119,7 +116,7 @@ public class AppendDataTask {
             if (row != null && row.size() > nameColumnIndex) {
                 String name = row.get(nameColumnIndex);
                 if (name != null) {
-                    String cleaned = NAME_CLEAN_PATTERN.matcher(name).replaceAll("").trim();
+                    String cleaned = NameNormalizer.normalize(name);
                     if (!name.equals(cleaned)) {
                         row.set(nameColumnIndex, cleaned);
                         nameCleanCount++;
@@ -134,7 +131,7 @@ public class AppendDataTask {
         for (int i = 1; i < existingData.size(); i++) {
             List<String> row = existingData.get(i);
             if (row != null && row.size() > nameColumnIndex) {
-                String name = row.get(nameColumnIndex).trim();
+                String name = NameNormalizer.normalize(row.get(nameColumnIndex));
                 if (!name.isEmpty()) {
                     uniqueNames.add(name);
                 }

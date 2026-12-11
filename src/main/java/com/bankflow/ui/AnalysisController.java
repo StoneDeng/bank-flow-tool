@@ -490,7 +490,10 @@ public class AnalysisController {
 
     // ─────────────────── 报告生成 ───────────────────
 
-    public void generateReportManual(String savePath) {
+    /**
+     * @param visibleModelRows 当前表格视图可见行对应的模型行号（按视图顺序）；null 表示整表恒等顺序
+     */
+    public void generateReportManual(String savePath, int[] visibleModelRows) {
         boolean hasData = lastFinalData != null || (allInputPaths != null && !allInputPaths.isEmpty());
         if (!hasData) {
             view.appendLog("请先加载并分析数据，再生成Excel\n");
@@ -503,7 +506,7 @@ public class AnalysisController {
         view.appendLog("正在生成报告...\n");
 
         ReportGenerationTask reportTask = new ReportGenerationTask(taskContext, savePath,
-                lastFinalData, allInputPaths, lastInputPath);
+                lastFinalData, visibleModelRows);
 
         SwingWorker<Boolean, Void> worker = new SwingWorker<Boolean, Void>() {
             @Override

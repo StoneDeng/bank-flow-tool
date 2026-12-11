@@ -1,7 +1,10 @@
 package com.bankflow.ui.visualization;
 
+import com.bankflow.analysis.AddressAnalyzer;
 import com.bankflow.model.CounterpartyRelation;
 import com.bankflow.model.PersonInfo;
+import com.bankflow.model.PropertyRecord;
+import com.bankflow.model.TransactionRecord;
 import com.bankflow.ui.UIConstants;
 import com.bankflow.ui.theme.DialogStyle;
 
@@ -32,7 +35,8 @@ import java.io.FileOutputStream;
 import static com.bankflow.ui.visualization.TabUIHelper.*;
 
 /**
- * 关联人物分析页签 - 包含3个子页签：人物列表/人员关系/碰撞分析
+ * 关系与碰撞页签 - 五个平铺子页签：人员列表 / 交集分析 / 地址碰撞 / 柜员碰撞 / 时间碰撞。
+ * 人员主体隐藏「时间碰撞」；企业主体时「地址碰撞」文案切换为「地址聚集」。
  */
 public class RelatedPersonAnalysisTab extends JPanel {
 
@@ -58,10 +62,14 @@ public class RelatedPersonAnalysisTab extends JPanel {
     private List<com.bankflow.model.TransactionRecord> crossTransactions; // 交叉对照数据源：全量流水（双腿）
     private Runnable summaryFlowCallback; // 查看汇总流水回调
 
-    // ======== 碰撞分析 ========
+    // ======== 交集分析 ========
     private CollisionAnalysisTab collisionAnalysisTab;
+    // ======== 地址碰撞 / 地址聚集（同一实例，按主体类型切文案与过滤） ========
+    private AddressCollisionTab addressCollisionTab;
     // ======== 现金柜员碰撞 ========
     private TellerCollisionTab tellerCollisionTab;
+    // ======== 时间碰撞（仅企业主体可见） ========
+    private TimeCollisionPanel timeCollisionPanel;
 
     public RelatedPersonAnalysisTab() {
         setLayout(new BorderLayout());
@@ -75,15 +83,23 @@ public class RelatedPersonAnalysisTab extends JPanel {
         personListPanel = createPersonListPanel();
         subTabbedPane.addTab("人员列表", personListPanel);
 
-        // 2. 碰撞分析
+        // 2. 交集分析
         collisionAnalysisTab = new CollisionAnalysisTab();
         subTabbedPane.addTab("交集分析", collisionAnalysisTab);
 
-        // 3. 现金柜员碰撞（目标人员取现存现的柜员号是否与其他主体共用）
+        // 3. 地址碰撞 / 地址聚集：同一个实例，按主体类型切文案与过滤
+        addressCollisionTab = new AddressCollisionTab();
+        subTabbedPane.addTab("地址碰撞", addressCollisionTab);
+
+        // 4. 现金柜员碰撞（目标人员取现存现的柜员号是否与其他主体共用）
         tellerCollisionTab = new TellerCollisionTab();
         subTabbedPane.addTab("柜员碰撞", tellerCollisionTab);
 
-        // 子页签切换时触发碰撞分析刷新
+        // 5. 时间碰撞：企业主体可见；人员主体下不保留空态页
+        timeCollisionPanel = new TimeCollisionPanel();
+        subTabbedPane.addTab("时间碰撞", timeCollisionPanel);
+
+        // 子页签切换时触发交集分析刷新
         subTabbedPane.addChangeListener(e -> {
             int idx = subTabbedPane.getSelectedIndex();
             if (idx >= 0 && subTabbedPane.getComponentAt(idx) == collisionAnalysisTab) {
@@ -92,7 +108,51 @@ public class RelatedPersonAnalysisTab extends JPanel {
             }
         });
 
+        // 默认人员主体：隐藏时间碰撞
+        setSubjectType(false);
+
         add(subTabbedPane, BorderLayout.CENTER);
+    }
+
+    // ==================== 主体类型 ====================
+
+    /**
+     * 切换主体类型：企业主体显示「地址聚集」并把「时间碰撞」加入子页签；
+     * 人员主体显示「地址碰撞」并移除「时间碰撞」，不保留空态页。
+     */
+    public void setSubjectType(boolean organization) {
+        if (addressCollisionTab != null) {
+            addressCollisionTab.setSubjectType(organization);
+        }
+        int addressIndex = indexOfComponent(addressCollisionTab);
+        if (addressIndex >= 0) {
+            subTabbedPane.setTitleAt(addressIndex, organization ? "地址聚集" : "地址碰撞");
+        }
+        int timeIndex = indexOfComponent(timeCollisionPanel);
+        if (organization) {
+            if (timeIndex < 0) {
+                subTabbedPane.addTab("时间碰撞", timeCollisionPanel);
+            }
+        } else if (timeIndex >= 0) {
+            subTabbedPane.remove(timeCollisionPanel);
+        }
+        subTabbedPane.revalidate();
+        subTabbedPane.repaint();
+    }
+
+    /** 当前分析主体名称：地址碰撞按该主体过滤 */
+    public void setSubjectName(String subjectName) {
+        if (addressCollisionTab != null) {
+            addressCollisionTab.setSubjectName(subjectName);
+        }
+    }
+
+    private int indexOfComponent(Component component) {
+        if (component == null) return -1;
+        for (int i = 0; i < subTabbedPane.getTabCount(); i++) {
+            if (subTabbedPane.getComponentAt(i) == component) return i;
+        }
+        return -1;
     }
 
     // ==================== 公共更新方法 ====================
@@ -149,7 +209,52 @@ public class RelatedPersonAnalysisTab extends JPanel {
         if (currentDetailDialog != null) { currentDetailDialog.dispose(); currentDetailDialog = null; }
         counterpartyTableModel.setRowCount(0);
         currentPersonName = null;
+        if (addressCollisionTab != null) addressCollisionTab.clearAll();
         if (tellerCollisionTab != null) tellerCollisionTab.clear();
+        if (timeCollisionPanel != null) timeCollisionPanel.clearAll();
+    }
+
+    // ==================== 地址碰撞 / 地址聚集 ====================
+
+    /** 地址数据只推给本页签的地址子页签（人员/企业共用同一实例） */
+    public void setAddressCollisionData(List<AddressAnalyzer.AddressCollisionResult> collisions,
+                                         List<PropertyRecord> properties,
+                                         List<AddressAnalyzer.AddressEntry> addresses) {
+        if (addressCollisionTab != null) {
+            addressCollisionTab.setAddressCollisionData(collisions, properties, addresses);
+        }
+    }
+
+    /** 地址碰撞明细双击 → 跳转对应分析主体 */
+    public void setAddressNavigateCallback(java.util.function.Consumer<String> callback) {
+        if (addressCollisionTab != null) addressCollisionTab.setNavigateCallback(callback);
+    }
+
+    // ==================== 时间碰撞（企业主体） ====================
+
+    public void setTimeSubject(String subjectName) {
+        if (timeCollisionPanel != null) timeCollisionPanel.setSubject(subjectName);
+    }
+
+    public void setTimeRegistration(com.bankflow.model.CompanyRegistration registration) {
+        if (timeCollisionPanel != null) timeCollisionPanel.setRegistration(registration);
+    }
+
+    public void setTimeTransactions(List<TransactionRecord> transactions) {
+        if (timeCollisionPanel != null) timeCollisionPanel.setTransactions(transactions);
+    }
+
+    public void setTimeAffiliations(java.util.List<com.bankflow.model.CompanyAffiliation> list) {
+        if (timeCollisionPanel != null) timeCollisionPanel.setAffiliations(list);
+    }
+
+    public void setTimePersonCandidates(java.util.List<String> names) {
+        if (timeCollisionPanel != null) timeCollisionPanel.setPersonCandidates(names);
+    }
+
+    /** 资金爆发期（50 万口径）跨页签共享给时间碰撞 */
+    public void setSharedBursts(java.util.List<com.bankflow.model.BurstPeriod> bursts) {
+        if (timeCollisionPanel != null) timeCollisionPanel.setSharedBursts(bursts);
     }
 
     // ==================== 人物列表面板 ====================
@@ -649,6 +754,13 @@ public class RelatedPersonAnalysisTab extends JPanel {
     // 设计令牌（克制配色，对齐"编辑档案"弹窗风格）
     // 关联人详情弹窗设计令牌已收敛到 UIConstants.DETAIL_*
 
+    /**
+     * 详情弹窗 KV 值列的保守折行宽度。
+     * 弹窗最小 600 宽，扣除根边距、滚动条、卡片与卡片内边距、标签列后，值列实际可用约 430px。
+     * 构建期父容器尚未分配宽度，JTextArea 会按长文本单行返回首选高度，需先按该宽度量出折行高度。
+     */
+    private static final int DETAIL_KV_VALUE_WRAP_WIDTH = 400;
+
     private static boolean notEmpty(String s) { return s != null && !s.isEmpty(); }
 
     /** 只读但可鼠标选择复制的多行文本（透明背景、自动换行），替代不可选中的 JLabel */
@@ -815,6 +927,14 @@ public class RelatedPersonAnalysisTab extends JPanel {
         gc.insets = new Insets(3, 0, 3, 0);
         // 值用只读 JTextArea：自动换行 + 可鼠标选择复制（替代固定宽度的 HTML JLabel）
         JTextArea v = selectableText(value, UIConstants.LABEL_FONT, UIConstants.DETAIL_TEXT_FG);
+        // 构建期父容器还没分配宽度，JTextArea 会按长文本单行返回首选高度；
+        // 弹窗实际更窄、文本折行后需要更高，而卡片内框按构建期首选高度锁高，
+        // 第二行就会被裁掉（航班同行人只看到去程、回程看不到）。
+        // 这里先按值列可用宽度的保守值量一次折行后的高度并固定为首选高度，
+        // 让父布局一开始就按多行高度分配空间，航班/铁路等多记录卡片表现一致。
+        v.setSize(DETAIL_KV_VALUE_WRAP_WIDTH, Short.MAX_VALUE);
+        Dimension wrapped = v.getPreferredSize();
+        v.setPreferredSize(new Dimension(wrapped.width, wrapped.height));
         p.add(v, gc);
         return row + 1;
     }

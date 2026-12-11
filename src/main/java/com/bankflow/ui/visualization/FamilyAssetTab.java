@@ -7,7 +7,6 @@ import com.bankflow.model.PropertyRecord;
 import com.bankflow.model.TaxIncomeRecord;
 import com.bankflow.model.VehicleRecord;
 import com.bankflow.model.TransactionRecord;
-import com.bankflow.analysis.AddressAnalyzer;
 import com.bankflow.analysis.IncomeGapAnalyzer;
 import com.bankflow.ui.UIConstants;
 
@@ -23,8 +22,8 @@ import java.util.List;
 import static com.bankflow.ui.visualization.TabUIHelper.*;
 
 /**
- * 人物画像分析页签（原：家庭资产分析）
- * 现有子页签：家庭资产、地址碰撞、履历时间轴；后续消费画像等画像类子页签直接在此添加
+ * 人物画像页签（原：家庭资产分析）
+ * 子页签：家庭资产、履历时间轴、关联企业、收支缺口
  */
 public class FamilyAssetTab extends JPanel {
 
@@ -64,7 +63,6 @@ public class FamilyAssetTab extends JPanel {
 
     // 子页签
     private JTabbedPane subTabbedPane;
-    private AddressCollisionTab addressCollisionTab;
     private ResumeTimelineTab resumeTimelineTab;
     private AffiliationPanel affiliationPanel;
     private IncomeGapPanel incomeGapPanel;
@@ -155,19 +153,15 @@ public class FamilyAssetTab extends JPanel {
 
         subTabbedPane.addTab("家庭资产", familyAssetPanel);
 
-        // Tab 2: 地址碰撞
-        addressCollisionTab = new AddressCollisionTab();
-        subTabbedPane.addTab("地址碰撞", addressCollisionTab);
-
-        // Tab 3: 履历时间轴
+        // Tab 2: 履历时间轴
         resumeTimelineTab = new ResumeTimelineTab();
         subTabbedPane.addTab("履历时间轴", resumeTimelineTab);
 
-        // Tab 4: 关联企业（人企任职关系）
+        // Tab 3: 关联企业（人企任职关系）
         affiliationPanel = new AffiliationPanel(AffiliationPanel.Mode.PERSON);
         subTabbedPane.addTab("关联企业", affiliationPanel);
 
-        // Tab 5: 收支缺口审计（合法收入 vs 资产消费缺口）
+        // Tab 4: 收支缺口审计（合法收入 vs 资产消费缺口）
         incomeGapPanel = new IncomeGapPanel();
         subTabbedPane.addTab("收支缺口", incomeGapPanel);
 
@@ -411,24 +405,12 @@ public class FamilyAssetTab extends JPanel {
         familyPersonListModel.clear();
         familyContentPanel.removeAll();
         if (familyStatCardsPanel != null) familyStatCardsPanel.removeAll();
-        if (addressCollisionTab != null) addressCollisionTab.clearAll();
         if (resumeTimelineTab != null) resumeTimelineTab.clearAll();
         if (affiliationPanel != null) affiliationPanel.clearAll();
         if (incomeGapPanel != null) incomeGapPanel.clearAll();
         transactions = null; // 清掉旧的流水，避免切案件后仍用上一案件数据做碰撞
         personCategorySummaries = new LinkedHashMap<>();
         showFamilyAssetEmptyHint();
-    }
-
-    /**
-     * 设置地址碰撞分析数据
-     */
-    public void setAddressCollisionData(List<AddressAnalyzer.AddressCollisionResult> collisions,
-                                         List<PropertyRecord> properties,
-                                         List<AddressAnalyzer.AddressEntry> addresses) {
-        if (addressCollisionTab != null) {
-            addressCollisionTab.setAddressCollisionData(collisions, properties, addresses);
-        }
     }
 
     // ==================== 内部方法 ====================

@@ -215,8 +215,8 @@ public class ResumeTimelineTab extends JPanel {
         emptyHintPanel.setBackground(UIConstants.PAGE_BG);
         JLabel hint = new JLabel("<html><div style='text-align:center;color:"
                 + com.bankflow.ui.theme.Colors.toHex(UIConstants.TEXT_PLACEHOLDER) + ";'>"
-                + "<h2>履历时间轴</h2><p>点击左上角「上传人事档案表」，查看职业履历、任期资金画像与叠加明细</p>"
-                + "<p style='font-size:11px;'>解析结果会按案件缓存，切换人员或重启后自动恢复</p></div></html>");
+                + "<h2>履历时间轴</h2><p>暂无履历数据，请先上传人事档案表</p>"
+                + "<p style='font-size:11px;'>点击左上角「上传人事档案表」后可查看职业履历、任期资金画像与叠加明细；解析结果会按案件缓存</p></div></html>");
         emptyHintPanel.add(hint);
 
         showEmptyHint();
@@ -396,7 +396,10 @@ public class ResumeTimelineTab extends JPanel {
 
         if (currentRecord != null) {
             if (!matchByName(currentRecord.getName(), targetPerson)) {
-                // 目标人员切换后，档案不再匹配，先清空再尝试恢复该人员自己的缓存
+                // 目标人员切换后，档案不再匹配，先清空再尝试恢复该人员自己的缓存；
+                // 同时作废在途分析，避免旧档案结果回来后按空档案渲染而抛空指针
+                renderVersion++;
+                renderQueued = false;
                 currentRecord = null;
                 tenureProfile = null;
                 soloEntry = null;
@@ -1037,6 +1040,11 @@ public class ResumeTimelineTab extends JPanel {
                 if (version != renderVersion) return;
                 try {
                     RenderResult result = get();
+                    // 档案已被切换/清空（如切到未上传档案的人员）：按正常空态处理，避免空指针
+                    if (currentRecord == null) {
+                        showEmptyHint();
+                        return;
+                    }
                     tenureProfile = result.profile;
                     paintResult(result);
                 } catch (Exception ex) {
@@ -1064,6 +1072,11 @@ public class ResumeTimelineTab extends JPanel {
     }
 
     private void paintResult(RenderResult result) {
+        // 空档案属于正常空态，不进入渲染与异常链路
+        if (currentRecord == null) {
+            showEmptyHint();
+            return;
+        }
         contentPanel.removeAll();
         showCenter(scrollPane);
 
@@ -1212,7 +1225,7 @@ public class ResumeTimelineTab extends JPanel {
         body.setOpaque(false);
 
         if (segments.isEmpty()) {
-            JLabel none = new JLabel("未解析到履历条目");
+            JLabel none = new JLabel("暂无履历数据：人事档案中没有可展示的履历条目，请重新上传人事档案表或在「编辑档案」中补充");
             none.setFont(UIConstants.SMALL_FONT);
             none.setForeground(UIConstants.TEXT_SECONDARY);
             body.add(none);

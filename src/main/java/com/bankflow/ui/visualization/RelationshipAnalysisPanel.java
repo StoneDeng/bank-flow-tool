@@ -1,5 +1,6 @@
 package com.bankflow.ui.visualization;
 
+import com.bankflow.analysis.HolidayCalendar;
 import com.bankflow.analysis.RelationshipAnalyzer.Relationship;
 import com.bankflow.analysis.TransactionCategoryAnalyzer;
 import com.bankflow.ui.UIConstants;
@@ -42,6 +43,17 @@ public class RelationshipAnalysisPanel extends JPanel {
     private String subTypeFilter;
     /** 分析层算好的大类口径，界面只读 */
     private TransactionCategoryAnalyzer.Summary categorySummary;
+    /** 时间性质筛选：null=全部；否则为 节假日 / 节前三天 / 节假日加前三天 */
+    private String cashNatureFilter;
+    private static final String NATURE_FILTER_ALL = "全部";
+    private static final String NATURE_FILTER_HOLIDAY = HolidayCalendar.TimeNature.HOLIDAY.label();
+    private static final String NATURE_FILTER_PRE = HolidayCalendar.TimeNature.PRE_HOLIDAY.label();
+    private static final String NATURE_FILTER_BOTH = "节假日加前三天";
+    private JComboBox<String> timeNatureCombo;
+    /** 时间性质筛选行容器：仅当子类筛选为「现金存取」时显示 */
+    private JPanel timeNatureFilterPanel;
+    /** 程序重置下拉框时抑制监听器，避免重复刷新 */
+    private boolean syncingTimeNatureCombo;
 
     private final Map<String, JPanel> majorCardPanels = new LinkedHashMap<>();
     private final Map<String, Color> majorCardColors = new LinkedHashMap<>();
@@ -94,6 +106,8 @@ public class RelationshipAnalysisPanel extends JPanel {
         this.categorySummary = summary;
         this.majorFilter = null;
         this.subTypeFilter = null;
+        clearTimeNatureFilter();
+        updateTimeNatureFilterVisibility();
         refreshMajorCards();
         refreshCounterpartyOverview();
         refreshSubChips();
@@ -107,6 +121,8 @@ public class RelationshipAnalysisPanel extends JPanel {
         categorySummary = null;
         majorFilter = null;
         subTypeFilter = null;
+        clearTimeNatureFilter();
+        updateTimeNatureFilterVisibility();
         majorCardPanels.clear();
         majorCardColors.clear();
         rowIntimate.clear();
@@ -184,6 +200,13 @@ public class RelationshipAnalysisPanel extends JPanel {
         headerGbc.gridy = 2;
         headerGbc.insets = new Insets(0, 0, 0, 0);
         header.add(suspicionFilter, headerGbc);
+
+        // 节假日存取现筛查：时间性质筛选仅在「待核实 → 现金存取」子类下显示
+        timeNatureFilterPanel = createTimeNatureFilter();
+        timeNatureFilterPanel.setVisible(false);
+        headerGbc.gridy = 3;
+        headerGbc.insets = new Insets(UIConstants.SPACING_SM, 0, 0, 0);
+        header.add(timeNatureFilterPanel, headerGbc);
 
         centerPanel.add(header, BorderLayout.NORTH);
 
@@ -294,6 +317,91 @@ public class RelationshipAnalysisPanel extends JPanel {
         return panel;
     }
 
+    // ==================== 节假日存取现筛查 ====================
+
+    /** 时间性质筛选：全部 / 节假日 / 节前三天 / 节假日加前三天（选中后只看对应现金存取明细） */
+    private JPanel createTimeNatureFilter() {
+        JPanel filter = createFilterGroup("时间性质筛选", new FlowLayout(FlowLayout.LEFT, 12, 0));
+        JPanel content = (JPanel) filter.getClientProperty("filterContent");
+        timeNatureCombo = new JComboBox<>(new String[]{
+                NATURE_FILTER_ALL, NATURE_FILTER_HOLIDAY, NATURE_FILTER_PRE, NATURE_FILTER_BOTH});
+        timeNatureCombo.setFont(SMALL_FONT);
+        timeNatureCombo.setToolTipText("按交易日期筛选现金存取：节假日 / 节前三天 / 节假日加前三天");
+        timeNatureCombo.addActionListener(e -> applyTimeNatureFilter());
+        content.add(timeNatureCombo);
+        return filter;
+    }
+
+    /** 切换时间性质筛选：只在「现金存取」子类范围内生效 */
+    private void applyTimeNatureFilter() {
+        if (syncingTimeNatureCombo) return;
+        Object selected = timeNatureCombo != null ? timeNatureCombo.getSelectedItem() : null;
+        String sel = selected != null ? selected.toString() : NATURE_FILTER_ALL;
+        cashNatureFilter = NATURE_FILTER_ALL.equals(sel) ? null : sel;
+        refreshCounterpartyOverview();
+        populateRelationshipTable();
+    }
+
+    /** 时间性质筛选行仅在子类筛选为「现金存取」时显示；隐藏时立即把筛选值复位为全部 */
+    private void updateTimeNatureFilterVisibility() {
+        boolean visible = categorySummary != null
+                && TransactionCategoryAnalyzer.SUB_CASH.equals(subTypeFilter);
+        if (timeNatureFilterPanel != null) {
+            timeNatureFilterPanel.setVisible(visible);
+            Container parent = timeNatureFilterPanel.getParent();
+            if (parent != null) {
+                parent.revalidate();
+                parent.repaint();
+            }
+        }
+        if (!visible) clearTimeNatureFilter();
+    }
+
+    /** 重置时间性质筛选（不触发下拉框监听） */
+    private void clearTimeNatureFilter() {
+        cashNatureFilter = null;
+        if (timeNatureCombo != null
+                && !NATURE_FILTER_ALL.equals(String.valueOf(timeNatureCombo.getSelectedItem()))) {
+            syncingTimeNatureCombo = true;
+            timeNatureCombo.setSelectedItem(NATURE_FILTER_ALL);
+            syncingTimeNatureCombo = false;
+        }
+    }
+
+    private boolean cashNatureFilterActive() {
+        return cashNatureFilter != null && categorySummary != null;
+    }
+
+    private boolean matchesCashNature(HolidayCalendar.TimeNature nature) {
+        if (cashNatureFilter == null || nature == null) return false;
+        if (NATURE_FILTER_HOLIDAY.equals(cashNatureFilter)) {
+            return nature == HolidayCalendar.TimeNature.HOLIDAY;
+        }
+        if (NATURE_FILTER_PRE.equals(cashNatureFilter)) {
+            return nature == HolidayCalendar.TimeNature.PRE_HOLIDAY;
+        }
+        if (NATURE_FILTER_BOTH.equals(cashNatureFilter)) {
+            return nature == HolidayCalendar.TimeNature.HOLIDAY
+                    || nature == HolidayCalendar.TimeNature.PRE_HOLIDAY;
+        }
+        return false;
+    }
+
+    /** 时间性质筛选下的现金存取聚合行 */
+    private static final class CashAgg {
+        String key;
+        String name;
+        BigDecimal income = BigDecimal.ZERO;
+        BigDecimal expense = BigDecimal.ZERO;
+        int count;
+        LocalDateTime first;
+        LocalDateTime last;
+
+        BigDecimal gross() {
+            return income.add(expense);
+        }
+    }
+
     // ==================== 六张大类卡 ====================
 
     private void refreshMajorCards() {
@@ -362,8 +470,10 @@ public class RelationshipAnalysisPanel extends JPanel {
 
     /** 切换大类筛选：子类胶囊随之重建，明细只做过滤不重新统计 */
     private void applyMajorFilter(String major) {
+        clearTimeNatureFilter();
         majorFilter = major.equals(majorFilter) ? null : major;
         subTypeFilter = null;
+        updateTimeNatureFilterVisibility();
         for (Map.Entry<String, JPanel> entry : majorCardPanels.entrySet()) {
             styleMajorCard(entry.getValue(), entry.getKey().equals(majorFilter), majorCardColors.get(entry.getKey()));
         }
@@ -547,7 +657,9 @@ public class RelationshipAnalysisPanel extends JPanel {
     private static final Color CHIP_ACTIVE_BG = new Color(0x2F, 0x34, 0x38);
 
     private void applySubTypeFilter(String sub) {
+        clearTimeNatureFilter();
         subTypeFilter = sub.equals(subTypeFilter) ? null : sub;
+        updateTimeNatureFilterVisibility();
         refreshSubChips();
         refreshCounterpartyOverview();
         populateRelationshipTable();
@@ -563,13 +675,19 @@ public class RelationshipAnalysisPanel extends JPanel {
         if (categorySummary == null || counterparty == null) return Collections.emptyList();
         String key = nameKey(counterparty);
         Set<Integer> rows = new TreeSet<>();
+        boolean cashScope = cashNatureFilterActive();
         for (TransactionCategoryAnalyzer.PeriodRecord pr : categorySummary.periodRecords) {
             if (pr == null || pr.record == null || pr.record.sourceRowIndex < 0) continue;
-            // 子类视图下只穿透当前子类的记录，保证明细与行上的切片数字一致
-            if (subTypeFilter != null && !subTypeFilter.equals(pr.sub)) continue;
-            // 大类视图下还要按当前大类收敛：空对手方（key 为空串）会把工资/现金/消费等
-            // 各大类的无对手方记录都算进同一个桶，只按 key 匹配就会捞多
-            if (subTypeFilter == null && majorFilter != null && !majorFilter.equals(pr.major)) continue;
+            if (cashScope) {
+                // 时间性质视图：只穿透同性质、同对手方的现金存取记录
+                if (!pr.cash || !matchesCashNature(pr.timeNature)) continue;
+            } else {
+                // 子类视图下只穿透当前子类的记录，保证明细与行上的切片数字一致
+                if (subTypeFilter != null && !subTypeFilter.equals(pr.sub)) continue;
+                // 大类视图下还要按当前大类收敛：空对手方（key 为空串）会把工资/现金/消费等
+                // 各大类的无对手方记录都算进同一个桶，只按 key 匹配就会捞多
+                if (subTypeFilter == null && majorFilter != null && !majorFilter.equals(pr.major)) continue;
+            }
             if (key.equals(nameKey(pr.counterparty))) rows.add(pr.record.sourceRowIndex);
         }
         return new ArrayList<>(rows);
@@ -646,7 +764,10 @@ public class RelationshipAnalysisPanel extends JPanel {
         Set<String> subParties = subScoped && categorySummary != null
                 ? categorySummary.partiesOfSub(subTypeFilter) : null;
 
-        if (subScoped && subParties != null && !subParties.isEmpty()) {
+        if (cashNatureFilterActive()) {
+            // 节假日存取现筛查：只展示命中时间性质的现金存取对手方切片
+            fillCashNatureRows(dateFmt, fLevel, selLevels, rows, intimateFlags);
+        } else if (subScoped && subParties != null && !subParties.isEmpty()) {
             // 子类视图：行直接来自分类层的对手方切片。分类里有、关联分析列表里没有
             // （或名字对不上）的对手方也要出行，不能靠关系全量名单兜底
             fillSubScopedRows(subTypeFilter, dateFmt, fLevel, selLevels, rows, intimateFlags);
@@ -791,6 +912,64 @@ public class RelationshipAnalysisPanel extends JPanel {
      * 与胶囊的「对手方 N / 笔数 / 转入 / 转出」同一份数据；
      * 关联分析列表里没有该对手方（如空对手方的现金存取）时仍出行，疑似级别按低处理。
      */
+    /**
+     * 时间性质筛选的行：只取命中性质（节假日 / 节前三天 / 两者）的现金存取记录，
+     * 按对手方聚合转入、转出与笔数。时间性质与现金标记均为分析阶段缓存，界面不重算。
+     */
+    private void fillCashNatureRows(DateTimeFormatter dateFmt, boolean fLevel, Set<String> selLevels,
+                                    List<Object[]> rows, List<Boolean> intimateFlags) {
+        Map<String, CashAgg> aggMap = new LinkedHashMap<>();
+        for (TransactionCategoryAnalyzer.PeriodRecord pr : categorySummary.periodRecords) {
+            if (pr == null || !pr.cash || !matchesCashNature(pr.timeNature)) continue;
+            String key = pr.partyKey != null ? pr.partyKey : nameKey(pr.counterparty);
+            CashAgg agg = aggMap.get(key);
+            if (agg == null) {
+                agg = new CashAgg();
+                agg.key = key;
+                agg.name = pr.counterparty;
+                aggMap.put(key, agg);
+            }
+            BigDecimal amt = pr.amount != null ? pr.amount.abs() : BigDecimal.ZERO;
+            if (pr.income) agg.income = agg.income.add(amt);
+            else agg.expense = agg.expense.add(amt);
+            agg.count++;
+            LocalDateTime t = pr.record != null ? pr.record.time : null;
+            if (t != null) {
+                if (agg.first == null || t.isBefore(agg.first)) agg.first = t;
+                if (agg.last == null || t.isAfter(agg.last)) agg.last = t;
+            }
+        }
+        if (aggMap.isEmpty()) return;
+
+        Map<String, Relationship> relByKey = new HashMap<>();
+        for (Relationship r : currentRelationships) relByKey.putIfAbsent(nameKey(r.getName()), r);
+
+        List<CashAgg> ordered = new ArrayList<>(aggMap.values());
+        ordered.sort((a, b) -> b.gross().compareTo(a.gross()));
+        for (CashAgg agg : ordered) {
+            Relationship rel = relByKey.get(agg.key);
+            String name = agg.name != null && !agg.name.isEmpty()
+                    ? agg.name : TransactionCategoryAnalyzer.SUB_MISSING_PARTY;
+            boolean family = isFamilyMember(name);
+            String suspLevel = rel != null && rel.getSuspicionLevel() != null ? rel.getSuspicionLevel() : "低";
+            if (family) suspLevel = "低";
+            if (fLevel && !selLevels.contains(suspLevel)) continue;
+            String timeRange = "";
+            if (agg.first != null && agg.last != null) {
+                timeRange = agg.first.format(dateFmt) + " ~ " + agg.last.format(dateFmt);
+            }
+            rows.add(new Object[]{
+                name, TransactionCategoryAnalyzer.SUB_CASH, agg.count,
+                formatAmount(agg.income), formatAmount(agg.expense),
+                formatNetAmount(agg.income.subtract(agg.expense)),
+                suspLevel, timeRange
+            });
+            intimateFlags.add(false);
+            rowPartyKeys.add(agg.key);
+            rowRelationships.add(rel);
+        }
+    }
+
     private void fillSubScopedRows(String sub, DateTimeFormatter dateFmt, boolean fLevel, Set<String> selLevels,
                                    List<Object[]> rows, List<Boolean> intimateFlags) {
         Map<String, Relationship> relByKey = new HashMap<>();

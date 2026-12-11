@@ -3136,6 +3136,17 @@ public class SummaryFlowPanel extends JPanel {
         }
     }
 
+    /**
+     * 导出用：按当前表格视图顺序快照可见行对应的模型行号（0 基）。
+     * 无筛选且无排序时返回 null，表示视图与整表恒等，调用方直接按行号遍历；
+     * 必须在 EDT 上调用（内部读取 JTable / RowSorter 的视图状态）。
+     */
+    public int[] snapshotVisibleRowsForExport() {
+        if (summaryFlowTable == null || summaryFlowTableModel == null) return null;
+        return snapshotVisibleModelRows(summaryFlowTable.getRowCount(),
+                summaryFlowTableModel.getRowCount());
+    }
+
     public void clearAll() {
         deduplicatedData = null;
         dataHeaders = null;

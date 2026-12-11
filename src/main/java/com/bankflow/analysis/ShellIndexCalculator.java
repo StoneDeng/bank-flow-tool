@@ -148,7 +148,7 @@ public final class ShellIndexCalculator {
             r.score += earlyScore;
             r.detailLines.add("首笔流水距成立：" + gap + " 天（≤90 天 +" + AppConfig.SHELL_EARLY_90
                     + "，≤1 年 +" + AppConfig.SHELL_EARLY_365 + "）　+" + earlyScore
-                    + (gap < 0 ? "（流水早于成立日期，重点关注）" : ""));
+                    + (gap < 0 ? "（流水早于成立日期，需重点核实）" : ""));
         }
 
         r.score = Math.min(100, r.score);

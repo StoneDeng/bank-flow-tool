@@ -1,6 +1,7 @@
 package com.bankflow.model;
 
 import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.HashMap;
 import java.util.HashSet;
 import java.util.List;
@@ -82,6 +83,27 @@ public class RelationshipInfo {
 
     public List<Map<String, Object>> getRecordList() { return recordList; }
     public void addRecord(Map<String, Object> record) { if (this.recordList == null) this.recordList = new ArrayList<>(); this.recordList.add(record); }
+
+    /**
+     * 近亲属关系白名单：只用于交易分类里的「家庭往来」。
+     * 姨、姑、叔、伯、舅、侄、甥、朋友等不计入；关系缺失时保留原口径（视为家庭关系）。
+     */
+    private static final Set<String> CLOSE_RELATIONS = new HashSet<>(Arrays.asList(
+            "配偶", "夫", "妻", "丈夫", "妻子",
+            "父", "母", "父亲", "母亲", "父母",
+            "子", "女", "儿子", "女儿", "子女",
+            "兄", "弟", "姐", "妹", "兄弟", "姐妹",
+            "妻弟", "妻妹", "妻兄", "妻姐", "夫弟", "夫妹", "夫兄", "夫姐",
+            "祖父", "祖母", "外祖父", "外祖母", "爷爷", "奶奶", "姥爷", "姥姥",
+            "孙", "孙女", "孙子", "外孙", "外孙女"
+    ));
+
+    public static boolean isCloseRelative(String relation) {
+        if (relation == null) return true;
+        String r = relation.replaceAll("\\s+", "").trim();
+        if (r.isEmpty()) return true;
+        return CLOSE_RELATIONS.contains(r);
+    }
 
     @Override
     public boolean equals(Object o) {

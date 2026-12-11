@@ -1211,7 +1211,9 @@ public class BankFlowUI extends JFrame implements AnalysisView {
                 log.warning("保存输出目录配置失败：" + ex.getMessage());
             }
         }
-        analysisController.generateReportManual(targetFile.getAbsolutePath());
+        // EDT 上先快照当前表格视图的可见行（筛选/排序后顺序），导出只写这些行
+        int[] visibleModelRows = visualizationPanel.snapshotSummaryVisibleRowsForExport();
+        analysisController.generateReportManual(targetFile.getAbsolutePath(), visibleModelRows);
     }
 
     private void saveLastPathsToConfig() {

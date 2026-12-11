@@ -562,7 +562,7 @@ public class OverviewTab extends JPanel {
         JPanel footer = new JPanel(new FlowLayout(FlowLayout.LEFT, 0, 0));
         footer.setBackground(UIConstants.CARD_BG);
         footer.setBorder(new EmptyBorder(8, 0, 0, 0));
-        JLabel hint = new JLabel("详见「银行流水分析」页签");
+        JLabel hint = new JLabel("详见「资金流水」页签");
         hint.setFont(CAPTION_FONT.deriveFont(Font.ITALIC));
         hint.setForeground(UIConstants.TEXT_SECONDARY);
         footer.add(hint);
@@ -619,7 +619,7 @@ public class OverviewTab extends JPanel {
         JPanel footer = new JPanel(new FlowLayout(FlowLayout.LEFT, 0, 0));
         footer.setBackground(UIConstants.CARD_BG);
         footer.setBorder(new EmptyBorder(8, 0, 0, 0));
-        JLabel hint = new JLabel("详见「人物画像分析」页签");
+        JLabel hint = new JLabel("详见「人物画像」页签");
         hint.setFont(CAPTION_FONT.deriveFont(Font.ITALIC));
         hint.setForeground(UIConstants.TEXT_SECONDARY);
         footer.add(hint);

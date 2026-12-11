@@ -40,7 +40,15 @@ public class PersonInfo {
     // 合并另一个PersonInfo的信息（去重用）
     public void merge(PersonInfo other) {
         if (other.idCard != null && !other.idCard.isEmpty()) {
-            this.idCard = other.idCard;
+            // 同名不同人：优先保留与已知出生日期一致的证件号，避免同名他人账户的证件号覆盖主体
+            String knownBirth = birthDigits(this);
+            if (knownBirth == null) knownBirth = birthDigits(other);
+            boolean currentMatches = idMatchesBirth(this.idCard, knownBirth);
+            boolean incomingMatches = idMatchesBirth(other.idCard, knownBirth);
+            if (this.idCard == null || this.idCard.isEmpty()
+                    || (incomingMatches && !currentMatches)) {
+                this.idCard = other.idCard;
+            }
         }
         if (other.phone != null && !other.phone.isEmpty()) {
             this.phone = other.phone;
@@ -73,6 +81,21 @@ public class PersonInfo {
                 this.attributes.put(key, value);
             }
         }
+    }
+
+    /** 取出生日期数字（支持 1968-03-07 / 1968.03.07 / 1968/03/07） */
+    private static String birthDigits(PersonInfo p) {
+        Object v = p.attributes.get("出生日期");
+        if (v == null) v = p.attributes.get("birthDate");
+        if (v == null) return null;
+        String digits = String.valueOf(v).replaceAll("[^0-9]", "");
+        return digits.length() >= 8 ? digits.substring(0, 8) : null;
+    }
+
+    /** 证件号第 7-14 位是否为指定出生日期 */
+    private static boolean idMatchesBirth(String idCard, String birthDigits) {
+        return idCard != null && idCard.length() >= 14 && birthDigits != null
+                && birthDigits.equals(idCard.substring(6, 14));
     }
 
     // 扩展属性操作

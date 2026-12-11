@@ -57,35 +57,58 @@ public class ExcelWriterImpl {
     }
 
     /**
-     * 生成报告用 Excel：包含流水汇总 sheet + 核查标注 + 参数快照 + 结论页（HTML 报告模块已移除）
+     * 流式行数据源：按行号取一行（0 为表头）。
+     * 调用方可以在取行时临时拼接附加列，无需为导出复制第二份全表。
      */
-    public void writeReportExcel(String outputPath, List<List<String>> mergedRows) {
-        logger.info("开始生成报告Excel（仅流水汇总）: " + outputPath);
-        
+    @FunctionalInterface
+    public interface RowSource {
+        List<String> rowAt(int rowIndex);
+    }
+
+    /**
+     * 生成报告用 Excel：仅流水汇总 sheet。
+     * 按行从 {@link RowSource} 取数直接写入 SXSSFWorkbook，内存占用不随行数线性增长。
+     *
+     * @param rowCount     总行数（含表头）
+     * @param rowSource    行数据源，rowAt(0) 为表头
+     * @param progressSink 进度回调（10~95 按已写行数推进）；为 null 时走全局进度回调
+     */
+    public void writeReportExcel(String outputPath, int rowCount, RowSource rowSource,
+                                 BiConsumer<Integer, String> progressSink) {
+        logger.info("开始生成报告Excel（流式写出，数据行=" + Math.max(0, rowCount - 1) + "）: " + outputPath);
+
         try (SXSSFWorkbook workbook = new SXSSFWorkbook(exportConfig.getRowAccessWindowSize())) {
             workbook.setCompressTempFiles(exportConfig.isCompressTempFiles());
             StyleManager styleManager = new StyleManager(workbook, exportConfig);
-            
+
             Sheet dataSheet = workbook.createSheet("流水汇总");
-            writeDataSheet(dataSheet, mergedRows, styleManager);
-            
+            writeDataSheet(dataSheet, rowCount, rowSource, styleManager, progressSink);
+
             try (FileOutputStream fos = new FileOutputStream(outputPath)) {
                 workbook.write(fos);
             }
             workbook.dispose();
-            
-            updateProgress(100, "报告Excel已生成: " + outputPath);
-            logger.info("报告Excel生成完成");
+
+            report(progressSink, 100, "报告Excel已生成: " + outputPath);
+            logger.info("报告Excel生成完成，共 " + rowCount + " 行（含表头）");
         } catch (Exception e) {
-            updateProgress(-1, "生成报告Excel失败: " + e.getMessage());
+            report(progressSink, -1, "生成报告Excel失败: " + e.getMessage());
             throw new RuntimeException("生成报告Excel失败", e);
         }
     }
 
-    private void writeDataSheet(Sheet sheet, List<List<String>> rows, StyleManager styleManager) {
-        if (rows == null || rows.isEmpty()) return;
-        
-        int rowCount = rows.size();
+    private void report(BiConsumer<Integer, String> progressSink, int progress, String msg) {
+        if (progressSink != null) {
+            progressSink.accept(progress, msg);
+        } else {
+            updateProgress(progress, msg);
+        }
+    }
+
+    private void writeDataSheet(Sheet sheet, int rowCount, RowSource rowSource,
+                                StyleManager styleManager, BiConsumer<Integer, String> progressSink) {
+        if (rowCount <= 0 || rowSource == null) return;
+
         CellStyle headerStyle = styleManager.getHeaderStyle();
         CellStyle dataStyle = styleManager.getDataStyle();
         CellStyle moneyStyle = styleManager.getMoneyStyle();
@@ -96,16 +119,23 @@ public class ExcelWriterImpl {
         moneyColumns.add("交易金额");
         moneyColumns.add("交易余额");
         moneyColumns.add("金额");
-        
+
+        // 单次导出内的解析失败告警去重（列名+值），方法结束释放，避免同一坏值刷屏
+        Set<String> warnedFailures = new HashSet<>();
+
         boolean[] isMoneyColumn = null;
+        List<String> headerRow = null;
         
         for (int r = 0; r < rowCount; r++) {
+            List<String> dataRow = rowSource.rowAt(r);
+            if (dataRow == null) continue;
+
             Row row = sheet.createRow(r);
-            List<String> dataRow = rows.get(r);
             
             row.setHeightInPoints(20);
             
             if (maxColumnWidths == null) {
+                headerRow = dataRow;
                 maxColumnWidths = new int[dataRow.size()];
                 isMoneyColumn = new boolean[dataRow.size()];
                 
@@ -140,7 +170,15 @@ public class ExcelWriterImpl {
                         // 金额解析失败保留原文本，避免静默写0篡改数据
                         cell.setCellValue(value);
                         cell.setCellStyle(currentStyle);
-                        logger.warn("金额列数值解析失败，保留原文: " + value);
+                        // 占位值（null/空串/"-"/"--"/"—"/纯符号/纯空白）按原样写出，不视为解析失败；
+                        // 仅对“看起来是数字但解析失败”的值告警，并按 列名+值 在单次导出内去重
+                        if (!isPlaceholderValue(value) && containsDigit(value)) {
+                            String columnName = (headerRow != null && c < headerRow.size())
+                                    ? headerRow.get(c) : String.valueOf(c);
+                            if (warnedFailures.add(columnName + '\u0000' + value)) {
+                                logger.warn("金额列数值解析失败，保留原文: " + value);
+                            }
+                        }
                     }
                 } else {
                     cell.setCellValue(value);
@@ -154,12 +192,20 @@ public class ExcelWriterImpl {
                     }
                 }
             }
+
+            // 按已写行数推进进度（10%~95%），每 1024 行刷新一次，避免刷爆 EDT
+            if ((r & 1023) == 0) {
+                int progress = 10 + (int) (85.0 * r / Math.max(1, rowCount));
+                report(progressSink, progress, "正在写出流水汇总：" + r + "/" + rowCount + " 行");
+            }
         }
 
         // 先按统计宽度设置列宽（SXSSF窗口刷出后表头行可能已不在内存，表头直接取自首行数据），再结束写入
         if (exportConfig.isAutoSizeColumns() && maxColumnWidths != null) {
-            autoSizeColumns(sheet, maxColumnWidths, rows.get(0));
+            autoSizeColumns(sheet, maxColumnWidths, headerRow);
         }
+        report(progressSink, 95, "流水汇总写出完成，共 " + rowCount + " 行（含表头）");
+        warnedFailures.clear();
     }
     
     private Double parseNumericValue(String value) {
@@ -169,6 +215,36 @@ public class ExcelWriterImpl {
         } catch (NumberFormatException e) {
             return null;
         }
+    }
+
+    /**
+     * 占位/空值判定：null、空白、"-"、"--"、"—"，以及纯符号或纯空白。
+     * 这些值按原样写出，不应视为“数值解析失败”。
+     */
+    private static boolean isPlaceholderValue(String value) {
+        if (value == null) {
+            return true;
+        }
+        String trimmed = value.trim();
+        if (trimmed.isEmpty()) {
+            return true;
+        }
+        for (int i = 0; i < trimmed.length(); i++) {
+            if (Character.isLetterOrDigit(trimmed.charAt(i))) {
+                return false;
+            }
+        }
+        return true;
+    }
+
+    /** 是否“看起来像数字”（至少含一个数字），用于区分真解析失败与普通文本。 */
+    private static boolean containsDigit(String value) {
+        for (int i = 0; i < value.length(); i++) {
+            if (Character.isDigit(value.charAt(i))) {
+                return true;
+            }
+        }
+        return false;
     }
 
     private int calculateDisplayWidth(String value) {

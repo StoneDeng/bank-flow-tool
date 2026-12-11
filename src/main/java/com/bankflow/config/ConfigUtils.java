@@ -386,6 +386,40 @@ public class ConfigUtils {
     }
 
     /**
+     * 读取利息类排除词表（自动去重、转小写）
+     * 命中该词表的交易类型/摘要不属于现金存取，现金判定时前置排除。
+     */
+    public static Set<String> getInterestExcludeKeywords() {
+        String keywordsStr = getProperty(
+                AppConfig.CASH_INTEREST_EXCLUDE_KEYWORDS,
+                AppConfig.CASH_INTEREST_EXCLUDE_KEYWORDS_DEFAULT
+        );
+
+        return Arrays.stream(keywordsStr.split("[,\uff0c\u3001]"))
+                .map(String::trim)
+                .map(String::toLowerCase)
+                .filter(key -> !key.isEmpty())
+                .collect(Collectors.toCollection(HashSet::new));
+    }
+
+    /**
+     * 读取不采信「现金标志」列的银行名关键词列表（逗号/顿号分隔，去空去重）
+     */
+    public static List<String> getCashIgnoreFlagBanks() {
+        // 键缺失时用默认名单；显式配置为空串则视为空名单（关闭该银行屏蔽逻辑）
+        String banksStr = props.getProperty(AppConfig.CASH_IGNORE_FLAG_BANKS);
+        if (banksStr == null) {
+            banksStr = AppConfig.CASH_IGNORE_FLAG_BANKS_DEFAULT;
+        }
+
+        return Arrays.stream(banksStr.split("[,\uff0c\u3001]"))
+                .map(String::trim)
+                .filter(bank -> !bank.isEmpty())
+                .distinct()
+                .collect(Collectors.toList());
+    }
+
+    /**
      * 读取禁止科学计数法的字段列表
      */
     public static List<String> getNoScientificFields() {

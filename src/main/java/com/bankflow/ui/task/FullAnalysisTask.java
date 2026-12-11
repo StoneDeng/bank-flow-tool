@@ -11,6 +11,7 @@ import com.bankflow.ui.AnalysisView;
 import com.bankflow.ui.SummaryFlowPanel;
 import com.bankflow.util.BankFlowLogger;
 import com.bankflow.util.DataFilterUtil;
+import com.bankflow.util.EntityClassifier;
 import com.bankflow.util.TimingLogger;
 
 import java.math.BigDecimal;
@@ -526,7 +527,14 @@ public class FullAnalysisTask {
             String from = rel.getFromPerson() == null ? "" : rel.getFromPerson().trim();
             if (!target.equals(from)) continue;
             String to = rel.getToPerson() == null ? "" : rel.getToPerson().trim();
-            if (!to.isEmpty()) names.add(to);
+            // 家庭名单只收自然人：多源数据可能把单位名/企业名误标成家庭关系，
+            // 若放进来会把工资等收入整体吞进「家庭往来」
+            if (!to.isEmpty() && EntityClassifier.isPerson(to)) {
+                // 姨、姑、朋友等非近亲属不应进「家庭往来」，否则张伟→李静会被误标成家庭往来
+                String relation = rel.getDetails() != null && rel.getDetails().get("关系") != null
+                        ? String.valueOf(rel.getDetails().get("关系")) : "";
+                if (com.bankflow.model.RelationshipInfo.isCloseRelative(relation)) names.add(to);
+            }
         }
         return names;
     }

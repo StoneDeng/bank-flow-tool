@@ -63,7 +63,7 @@ public class IncomeGapPanel extends JPanel {
             "贷款类(参考)", "资金往来(参考)", "待核实(参考)"
     };
     private static final String[] MONTH_COLUMNS = {
-            "月份", "收入类", "消费类", "理财净投入", "年度结余（负=缺口）",
+            "月份", "收入类", "消费类", "理财净投入", "月度结余（负=缺口）",
             "贷款类(参考)", "资金往来(参考)", "待核实(参考)"
     };
     /** 台账里六个大类列的展示顺序（与列顺序一致） */
@@ -192,8 +192,8 @@ public class IncomeGapPanel extends JPanel {
         stack.add(strut(8));
         stack.add(section("年度台账（单位：万元，双击单元格穿透子类与明细）", wrap(yearTable)));
         stack.add(strut(8));
-        stack.add(section("月度台账（单位：万元，年度结余绝对值前 10，双击单元格穿透）", wrap(monthTable)));
-        ledgerFootnote = new JLabel("注：全期 = 各年度行相加；年度结余 = 收入类 − 消费类 − 理财净投入，正数=结余，负数=缺口；"
+        stack.add(section("月度台账（单位：万元，月度结余绝对值前 10，双击单元格穿透）", wrap(monthTable)));
+        ledgerFootnote = new JLabel("注：全期 = 各年度行相加；结余 = 收入类 − 消费类 − 理财净投入（年度台账按年、月度台账按月分别计算），正数=结余，负数=缺口；"
                 + "贷款类、资金往来、待核实仅参考，不计入。");
         ledgerFootnote.setFont(UIConstants.CAPTION_FONT);
         ledgerFootnote.setForeground(UIConstants.TEXT_PLACEHOLDER);
@@ -738,7 +738,7 @@ public class IncomeGapPanel extends JPanel {
     /** 脚注写清全期与申报覆盖期的差额来源，金额按表内万元两位小数口径 */
     private void updateLedgerFootnote(IncomeGapAnalyzer.Result result) {
         StringBuilder sb = new StringBuilder("注：全期 = 各年度行按万元两位小数逐列相加；"
-                + "年度结余 = 收入类 − 消费类 − 理财净投入，正数=结余，负数=缺口；"
+                + "结余 = 收入类 − 消费类 − 理财净投入（年度台账按年、月度台账按月分别计算），正数=结余，负数=缺口；"
                 + "贷款类、资金往来、待核实仅参考，不计入。表内为万元两位小数，与原始元口径可能有 ±0.01 万舍入差。");
         if (result != null && result.coverageStartYear != null && result.coverageEndYear != null) {
             BigDecimal inside = BigDecimal.ZERO;
@@ -905,9 +905,9 @@ public class IncomeGapPanel extends JPanel {
             model.addRow(new Object[]{major, cell.count,
                     wan(cell.income), wan(cell.expense), wan(cell.net())});
         }
-        model.addRow(new Object[]{"年度结余（收入−消费−理财）", "", "", "", wan(view.balance)});
+        model.addRow(new Object[]{"结余（收入−消费−理财）", "", "", "", wan(view.balance)});
 
-        showTableDialog(view.label + " 年度结余构成（贷款/资金往来/待核实仅参考）", model, 2, 4, row -> {
+        showTableDialog(view.label + " 结余构成（贷款/资金往来/待核实仅参考）", model, 2, 4, row -> {
             if (row < 0 || row >= LEDGER_MAJORS.length) return;
             showMajorComposition(view, LEDGER_MAJORS[row]);
         });

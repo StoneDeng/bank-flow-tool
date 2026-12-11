@@ -18,9 +18,10 @@ import java.util.function.Consumer;
 import static com.bankflow.ui.visualization.TabUIHelper.*;
 
 /**
- * 地址碰撞分析子页签
- * 展示在人物画像分析页签下，与家庭资产面板并列
- * 上半区：目标人员地址信息汇总（房产坐落 + 各源声明地址，统一表格）
+ * 地址碰撞分析子页签（关系与碰撞 → 地址碰撞 / 地址聚集）
+ * 同一套碰撞算法，按主体类型切换文案与过滤：
+ * 人员主体显示「地址碰撞」（列名：关联人员 / 人数），企业主体显示「地址聚集」（列名：涉及主体 / 主体数）。
+ * 上半区：目标主体地址信息汇总（房产坐落 + 各源声明地址，统一表格）
  * 下半区：地址碰撞结果（不同人共用同一地址）
  */
 public class AddressCollisionTab extends JPanel {
@@ -39,9 +40,20 @@ public class AddressCollisionTab extends JPanel {
 
     // 数据
     private List<AddressAnalyzer.AddressCollisionResult> collisionResults = new ArrayList<>();
+    /** 按当前主体过滤后的碰撞结果（与表格行一一对应，双击时按下标取） */
+    private List<AddressAnalyzer.AddressCollisionResult> visibleCollisionResults = new ArrayList<>();
+
+    /** 当前主体类型：false=人员（地址碰撞），true=企业（地址聚集） */
+    private boolean organization;
+    /** 当前分析主体名称，用于按主体过滤碰撞结果 */
+    private String subjectName;
 
     // 回调
     private Consumer<String> navigateCallback;
+
+    /** 碰撞结果列名：人员 / 企业两种口径 */
+    private static final String[] PERSON_COLLISION_COLUMNS = {"共用地址", "关联人员", "人数", "地址类型", "来源"};
+    private static final String[] ORG_COLLISION_COLUMNS = {"共用地址", "涉及主体", "主体数", "地址类型", "来源"};
 
     public AddressCollisionTab() {
         setLayout(new BorderLayout());
@@ -120,7 +132,7 @@ public class AddressCollisionTab extends JPanel {
         collisionTitleLabel = titleLabelOf(collisionTitle);
         collisionArea.add(collisionTitle, BorderLayout.NORTH);
 
-        String[] collisionColumns = {"共用地址", "关联人员", "人数", "地址类型", "来源"};
+        String[] collisionColumns = PERSON_COLLISION_COLUMNS;
         collisionTableModel = new DefaultTableModel(collisionColumns, 0) {
             @Override public boolean isCellEditable(int r, int c) { return false; }
         };
@@ -130,7 +142,7 @@ public class AddressCollisionTab extends JPanel {
         styleDataTable(collisionTable);
         collisionTable.getColumnModel().getColumn(0).setPreferredWidth(200);
         collisionTable.getColumnModel().getColumn(1).setPreferredWidth(150);
-        collisionTable.getColumnModel().getColumn(2).setPreferredWidth(40);
+        collisionTable.getColumnModel().getColumn(2).setPreferredWidth(56);
         collisionTable.getColumnModel().getColumn(3).setPreferredWidth(120);
         collisionTable.getColumnModel().getColumn(4).setPreferredWidth(150);
 
@@ -140,7 +152,7 @@ public class AddressCollisionTab extends JPanel {
             public Component getTableCellRendererComponent(JTable table, Object value, boolean isSelected, boolean hasFocus, int row, int column) {
                 Component c = super.getTableCellRendererComponent(table, value, isSelected, hasFocus, row, column);
                 setBorder(new EmptyBorder(0, 12, 0, 12));
-                setHorizontalAlignment(SwingConstants.CENTER);
+                setHorizontalAlignment(SwingConstants.LEFT);
                 if (!isSelected) {
                     try {
                         int count = Integer.parseInt(String.valueOf(value));
@@ -164,8 +176,8 @@ public class AddressCollisionTab extends JPanel {
             public void mouseClicked(java.awt.event.MouseEvent e) {
                 if (e.getClickCount() == 2 && navigateCallback != null) {
                     int row = collisionTable.getSelectedRow();
-                    if (row >= 0 && row < collisionResults.size()) {
-                        AddressAnalyzer.AddressCollisionResult result = collisionResults.get(row);
+                    if (row >= 0 && row < visibleCollisionResults.size()) {
+                        AddressAnalyzer.AddressCollisionResult result = visibleCollisionResults.get(row);
                         String firstName = result.personNames.iterator().next();
                         navigateCallback.accept(firstName);
                     }
@@ -234,19 +246,6 @@ public class AddressCollisionTab extends JPanel {
             }
         }
 
-        List<Object[]> collisionRows = new ArrayList<>(this.collisionResults.size());
-        for (AddressAnalyzer.AddressCollisionResult result : this.collisionResults) {
-            String persons = String.join("、", result.personNames);
-            String types = String.join("、", result.addressTypes);
-            String sources = String.join("、", result.sources);
-            collisionRows.add(new Object[]{
-                    result.displayAddress,
-                    persons,
-                    result.personNames.size(),
-                    types,
-                    sources
-            });
-        }
         TimingLogger.stop("address.prepare");
 
         TimingLogger.start("address.fill");
@@ -261,10 +260,80 @@ public class AddressCollisionTab extends JPanel {
             }
         };
         TableFiller.fill(addressTableModel, addressRows, onTableFilled);
-        TableFiller.fill(collisionTableModel, collisionRows, onTableFilled);
+        fillCollisionTable(onTableFilled);
 
         // 更新分区标题（条数并进标题，不再单独占一行；取组装行数，分片时也不受影响）
-        updateTitles(addressRows.size(), this.collisionResults.size());
+        updateTitles(addressRows.size(), visibleCollisionResults.size());
+    }
+
+    /**
+     * 切换主体类型：人员主体 → 地址碰撞；企业主体 → 地址聚集。
+     * 只切文案与过滤，不改碰撞算法与结果结构。
+     */
+    public void setSubjectType(boolean organization) {
+        this.organization = organization;
+        updateCollisionHeaders();
+        fillCollisionTable(null);
+        updateTitles(addressTableModel.getRowCount(), visibleCollisionResults.size());
+    }
+
+    /** 当前分析主体名称：碰撞结果只保留包含该主体的行 */
+    public void setSubjectName(String subjectName) {
+        this.subjectName = subjectName;
+        fillCollisionTable(null);
+        updateTitles(addressTableModel.getRowCount(), visibleCollisionResults.size());
+    }
+
+    /** 碰撞表列名随主体类型切换（直接改表头，保留列宽与渲染器） */
+    private void updateCollisionHeaders() {
+        if (collisionTable == null || collisionTable.getColumnModel().getColumnCount() < 3) return;
+        String[] columns = organization ? ORG_COLLISION_COLUMNS : PERSON_COLLISION_COLUMNS;
+        for (int i = 0; i < collisionTable.getColumnModel().getColumnCount() && i < columns.length; i++) {
+            collisionTable.getColumnModel().getColumn(i).setHeaderValue(columns[i]);
+        }
+        collisionTable.getTableHeader().repaint();
+    }
+
+    /** 按当前主体过滤碰撞结果并灌入表格 */
+    private void fillCollisionTable(Runnable onFilled) {
+        visibleCollisionResults = filterBySubject(collisionResults);
+        List<Object[]> collisionRows = new ArrayList<>(visibleCollisionResults.size());
+        for (AddressAnalyzer.AddressCollisionResult result : visibleCollisionResults) {
+            String persons = String.join("、", result.personNames);
+            String types = String.join("、", result.addressTypes);
+            String sources = String.join("、", result.sources);
+            collisionRows.add(new Object[]{
+                    result.displayAddress,
+                    persons,
+                    result.personNames.size(),
+                    types,
+                    sources
+            });
+        }
+        TableFiller.fill(collisionTableModel, collisionRows, onFilled);
+        updateTitles(addressTableModel.getRowCount(), visibleCollisionResults.size());
+    }
+
+    /** 只保留包含当前主体的碰撞结果；未设置主体时展示全部 */
+    private List<AddressAnalyzer.AddressCollisionResult> filterBySubject(
+            List<AddressAnalyzer.AddressCollisionResult> results) {
+        if (results == null || results.isEmpty()) return new ArrayList<>();
+        if (subjectName == null || subjectName.trim().isEmpty()) return new ArrayList<>(results);
+        String key = normalizeName(subjectName);
+        List<AddressAnalyzer.AddressCollisionResult> filtered = new ArrayList<>();
+        for (AddressAnalyzer.AddressCollisionResult result : results) {
+            for (String name : result.personNames) {
+                if (normalizeName(name).equals(key)) {
+                    filtered.add(result);
+                    break;
+                }
+            }
+        }
+        return filtered;
+    }
+
+    private static String normalizeName(String name) {
+        return name == null ? "" : name.replaceAll("[\\s\\u00a0\\u3000\\u200B\\u200C\\u200D\\uFEFF]", "");
     }
 
     /** 把统计数字并进两个分区标题，避免顶部再占一整行 */
@@ -273,7 +342,10 @@ public class AddressCollisionTab extends JPanel {
             addressTitleLabel.setText("地址信息汇总（" + addrCount + " 条）");
         }
         if (collisionTitleLabel != null) {
-            collisionTitleLabel.setText("地址碰撞结果（不同人共用同一地址）· "
+            String title = organization
+                    ? "地址聚集结果（多个主体登记在同一地址）"
+                    : "地址碰撞结果（不同人共用同一地址）";
+            collisionTitleLabel.setText(title + "· "
                     + (collisionCount > 0 ? collisionCount + " 处" : "无"));
         }
     }
@@ -293,6 +365,7 @@ public class AddressCollisionTab extends JPanel {
 
     public void clearAll() {
         collisionResults.clear();
+        visibleCollisionResults.clear();
         addressTableModel.setRowCount(0);
         collisionTableModel.setRowCount(0);
         updateTitles(0, 0);

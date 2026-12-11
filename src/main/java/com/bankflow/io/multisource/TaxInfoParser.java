@@ -367,8 +367,11 @@ public class TaxInfoParser implements DataSourceParser {
                 Row row = sheet.getRow(r);
                 if (row == null) continue;
                 String name = nameCol >= 0 ? getCellStr(row.getCell(nameCol)) : "";
-                // 遇到空行或下一个section标记（如"银行卡"）时停止
-                if (name.isEmpty() || name.equals("银行卡") || name.equals("登录信息")) break;
+                // 遇到空行或下一个section标记时停止：
+                // 「任职受雇单位」是家庭成员表之后的新 section，其标题/表头/单位行
+                // 若继续按家庭成员解析，会把单位名误写成家庭关系，进而让工资被当成家庭往来
+                if (name.isEmpty() || name.equals("银行卡") || name.equals("登录信息")
+                        || name.equals("任职受雇单位") || name.equals("单位名称")) break;
                 // 如果"姓名"列的值看起来不像人名（包含"行"、"卡"等），也停止
                 if (name.contains("银行卡") || name.contains("所属行") || name.contains("登录")) break;
                 // 过滤占位文本（税务系统无家庭成员时可能返回这些）

@@ -30,7 +30,7 @@ import java.util.Map;
 
 /**
  * 可视化面板 - 4大页签容器
- * 概览 | 银行流水分析(4子页签) | 家庭资产 | 关联人员分析(3子页签)
+ * 综合概览 | 人物/企业画像 | 资金流水(4子页签) | 关系与碰撞(最多5子页签)
  */
 public class VisualizationPanel extends JPanel {
     private static final Font CHINESE_FONT = UIConstants.CHINESE_FONT;
@@ -43,13 +43,15 @@ public class VisualizationPanel extends JPanel {
     private RelatedPersonAnalysisTab relatedPersonAnalysisTab;
     private FamilyAssetTab familyAssetTab;
     private CompanyAnalysisTab companyAnalysisTab;
-    /** 第3个顶层页签当前是否为企业版（人物画像 ↔ 企业画像 整组替换） */
+    /** 第2个顶层页签当前是否为企业版（人物画像 ↔ 企业画像 整组替换） */
     private boolean companyTabActive = false;
-    private static final int PROFILE_TAB_INDEX = 2;
-    /** 顶层页签「关联人员分析」索引：概览「去向」依据的落点 */
+    private static final int PROFILE_TAB_INDEX = 1;
+    /** 顶层页签「关系与碰撞」索引：概览「去向」依据的落点 */
     private static final int RELATED_TAB_INDEX = 3;
     /** 顶层页签「综合概览」索引：跨面板双击穿透跳转后的统一落点 */
     private static final int OVERVIEW_TAB_INDEX = 0;
+    /** 顶层页签「资金流水」索引：关注点证据穿透落点 */
+    private static final int FLOW_TAB_INDEX = 2;
 
     // 三态容器：空状态 / 分析中 / 页签内容
     private static final String CARD_EMPTY = "empty";
@@ -61,7 +63,7 @@ public class VisualizationPanel extends JPanel {
     private boolean hasData = false;
     private boolean analyzing = false;
 
-    /** 碰撞分析页签（作为关联人员分析的子页签） */
+    /** 交集分析页签（作为关系与碰撞的子页签） */
     private CollisionAnalysisTab getCollisionTab() {
         return relatedPersonAnalysisTab.getCollisionAnalysisTab();
     }
@@ -134,20 +136,10 @@ public class VisualizationPanel extends JPanel {
         overviewTab.setEvidenceHandler(this::openConcernEvidence);
         tabbedPane.addTab("综合概览", AppIcons.overview(), overviewTab);
 
-        // 2. 银行流水分析（内含4个子页签）
-        bankFlowAnalysisTab = new BankFlowAnalysisTab();
-        tabbedPane.addTab("银行流水分析", AppIcons.flow(), bankFlowAnalysisTab);
-        // 企业综合概览四张卡的「查看明细」弹窗 → 行点击按原始明细行号穿透汇总流水
-        overviewTab.setFlowPenetrationHandler(
-                (subject, counterparty, rows) ->
-                        bankFlowAnalysisTab.showSummaryFlowBySourceRows(subject, counterparty, rows));
-
-        // 3. 人物画像分析（企业主体时整组替换为企业画像分析，位置不变）
+        // 2. 人物画像（企业主体时整组替换为企业画像，位置不变）
         familyAssetTab = new FamilyAssetTab();
-        tabbedPane.addTab("人物画像分析", AppIcons.profile(), familyAssetTab);
+        tabbedPane.addTab("人物画像", AppIcons.profile(), familyAssetTab);
         companyAnalysisTab = new CompanyAnalysisTab();
-        // 企业「资金链路」明细双击 → 银行流水分析页签的汇总流水定位（与人员版一致）
-        companyAnalysisTab.setLocateCallback(tx -> bankFlowAnalysisTab.locateFundFlowTransaction(tx));
         // 履历时间轴等子页签的明细双击 → 银行流水分析页签的汇总流水定位
         familyAssetTab.setPenetrateCallback(row -> bankFlowAnalysisTab.penetrateSummary(row));
         // 收支缺口「房产/车辆对撞」付款明细双击 → 按原始明细行号在汇总流水定位
@@ -167,9 +159,21 @@ public class VisualizationPanel extends JPanel {
                 (targetPerson, counterparty, sm, em) ->
                         bankFlowAnalysisTab.showSummaryFlowFiltered(targetPerson, counterparty, sm, em));
 
-        // 4. 关联分析（内含3个子页签：人员列表/人员关系/碰撞分析）
+        // 3. 资金流水（内含4个子页签）
+        bankFlowAnalysisTab = new BankFlowAnalysisTab();
+        tabbedPane.addTab("资金流水", AppIcons.flow(), bankFlowAnalysisTab);
+        // 企业综合概览四张卡的「查看明细」弹窗 → 行点击按原始明细行号穿透汇总流水
+        overviewTab.setFlowPenetrationHandler(
+                (subject, counterparty, rows) ->
+                        bankFlowAnalysisTab.showSummaryFlowBySourceRows(subject, counterparty, rows));
+        // 企业「资金链路」明细双击 → 银行流水分析页签的汇总流水定位（与人员版一致）
+        companyAnalysisTab.setLocateCallback(tx -> bankFlowAnalysisTab.locateFundFlowTransaction(tx));
+
+        // 4. 关系与碰撞（人员列表/交集分析/地址碰撞/柜员碰撞/时间碰撞）
         relatedPersonAnalysisTab = new RelatedPersonAnalysisTab();
-        tabbedPane.addTab("关联人员分析", AppIcons.relation(), relatedPersonAnalysisTab);
+        tabbedPane.addTab("关系与碰撞", AppIcons.relation(), relatedPersonAnalysisTab);
+        // 资金爆发期（企业画像）跨页签共享给关系与碰撞的时间碰撞
+        companyAnalysisTab.setBurstShareListener(relatedPersonAnalysisTab::setSharedBursts);
         // 交集分析交易明细双击 → 银行流水分析页签的汇总流水定位
         relatedPersonAnalysisTab.getCollisionAnalysisTab().setPenetrateCallback(row -> bankFlowAnalysisTab.penetrateSummary(row));
         // 交集分析链条箭头点击 → 按双方姓名筛选汇总流水
@@ -285,16 +289,17 @@ public class VisualizationPanel extends JPanel {
     // ==================== 公共API（保持与BankFlowUI的兼容性） ====================
 
     /**
-     * 按主体类型切换第3个顶层页签：人员=人物画像分析，企业=企业画像分析。
+     * 按主体类型切换第2个顶层页签：人员=人物画像，企业=企业画像。
      * 整组替换，其余页签位置不动，避免肌肉记忆失效。
      */
     public void setSubjectOrganization(boolean organization) {
         overviewTab.setSubjectOrganization(organization);
+        if (relatedPersonAnalysisTab != null) relatedPersonAnalysisTab.setSubjectType(organization);
         if (organization == companyTabActive) return;
         companyTabActive = organization;
         Component target = organization ? companyAnalysisTab : familyAssetTab;
         tabbedPane.setComponentAt(PROFILE_TAB_INDEX, target);
-        tabbedPane.setTitleAt(PROFILE_TAB_INDEX, organization ? "企业画像分析" : "人物画像分析");
+        tabbedPane.setTitleAt(PROFILE_TAB_INDEX, organization ? "企业画像" : "人物画像");
         tabbedPane.setIconAt(PROFILE_TAB_INDEX, organization ? AppIcons.company() : AppIcons.profile());
         // 换组后该页签需按最新数据重绘
         mainTabRefreshVersion.remove(target);
@@ -312,11 +317,12 @@ public class VisualizationPanel extends JPanel {
      */
     public void setSubjectOrganizationQuiet(boolean organization) {
         overviewTab.setSubjectOrganizationQuiet(organization);
+        if (relatedPersonAnalysisTab != null) relatedPersonAnalysisTab.setSubjectType(organization);
         if (organization == companyTabActive) return;
         companyTabActive = organization;
         Component target = organization ? companyAnalysisTab : familyAssetTab;
         tabbedPane.setComponentAt(PROFILE_TAB_INDEX, target);
-        tabbedPane.setTitleAt(PROFILE_TAB_INDEX, organization ? "企业画像分析" : "人物画像分析");
+        tabbedPane.setTitleAt(PROFILE_TAB_INDEX, organization ? "企业画像" : "人物画像");
         tabbedPane.setIconAt(PROFILE_TAB_INDEX, organization ? AppIcons.company() : AppIcons.profile());
         mainTabRefreshVersion.remove(target);
     }
@@ -333,7 +339,7 @@ public class VisualizationPanel extends JPanel {
         if (route == null) return;
         String person = route.person;
         if (evidence.getType() == EvidenceType.ANOMALY) {
-            tabbedPane.setSelectedIndex(1);
+            tabbedPane.setSelectedIndex(FLOW_TAB_INDEX);
             bankFlowAnalysisTab.showAnomalyType(route.anomalyType);
         } else if (evidence.getType() == EvidenceType.INCOME_GAP) {
             tabbedPane.setSelectedIndex(PROFILE_TAB_INDEX);
@@ -345,7 +351,7 @@ public class VisualizationPanel extends JPanel {
             tabbedPane.setSelectedIndex(PROFILE_TAB_INDEX);
             familyAssetTab.showIncomeGap(person, route.year);
         } else if (evidence.getType() == EvidenceType.SUMMARY_FLOW) {
-            tabbedPane.setSelectedIndex(1);
+            tabbedPane.setSelectedIndex(FLOW_TAB_INDEX);
             if ("burstPeriods".equals(route.sourceKey)
                     || route.startMonth != null || route.endMonth != null
                     || route.direction != null || route.counterparty != null) {
@@ -424,6 +430,11 @@ public class VisualizationPanel extends JPanel {
         pendingAnomalyCount = anomalyCount; pendingHighRiskCount = highRiskCount;
         pendingConcentrationRate = concentrationRate;
         pendingConcernResult = concernResult; pendingTargetPerson = targetPerson;
+        // 关系与碰撞：地址文案按主体类型切换，地址碰撞按当前主体过滤
+        if (relatedPersonAnalysisTab != null) {
+            relatedPersonAnalysisTab.setSubjectType(companyTabActive);
+            relatedPersonAnalysisTab.setSubjectName(targetPerson);
+        }
         // 收支缺口始终分析左侧目标人员（不随家庭资产页签的成员列表选择变化）
         long faSubjectT0 = System.nanoTime();
         familyAssetTab.setAnalysisSubject(targetPerson);
@@ -520,7 +531,7 @@ public class VisualizationPanel extends JPanel {
                         pendingAnomalyTypeCountMap);
             });
         } else if (comp == bankFlowAnalysisTab) {
-            pushTab("银行流水分析", () -> {
+            pushTab("资金流水", () -> {
                 bankFlowAnalysisTab.updateAnomalyAnalysis(pendingAnomalyTransactions, pendingTargetPerson,
                         pendingAnomalyTypeCountMap, pendingLargeAmountTotal, pendingCashAnomalyTotal, pendingWithdrawAnomalyTotal, pendingHeaders);
                 bankFlowAnalysisTab.updateRelationshipAnalysis(pendingRelationships, pendingTargetPerson, pendingCategorySummary);
@@ -534,17 +545,30 @@ public class VisualizationPanel extends JPanel {
                 bankFlowAnalysisTab.refreshVisibleSubTab();
             });
         } else if (comp == relatedPersonAnalysisTab) {
-            // 关联人员分析页签：检查是否需要刷新碰撞分析子页签
-            pushTab("关联人员分析", () -> relatedPersonAnalysisTab.refreshCollisionIfVisible());
+            // 关系与碰撞：交集分析刷新；企业主体时同步时间碰撞所需数据
+            pushTab("关系与碰撞", () -> {
+                relatedPersonAnalysisTab.refreshCollisionIfVisible();
+                if (companyTabActive && pendingTargetPerson != null) {
+                    String cleanName = com.bankflow.model.CompanyRegistration.cleanName(pendingTargetPerson);
+                    // 时间碰撞所需数据统一由关系与碰撞承接（原企业画像转发迁出）
+                    relatedPersonAnalysisTab.setTimeSubject(pendingTargetPerson);
+                    relatedPersonAnalysisTab.setTimeRegistration(companyRegistrationMap != null
+                            ? companyRegistrationMap.get(cleanName) : null);
+                    relatedPersonAnalysisTab.setTimeTransactions(pendingSubjectTransactions);
+                    relatedPersonAnalysisTab.setTimeAffiliations(affiliationByCompany != null
+                            ? affiliationByCompany.get(cleanName) : null);
+                    relatedPersonAnalysisTab.setTimePersonCandidates(targetPersonNames);
+                    // 资金爆发在企业画像页签；这里同步触发爆发期计算，跨页签共享给时间碰撞
+                    companyAnalysisTab.setSubject(pendingTargetPerson);
+                    companyAnalysisTab.setTransactions(pendingSubjectTransactions);
+                }
+            });
         } else if (comp == familyAssetTab) {
-            pushTab("人物画像分析", this::updateFamilyAssetTab);
+            pushTab("人物画像", this::updateFamilyAssetTab);
         } else if (comp == companyAnalysisTab) {
             pushTab("企业画像", () -> {
                 companyAnalysisTab.setSubject(pendingTargetPerson);
                 String cleanName = com.bankflow.model.CompanyRegistration.cleanName(pendingTargetPerson);
-                // 登记信息须在流水之前推送，壳指数随流水刷新一次算好
-                companyAnalysisTab.setRegistration(companyRegistrationMap != null
-                        ? companyRegistrationMap.get(cleanName) : null);
                 if (pendingSubjectTransactions != null) {
                     companyAnalysisTab.setTransactions(pendingSubjectTransactions);
                 }
@@ -557,8 +581,6 @@ public class VisualizationPanel extends JPanel {
                     companyAnalysisTab.setShareholders(
                             shareholderByCompany != null ? shareholderByCompany.get(cleanName) : null);
                 }
-                // 时间碰撞人员候选：法定代表人 + 左栏目标人员 + 关联自然人
-                companyAnalysisTab.setPersonCandidates(targetPersonNames);
             });
         }
         if (comp != null) {
@@ -582,10 +604,10 @@ public class VisualizationPanel extends JPanel {
         this.shareholderByCompany = byCompany;
     }
 
-    /** 左栏「目标人员」名单：企业画像-时间碰撞的人员候选 */
+    /** 左栏「目标人员」名单：关系与碰撞-时间碰撞的人员候选 */
     public void setTargetPersonNames(List<String> names) {
         this.targetPersonNames = names != null ? names : new java.util.ArrayList<>();
-        if (companyAnalysisTab != null) companyAnalysisTab.setPersonCandidates(targetPersonNames);
+        if (relatedPersonAnalysisTab != null) relatedPersonAnalysisTab.setTimePersonCandidates(targetPersonNames);
     }
 
     /** 关联面板双击跳转分析主体的回调（由 BankFlowUI 注入） */
@@ -593,6 +615,7 @@ public class VisualizationPanel extends JPanel {
         this.navigateSubjectCallback = callback;
         if (familyAssetTab != null) familyAssetTab.setNavigateCallback(callback);
         if (companyAnalysisTab != null) companyAnalysisTab.setNavigateCallback(callback);
+        if (relatedPersonAnalysisTab != null) relatedPersonAnalysisTab.setAddressNavigateCallback(callback);
     }
 
     private void updateCollisionAnalysisTab() {
@@ -760,6 +783,13 @@ public class VisualizationPanel extends JPanel {
     }
 
     /**
+     * 导出用：当前汇总流水表格视图可见行对应的模型行号（按视图顺序）；null=整表恒等顺序。
+     */
+    public int[] snapshotSummaryVisibleRowsForExport() {
+        return bankFlowAnalysisTab.snapshotSummaryVisibleRowsForExport();
+    }
+
+    /**
      * 设置汇总流水"打开目录"按钮回调
      */
     public void setSummaryOpenDirCallback(Runnable callback) {
@@ -808,12 +838,13 @@ public class VisualizationPanel extends JPanel {
     }
 
     /**
-     * 设置地址碰撞分析数据，传递给人物画像分析页签的地址碰撞子页签
+     * 设置地址碰撞分析数据：只推给「关系与碰撞 → 地址碰撞/地址聚集」唯一实例。
      */
     public void setAddressCollisionData(List<AddressAnalyzer.AddressCollisionResult> collisions,
                                          List<PropertyRecord> properties,
                                          List<AddressAnalyzer.AddressEntry> addresses) {
-        familyAssetTab.setAddressCollisionData(collisions, properties, addresses);
-        companyAnalysisTab.setAddressCollisionData(collisions, properties, addresses);
+        if (relatedPersonAnalysisTab != null) {
+            relatedPersonAnalysisTab.setAddressCollisionData(collisions, properties, addresses);
+        }
     }
 }

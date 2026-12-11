@@ -3,6 +3,7 @@ package com.bankflow.analysis;
 import com.bankflow.analysis.RelationshipAnalyzer.Relationship;
 import com.bankflow.config.ConfigUtils;
 import com.bankflow.model.TransactionRecord;
+import com.bankflow.util.EntityClassifier;
 import com.bankflow.util.SalaryDetector;
 import com.bankflow.util.TextNormalizer;
 import com.bankflow.util.TransactionClassifier;
@@ -475,6 +476,10 @@ public class TransactionCategoryAnalyzer {
         public String partyKey;
         /** 原始流水，双击明细行时用于在汇总流水中定位 */
         public TransactionRecord record;
+        /** 时间性质：分析阶段一次性算好并缓存，界面筛选用，不在渲染时逐行判定 */
+        public HolidayCalendar.TimeNature timeNature = HolidayCalendar.TimeNature.OTHER;
+        /** 是否现金存取（沿用 {@link TransactionCategoryAnalyzer#isCashRecord}，同样在分析阶段算好） */
+        public boolean cash;
     }
 
     /** 期间汇总（年度 / 月度）：六个大类的期间转入/转出/净额 */
@@ -813,15 +818,21 @@ public class TransactionCategoryAnalyzer {
         for (Relationship rel : relationships) {
             if (rel == null) continue;
             String name = rel.getName() == null ? "" : rel.getName().trim();
-            boolean family = familyNames != null && familyNames.contains(name);
+            // 家庭往来只接受自然人：多源关系里可能混入单位名/企业名，企业不得按家庭往来归类
+            boolean family = familyNames != null && familyNames.contains(name)
+                    && EntityClassifier.isPerson(name);
 
             BigDecimal income = rel.getIncomeAmount() != null ? rel.getIncomeAmount() : BigDecimal.ZERO;
             BigDecimal expense = rel.getExpenseAmount() != null ? rel.getExpenseAmount() : BigDecimal.ZERO;
             BigDecimal net = income.subtract(expense);
 
-            // 家庭成员命中 FamilyFlowClassifier 的认定结果，直接归「家庭往来」
+            // 工资薪酬优先于家庭往来：工资对手方即使被误标进家庭名单（如单位为家庭成员），
+            // 也应保留工资归类，避免整笔工资被吞进资金往来
             String relType = rel.getRelationshipType();
-            String sub = family ? SUB_FAMILY : subTypeOf(name, relType, net);
+            String sub;
+            if (SUB_SALARY.equals(relType)) sub = SUB_SALARY;
+            else if (family) sub = SUB_FAMILY;
+            else sub = subTypeOf(name, relType, net);
             String major = majorOf(sub);
             if (!name.isEmpty()) {
                 String key = nameKey(name);
@@ -1013,6 +1024,8 @@ public class TransactionCategoryAnalyzer {
             boolean income = TransactionClassifier.isInflow(r);
             boolean expense = TransactionClassifier.isOutflow(r);
             if (!income && !expense) continue;
+            // 现金判定只做一次：子类归属与时间性质统计共用
+            boolean cashRecord = isCashRecord(r);
 
             // 与关系汇总共用同一套关联对手方解析：信用卡还款/商户补全、自身划转跳过
             String name = targetPerson != null
@@ -1051,7 +1064,7 @@ public class TransactionCategoryAnalyzer {
                     else if (!income && transfers.wealthOutflowSet().contains(r)) sub = SUB_FINANCE;
                 }
                 // 现金存取：空对手方的存现/取现不再落「对手方缺失」
-                if (sub == null && isCashRecord(r)) sub = SUB_CASH;
+                if (sub == null && cashRecord) sub = SUB_CASH;
                 // 结汇/售汇/购汇等兑换文本、对手方列为空但本方开户行是银行：归资金往来的外汇兑换，
                 // 不再落「对手方缺失」；「零售汇款」等普通汇款由排除词挡掉
                 if (sub == null && isEmptyCounterpartyForeignExchange(r)) sub = SUB_FX;
@@ -1076,18 +1089,21 @@ public class TransactionCategoryAnalyzer {
                 String loanText = loanTextOf(r);
                 if (isForeignExchangeRecord(r, name, targetPerson, loanText)) {
                     sub = SUB_FX;
-                } else if (familyNames != null && familyNames.contains(name)) {
-                    sub = SUB_FAMILY;
-                } else if (income && isSalaryTextRecord(r)) {
-                    // 逐笔薪资文本兜底：对手方是「XX银行股份有限公司」这类机构名时，
-                    // 关系表按对手方整体判工资可能过不了行为判定（净流入比例/月度规律），
-                    // 但单笔备注写明工资的转入仍归工资薪酬；与空对手方分支共用同一词表与排除规则
+                } else if (SUB_SALARY.equals(relType) || (income && isSalaryTextRecord(r))) {
+                    // 工资薪酬优先于家庭往来：对手方即使被误标进家庭名单（如单位为家庭成员），
+                    // 关系类型已判工资或本笔文本写明工资时，仍归工资薪酬；
+                    // 逐笔薪资文本兜底也覆盖「XX银行股份有限公司」这类机构名，
+                    // 与空对手方分支共用同一词表与排除规则
                     sub = SUB_SALARY;
+                } else if (familyNames != null && familyNames.contains(name)
+                        && EntityClassifier.isPerson(name)) {
+                    // 家庭往来只接受自然人，企业/单位名不得进入家庭往来判断
+                    sub = SUB_FAMILY;
                 } else {
                     sub = subTypeOf(name, relType, !income, cpNet, cpOut,
                             InternalTransferAnalyzer.isInsuranceCounterparty(r),
                             isCreditCardRepayRecord(r),
-                            isCashRecord(r),
+                            cashRecord,
                             loanText);
                 }
             }
@@ -1124,6 +1140,9 @@ public class TransactionCategoryAnalyzer {
             record.counterparty = name != null ? name : "";
             record.partyKey = partyKey;
             record.record = r;
+            // 时间性质与现金标记在分析阶段一次性算好，界面筛选只读缓存
+            record.timeNature = HolidayCalendar.classify(r.time.toLocalDate());
+            record.cash = cashRecord;
             yearStat.records.add(record);
             monthStat.records.add(record);
             summary.allPeriod.records.add(record);
@@ -1804,7 +1823,7 @@ public class TransactionCategoryAnalyzer {
      */
     static boolean isCashRecord(TransactionRecord r) {
         if (r == null) return false;
-        return AnomalyDetector.isCashTransaction(r.tradeType, r.summary, r.cashFlag,
+        return AnomalyDetector.isCashTransaction(r.tradeType, r.summary, r.cashFlag, r.bank,
                 CashKeywords.DEPOSIT, CashKeywords.WITHDRAW, CashKeywords.MODE);
     }
 
