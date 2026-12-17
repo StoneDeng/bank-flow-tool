@@ -33,7 +33,13 @@ public class VehicleParser implements DataSourceParser {
 
     @Override
     public boolean canParse(File directory) {
-        return directory.isDirectory() && directory.getName().contains(DIR_KEYWORD);
+        // 排除「公安部机动车违章信息」「公安部交通违法」等目录：均含「公安部机动车」子串，
+        // 否则会被车辆解析器吃掉
+        String name = directory.getName();
+        return directory.isDirectory()
+                && name.contains(DIR_KEYWORD)
+                && !name.contains("违章")
+                && !name.contains("违法");
     }
 
     @Override

@@ -90,7 +90,7 @@ public class CreditReportParser implements DataSourceParser {
 
                 // 每个文件只打开一次：人物属性与关系一起产出
                 try (FileInputStream fis = new FileInputStream(file);
-                     Workbook wb = new XSSFWorkbook(fis)) {
+                     Workbook wb = WorkbookFactory.create(fis)) {
                     if (!subjectName.isEmpty()) {
                         try {
                             PersonInfo subject = new PersonInfo(subjectName, subjectIdCard);

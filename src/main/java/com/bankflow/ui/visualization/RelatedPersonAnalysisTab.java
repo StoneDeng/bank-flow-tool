@@ -1,6 +1,7 @@
 package com.bankflow.ui.visualization;
 
 import com.bankflow.analysis.AddressAnalyzer;
+import com.bankflow.analysis.PlateCollisionAnalyzer;
 import com.bankflow.model.CounterpartyRelation;
 import com.bankflow.model.PersonInfo;
 import com.bankflow.model.PropertyRecord;
@@ -35,7 +36,7 @@ import java.io.FileOutputStream;
 import static com.bankflow.ui.visualization.TabUIHelper.*;
 
 /**
- * 关系与碰撞页签 - 五个平铺子页签：人员列表 / 交集分析 / 地址碰撞 / 柜员碰撞 / 时间碰撞。
+ * 关系与碰撞页签 - 子页签：人员列表 / 交集分析 / 地址碰撞 / 车牌碰撞 / 柜员碰撞 / 时间碰撞。
  * 人员主体隐藏「时间碰撞」；企业主体时「地址碰撞」文案切换为「地址聚集」。
  */
 public class RelatedPersonAnalysisTab extends JPanel {
@@ -66,6 +67,8 @@ public class RelatedPersonAnalysisTab extends JPanel {
     private CollisionAnalysisTab collisionAnalysisTab;
     // ======== 地址碰撞 / 地址聚集（同一实例，按主体类型切文案与过滤） ========
     private AddressCollisionTab addressCollisionTab;
+    // ======== 车牌碰撞（车辆登记 + 同车违章 + 机动车违章信息） ========
+    private PlateCollisionTab plateCollisionTab;
     // ======== 现金柜员碰撞 ========
     private TellerCollisionTab tellerCollisionTab;
     // ======== 时间碰撞（仅企业主体可见） ========
@@ -81,7 +84,7 @@ public class RelatedPersonAnalysisTab extends JPanel {
 
         // 1. 人物列表
         personListPanel = createPersonListPanel();
-        subTabbedPane.addTab("人员列表", personListPanel);
+        subTabbedPane.addTab("关联人员", personListPanel);
 
         // 2. 交集分析
         collisionAnalysisTab = new CollisionAnalysisTab();
@@ -90,6 +93,10 @@ public class RelatedPersonAnalysisTab extends JPanel {
         // 3. 地址碰撞 / 地址聚集：同一个实例，按主体类型切文案与过滤
         addressCollisionTab = new AddressCollisionTab();
         subTabbedPane.addTab("地址碰撞", addressCollisionTab);
+
+        // 3.1 车牌碰撞：同一车牌关联多人（车辆登记 + 同车违章 + 机动车违章信息）
+        plateCollisionTab = new PlateCollisionTab();
+        subTabbedPane.addTab("车牌碰撞", plateCollisionTab);
 
         // 4. 现金柜员碰撞（目标人员取现存现的柜员号是否与其他主体共用）
         tellerCollisionTab = new TellerCollisionTab();
@@ -140,10 +147,13 @@ public class RelatedPersonAnalysisTab extends JPanel {
         subTabbedPane.repaint();
     }
 
-    /** 当前分析主体名称：地址碰撞按该主体过滤 */
+    /** 当前分析主体名称：地址碰撞、车牌碰撞按该主体过滤 */
     public void setSubjectName(String subjectName) {
         if (addressCollisionTab != null) {
             addressCollisionTab.setSubjectName(subjectName);
+        }
+        if (plateCollisionTab != null) {
+            plateCollisionTab.setSubjectName(subjectName);
         }
     }
 
@@ -210,6 +220,7 @@ public class RelatedPersonAnalysisTab extends JPanel {
         counterpartyTableModel.setRowCount(0);
         currentPersonName = null;
         if (addressCollisionTab != null) addressCollisionTab.clearAll();
+        if (plateCollisionTab != null) plateCollisionTab.clearAll();
         if (tellerCollisionTab != null) tellerCollisionTab.clear();
         if (timeCollisionPanel != null) timeCollisionPanel.clearAll();
     }
@@ -228,6 +239,21 @@ public class RelatedPersonAnalysisTab extends JPanel {
     /** 地址碰撞明细双击 → 跳转对应分析主体 */
     public void setAddressNavigateCallback(java.util.function.Consumer<String> callback) {
         if (addressCollisionTab != null) addressCollisionTab.setNavigateCallback(callback);
+    }
+
+    // ==================== 车牌碰撞 ====================
+
+    /** 车牌碰撞数据只推给本页签的车牌子页签 */
+    public void setPlateCollisionData(List<PlateCollisionAnalyzer.PlateCollisionResult> collisions,
+                                      List<PlateCollisionAnalyzer.PlateEntry> entries) {
+        if (plateCollisionTab != null) {
+            plateCollisionTab.setPlateCollisionData(collisions, entries);
+        }
+    }
+
+    /** 车牌碰撞明细双击 → 跳转对应分析主体 */
+    public void setPlateNavigateCallback(java.util.function.Consumer<String> callback) {
+        if (plateCollisionTab != null) plateCollisionTab.setNavigateCallback(callback);
     }
 
     // ==================== 时间碰撞（企业主体） ====================

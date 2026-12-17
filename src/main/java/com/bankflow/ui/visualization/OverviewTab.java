@@ -793,8 +793,7 @@ public class OverviewTab extends JPanel {
             return;
         }
         boolean hasSalary = salaryAmount != null && salaryAmount.compareTo(BigDecimal.ZERO) > 0;
-        boolean hasInvest = investmentAmount != null && investmentAmount.compareTo(BigDecimal.ZERO) > 0;
-        if (propertyCount == 0 && vehicleCount == 0 && !hasSalary && !hasInvest && !hasInvestRecord) {
+        if (propertyCount == 0 && vehicleCount == 0 && !hasSalary && !hasInvestRecord) {
             JLabel hint = new JLabel(legalRepName != null ? "法定代表人暂无资产数据检出" : "暂无个人资产数据");
             hint.setFont(LABEL_FONT);
             hint.setForeground(UIConstants.TEXT_SECONDARY);
@@ -814,15 +813,17 @@ public class OverviewTab extends JPanel {
             grid.add(createMiniStatCard("工资收入", salaryText, hasSalary ? UIConstants.DANGER_COLOR : UIConstants.TEXT_SECONDARY));
             String investText;
             Color investColor;
-            if (hasInvest) {
-                investText = String.format("%.2f 万元", investmentAmount.doubleValue() / 10000.0);
-                investColor = UIConstants.SALARY_FG;
-            } else if (hasInvestRecord) {
-                investText = "已赎回";
-                investColor = UIConstants.TEXT_SECONDARY;
-            } else {
+            if (!hasInvestRecord || investmentAmount == null) {
                 investText = "未检出";
                 investColor = UIConstants.TEXT_SECONDARY;
+            } else if (investmentAmount.signum() < 0) {
+                // 净赎回写成语义文案，避免负号被误读成“资产为负”
+                investText = String.format("净赎回 %.2f 万元", investmentAmount.abs().doubleValue() / 10000.0);
+                investColor = UIConstants.TEXT_SECONDARY;
+            } else {
+                // 有记录即显示数值（含 0.00 万元），不再用「已赎回」兜底吞掉金额
+                investText = String.format("%.2f 万元", investmentAmount.doubleValue() / 10000.0);
+                investColor = investmentAmount.signum() > 0 ? UIConstants.SALARY_FG : UIConstants.TEXT_SECONDARY;
             }
             grid.add(createMiniStatCard("理财", investText, investColor));
             familyAssetPanel.add(grid, BorderLayout.CENTER);
@@ -2468,27 +2469,18 @@ public class OverviewTab extends JPanel {
         }
 
         if (collisionResult != null && collisionResult.getCollisionPoints() != null
-                && !collisionResult.getCollisionPoints().isEmpty()) {
-            // 按当前目标人员过滤碰撞点
-            List<com.bankflow.analysis.CollisionAnalyzer.CollisionPoint> filteredPoints = new ArrayList<>();
-            if (targetPerson != null && !targetPerson.isEmpty()) {
-                for (com.bankflow.analysis.CollisionAnalyzer.CollisionPoint cp : collisionResult.getCollisionPoints()) {
-                    for (com.bankflow.analysis.CollisionAnalyzer.CollisionEntry e : cp.getEntries()) {
-                        if (targetPerson.equals(e.getSubjectName())) {
-                            filteredPoints.add(cp);
-                            break;
-                        }
+                && targetPerson != null && !targetPerson.isEmpty()) {
+            // 只保留含当前目标人员的碰撞点，再按对象牵扯的主体数取前三
+            List<com.bankflow.analysis.CollisionAnalyzer.CollisionPoint> targetPoints = new ArrayList<>();
+            for (com.bankflow.analysis.CollisionAnalyzer.CollisionPoint cp : collisionResult.getCollisionPoints()) {
+                for (com.bankflow.analysis.CollisionAnalyzer.CollisionEntry e : cp.getEntries()) {
+                    if (targetPerson.equals(e.getSubjectName())) {
+                        targetPoints.add(cp);
+                        break;
                     }
                 }
-            } else {
-                filteredPoints = collisionResult.getCollisionPoints();
             }
-            if (!filteredPoints.isEmpty()) {
-                int count = filteredPoints.size();
-                double maxScore = filteredPoints.stream()
-                    .mapToDouble(cp -> cp.getCollisionScore()).max().orElse(0);
-                findings.add(String.format("跨主体碰撞关联 %d 组，最高碰撞强度 %.1f", count, maxScore));
-            }
+            findings.add(topSharedSubjectsFinding(targetPoints));
         }
 
         if (findings.isEmpty()) {
@@ -2515,6 +2507,35 @@ public class OverviewTab extends JPanel {
         }
         findingsPanel.revalidate();
         findingsPanel.repaint();
+    }
+
+    /**
+     * “多个主体共同往来的对象”：取包含当前目标人员的碰撞点中的共同往来对象，
+     * 按关联强度降序取前三，平局保持碰撞结果原始顺序；括号内写主体数（含目标人员自己）。
+     */
+    private static String topSharedSubjectsFinding(
+            List<com.bankflow.analysis.CollisionAnalyzer.CollisionPoint> targetPoints) {
+        Map<String, com.bankflow.analysis.CollisionAnalyzer.CollisionPoint> candidates = new LinkedHashMap<>();
+        for (com.bankflow.analysis.CollisionAnalyzer.CollisionPoint cp : targetPoints) {
+            String person = cp.getPersonName();
+            if (person != null && !person.isEmpty() && !candidates.containsKey(person)) {
+                candidates.put(person, cp);
+            }
+        }
+        if (candidates.isEmpty()) {
+            return "未发现被多个主体共同往来的对象。";
+        }
+        List<com.bankflow.analysis.CollisionAnalyzer.CollisionPoint> top = new ArrayList<>(candidates.values());
+        // 按关联强度降序；平局保持碰撞结果原始顺序（List.sort 稳定）
+        top.sort((a, b) -> Double.compare(b.getCollisionScore(), a.getCollisionScore()));
+        StringBuilder text = new StringBuilder("多个主体共同往来的对象：");
+        int count = Math.min(3, top.size());
+        for (int i = 0; i < count; i++) {
+            if (i > 0) text.append("、");
+            text.append(top.get(i).getPersonName())
+                    .append("（").append(top.get(i).getSubjectCount()).append(" 个主体）");
+        }
+        return text.append("。").toString();
     }
 
     private void updateTargetPersonInfo() {

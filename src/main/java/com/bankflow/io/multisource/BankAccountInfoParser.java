@@ -74,7 +74,7 @@ public class BankAccountInfoParser implements DataSourceParser {
                 subject.addDataSource(getDataSourceName());
 
                 try (FileInputStream fis = new FileInputStream(file);
-                     Workbook workbook = new XSSFWorkbook(fis)) {
+                     Workbook workbook = WorkbookFactory.create(fis)) {
 
                     // 解析"客户基本信息"Sheet → 提取地址、工作单位等
                     Sheet customerSheet = findSheet(workbook, "客户基本信息");
@@ -272,7 +272,7 @@ public class BankAccountInfoParser implements DataSourceParser {
 
         for (File file : files) {
             try (FileInputStream fis = new FileInputStream(file);
-                 Workbook workbook = new XSSFWorkbook(fis)) {
+                 Workbook workbook = WorkbookFactory.create(fis)) {
 
                 // 从文件名提取姓名
                 String fileName = FILE_EXT_PATTERN.matcher(file.getName()).replaceAll("");

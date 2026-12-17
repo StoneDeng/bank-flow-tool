@@ -91,7 +91,7 @@ public class RailwayCompanionParser implements DataSourceParser {
 
                 // 每个文件只打开一次，Sheet1 出人物、Sheet2 出关系
                 try (FileInputStream fis = new FileInputStream(file);
-                     Workbook workbook = new XSSFWorkbook(fis)) {
+                     Workbook workbook = WorkbookFactory.create(fis)) {
                     try {
                         persons.addAll(parseCompanionInfo(workbook));
                     } catch (Exception e) {

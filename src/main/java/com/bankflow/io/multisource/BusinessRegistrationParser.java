@@ -172,7 +172,7 @@ public class BusinessRegistrationParser implements DataSourceParser {
                     && !file.getName().startsWith("~$");
 
             try (FileInputStream fis = new FileInputStream(file);
-                 Workbook workbook = new XSSFWorkbook(fis)) {
+                 Workbook workbook = WorkbookFactory.create(fis)) {
 
                 // 原 parse()：主体人 + 关联人员
                 try {

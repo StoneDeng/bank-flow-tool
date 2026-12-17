@@ -35,10 +35,17 @@ public class ExpressDeliveryParser implements DataSourceParser {
     private static final Pattern NOISE_CHAR_PATTERN =
         Pattern.compile("[`'\"~\u200d‎]");
     private static final Pattern SEPARATOR_PATTERN = Pattern.compile("[-~]+");
-    private static final Pattern RANDOM_INSERT_PATTERN =
-        Pattern.compile("(?<=[\\u4e00-\\u9fa5])[a-zA-Z0-9](?=[\\u4e00-\\u9fa5])");
+    // 随机插入的英文字母（夹在两个汉字之间，如"石榴f庄"）
+    private static final Pattern RANDOM_INSERT_LETTER_PATTERN =
+        Pattern.compile("(?<=[\\u4e00-\\u9fa5])[a-zA-Z](?=[\\u4e00-\\u9fa5])");
+    // 随机插入的一位数字：只有后面不是门牌结构词时才当噪声删除。
+    // "一街8号""院3号楼""楼2单元"里的 8/3/2 是合法门牌，必须保留
+    private static final Pattern RANDOM_INSERT_DIGIT_PATTERN =
+        Pattern.compile("(?<=[\\u4e00-\\u9fa5])\\d(?=[\\u4e00-\\u9fa5])(?![号楼层室门栋幢座院排单])");
+    // 区级行政区划：必须从串首或省/市/区/县/旗之后起匹配。
+    // 不锚定会从地名中间起匹配（"北京市丰台区"命中"京市丰台区"），截断后留下"京市"残字
     private static final Pattern DISTRICT_PATTERN =
-        Pattern.compile("([\\u4e00-\\u9fa5]{2,4}(?:区|县|旗))");
+        Pattern.compile("(?:^|(?<=[市区县省旗]))([\\u4e00-\\u9fa5]{2,4}(?:区|县|旗))");
     private static final Pattern DUP_CITY_PREFIX_PATTERN =
         Pattern.compile("^([\\u4e00-\\u9fa5]{2,6}市)(?=([\\u4e00-\\u9fa5]))");
     private static final Pattern WS_PATTERN = Pattern.compile("\\s+");
@@ -224,7 +231,7 @@ public class ExpressDeliveryParser implements DataSourceParser {
 
                 // 每个文件只打开一次，地址/关联人员/关系全部复用同一 workbook
                 try (FileInputStream fis = new FileInputStream(file);
-                     Workbook workbook = new XSSFWorkbook(fis)) {
+                     Workbook workbook = WorkbookFactory.create(fis)) {
                     try {
                         if (!subjectName.isEmpty()) {
                             PersonInfo subject = new PersonInfo(subjectName, subjectIdCard);
@@ -429,20 +436,20 @@ public class ExpressDeliveryParser implements DataSourceParser {
         // 2. 去除分隔符（-、~）
         s = SEPARATOR_PATTERN.matcher(s).replaceAll("");
         
-        // 3. 去除随机插入的单个英文字母/数字（夹在两个中文字符之间）
-        s = RANDOM_INSERT_PATTERN.matcher(s).replaceAll("");
+        // 3. 去除随机插入的英文字母/数字（夹在两个中文字符之间）
+        s = RANDOM_INSERT_LETTER_PATTERN.matcher(s).replaceAll("");
+        s = RANDOM_INSERT_DIGIT_PATTERN.matcher(s).replaceAll("");
         
         // 4. 去除重复的行政区划前缀
-        //    策略：找到最后一个"XX区"或"XX县"或"XX市"（区级），保留从该区/县开始的内容
+        //    策略：找到最后一个"XX区"或"XX县"或"XX旗"（区级，且从行政区边界起算），
+        //    保留从该区/县开始的内容
         //    例如："北京市北京市丰台区北京北京市丰台区石榴庄..." → 从"丰台区"开始
         Matcher districtMatcher = DISTRICT_PATTERN.matcher(s);
-        String lastDistrict = null;
         int lastDistrictStart = -1;
         while (districtMatcher.find()) {
-            lastDistrict = districtMatcher.group(1);
-            lastDistrictStart = districtMatcher.start();
+            lastDistrictStart = districtMatcher.start(1);
         }
-        if (lastDistrict != null && lastDistrictStart > 0) {
+        if (lastDistrictStart > 0) {
             s = s.substring(lastDistrictStart);
         }
 

@@ -162,7 +162,7 @@ public class TaxInfoParser implements DataSourceParser {
             boolean incomeFile = fileNameLower.contains("个人所得税") && !fileNameLower.contains("登记信息");
 
             try (FileInputStream fis = new FileInputStream(file);
-                 Workbook wb = new XSSFWorkbook(fis)) {
+                 Workbook wb = WorkbookFactory.create(fis)) {
 
                 // 原 parse()：主体人 + 家庭成员
                 try {

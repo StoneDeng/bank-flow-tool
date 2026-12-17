@@ -90,7 +90,7 @@ public class FamilyAssetParser {
         List<PropertyRow> rows = new ArrayList<>();
 
         try (FileInputStream fis = new FileInputStream(file);
-             Workbook workbook = new XSSFWorkbook(fis)) {
+             Workbook workbook = WorkbookFactory.create(fis)) {
 
             // 解析"房地产权" sheet
             for (int s = 0; s < workbook.getNumberOfSheets(); s++) {
@@ -186,7 +186,10 @@ public class FamilyAssetParser {
         log.info("[家庭资产] 扫描车辆目录，线索目录：" + caseDir.getAbsolutePath());
         boolean foundMatch = false;
         for (File subDir : subDirs) {
-            if (!subDir.getName().contains("公安部机动车")) continue;
+            // 排除「公安部机动车违章信息」「公安部交通违法」目录：同含「公安部机动车」子串，但不是车辆登记表
+            String subDirName = subDir.getName();
+            if (!subDirName.contains("公安部机动车")
+                    || subDirName.contains("违章") || subDirName.contains("违法")) continue;
             foundMatch = true;
             log.info("[家庭资产] 匹配车辆目录：" + subDir.getName());
             File[] files = subDir.listFiles((dir, name) -> name.endsWith(".xlsx") || name.endsWith(".xls"));
@@ -226,7 +229,7 @@ public class FamilyAssetParser {
         List<VehicleRow> rows = new ArrayList<>();
 
         try (FileInputStream fis = new FileInputStream(file);
-             Workbook workbook = new XSSFWorkbook(fis)) {
+             Workbook workbook = WorkbookFactory.create(fis)) {
 
             for (int s = 0; s < workbook.getNumberOfSheets(); s++) {
                 Sheet sheet = workbook.getSheetAt(s);

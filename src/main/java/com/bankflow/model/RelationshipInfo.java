@@ -18,6 +18,8 @@ public class RelationshipInfo {
     private String toPerson;          // 关联人
     private String idCard;            // 关联人身份证号（用于同名区分，可为null）
     private String relationshipType;  // 关系类型（同车、转账、住宿…）
+    private String plateNumber;       // 关联车牌号（同车违章等结构化字段，可为null）
+    private String plateType;         // 号牌种类（可为null）
     private int strength;             // 关系强度（数值越大关系越密切）
     private int evidenceCount;        // 证据条数
     private Set<String> dataSources;  // 数据来源
@@ -67,6 +69,12 @@ public class RelationshipInfo {
 
     public String getRelationshipType() { return relationshipType; }
     public void setRelationshipType(String relationshipType) { this.relationshipType = relationshipType; }
+
+    public String getPlateNumber() { return plateNumber; }
+    public void setPlateNumber(String plateNumber) { this.plateNumber = plateNumber; }
+
+    public String getPlateType() { return plateType; }
+    public void setPlateType(String plateType) { this.plateType = plateType; }
 
     public int getStrength() { return strength; }
     public void setStrength(int strength) { this.strength = strength; }

@@ -43,6 +43,7 @@ public class TransactionRecord {
         this.accountClean = normalizeAccount2(this.account);
         this.counterpartyAccountClean = normalizeAccount2(this.counterpartyAccount);
         this.cardClean = normalizeAccount2(this.card);
+        this.ownAccountClean = normalizeAccount2(this.ownAccount);
         this.accountBankClean = safeTrim(this.accountBank);
         this.counterpartyBankClean = safeTrim(this.counterpartyBank);
         this.amountAbs = this.amount != null ? this.amount.abs() : BigDecimal.ZERO;
@@ -70,6 +71,7 @@ public class TransactionRecord {
     public String accountBank;             // 本方账号开户行
     public String counterpartyBank;        // 交易对方账号开户行
     public String card;                    // 本方卡号（与 account 互补）
+    public String ownAccount;              // 本方账号（标准列「本方账号」，独立于查询卡号 account / 本方卡号 card）
     public BigDecimal balance;             // 交易后账户余额，可能为 null
     public List<String> previousAccounts;  // 曾用账号（已拆分，不可变）
 
@@ -104,6 +106,8 @@ public class TransactionRecord {
     public String counterpartyAccountClean;
     /** card 已 normalizeAccount，卡号索引 key */
     public String cardClean;
+    /** ownAccount 已 normalizeAccount，本方账号索引 key（存款按账户归并时用） */
+    public String ownAccountClean;
     /** accountBank 已 trim */
     public String accountBankClean;
     /** counterpartyBank 已 trim */
@@ -234,6 +238,11 @@ public class TransactionRecord {
 
         public Builder card(String card) {
             record.card = normalizeAccount(card);
+            return this;
+        }
+
+        public Builder ownAccount(String ownAccount) {
+            record.ownAccount = normalizeAccount(ownAccount);
             return this;
         }
 
@@ -502,6 +511,7 @@ public class TransactionRecord {
     public void setCounterpartyBank(String counterpartyBank) { this.counterpartyBank = counterpartyBank; }
 
     public String getCard() { return card; }
+    public String getOwnAccount() { return ownAccount; }
     public void setCard(String card) { this.card = normalizeAccount(card); }
 
     public BigDecimal getBalance() { return balance; }

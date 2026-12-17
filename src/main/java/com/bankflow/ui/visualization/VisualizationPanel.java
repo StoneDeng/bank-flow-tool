@@ -30,7 +30,7 @@ import java.util.Map;
 
 /**
  * 可视化面板 - 4大页签容器
- * 综合概览 | 人物/企业画像 | 资金流水(4子页签) | 关系与碰撞(最多5子页签)
+ * 综合概览 | 人物/企业画像 | 资金流水(4子页签) | 关系与碰撞(最多6子页签)
  */
 public class VisualizationPanel extends JPanel {
     private static final Font CHINESE_FONT = UIConstants.CHINESE_FONT;
@@ -616,6 +616,7 @@ public class VisualizationPanel extends JPanel {
         if (familyAssetTab != null) familyAssetTab.setNavigateCallback(callback);
         if (companyAnalysisTab != null) companyAnalysisTab.setNavigateCallback(callback);
         if (relatedPersonAnalysisTab != null) relatedPersonAnalysisTab.setAddressNavigateCallback(callback);
+        if (relatedPersonAnalysisTab != null) relatedPersonAnalysisTab.setPlateNavigateCallback(callback);
     }
 
     private void updateCollisionAnalysisTab() {
@@ -845,6 +846,17 @@ public class VisualizationPanel extends JPanel {
                                          List<AddressAnalyzer.AddressEntry> addresses) {
         if (relatedPersonAnalysisTab != null) {
             relatedPersonAnalysisTab.setAddressCollisionData(collisions, properties, addresses);
+        }
+    }
+
+    /**
+     * 设置车牌碰撞数据：只推给「关系与碰撞 → 车牌碰撞」唯一实例。
+     */
+    public void setPlateCollisionData(
+            List<com.bankflow.analysis.PlateCollisionAnalyzer.PlateCollisionResult> collisions,
+            List<com.bankflow.analysis.PlateCollisionAnalyzer.PlateEntry> entries) {
+        if (relatedPersonAnalysisTab != null) {
+            relatedPersonAnalysisTab.setPlateCollisionData(collisions, entries);
         }
     }
 }

@@ -16,7 +16,7 @@ import java.util.List;
 import static com.bankflow.ui.visualization.TabUIHelper.*;
 
 /**
- * 资金流水页签 - 包含4个子页签：异常交易/交易分类/资金流向/账户画像
+ * 资金流水页签 - 包含4个子页签：交易分类/异常交易/资金流向/账户画像
  * （汇总流水通过弹窗查看，由"查看汇总流水"按钮或异常交易双击触发）
  */
 public class BankFlowAnalysisTab extends JPanel {
@@ -61,12 +61,7 @@ public class BankFlowAnalysisTab extends JPanel {
         subTabbedPane.setFont(LABEL_FONT);
         com.bankflow.ui.theme.UnderlineTabbedPaneUI.applySub(subTabbedPane);
 
-        // 1. 异常交易
-        anomalyPanel = new AnomalyAnalysisPanel();
-        anomalyPanel.setPenetrateCallback(row -> summaryFlowPanel.penetrate(row));
-        subTabbedPane.addTab("异常交易", anomalyPanel);
-
-        // 2. 交易类型统计
+        // 1. 交易类型统计
         relationshipPanel = new RelationshipAnalysisPanel();
         relationshipPanel.setPenetrateCallback((person, name, sourceRows) -> {
             if (sourceRows != null && !sourceRows.isEmpty()) {
@@ -76,6 +71,11 @@ public class BankFlowAnalysisTab extends JPanel {
             }
         });
         subTabbedPane.addTab("交易分类", relationshipPanel);
+
+        // 2. 异常交易
+        anomalyPanel = new AnomalyAnalysisPanel();
+        anomalyPanel.setPenetrateCallback(row -> summaryFlowPanel.penetrate(row));
+        subTabbedPane.addTab("异常交易", anomalyPanel);
 
         // 3. 资金流向追踪
         fundFlowPanel = new FundFlowTrackingPanel();

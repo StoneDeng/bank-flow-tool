@@ -122,6 +122,7 @@ public class DataPreprocessingPipeline {
                 .account(account)
                 .accountNumber(account)
                 .card(get(row, cols.cardIndex))
+                .ownAccount(get(row, cols.ownAccountIndex))
                 .counterpartyAccount(counterpartyAccount)
                 .accountBank(accountBank)
                 .counterpartyBank(counterpartyBank)

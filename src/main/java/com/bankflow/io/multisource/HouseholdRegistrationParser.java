@@ -117,7 +117,7 @@ public class HouseholdRegistrationParser implements DataSourceParser {
         List<PersonInfo> persons = new ArrayList<>();
 
         try (FileInputStream fis = new FileInputStream(file);
-             Workbook workbook = new XSSFWorkbook(fis)) {
+             Workbook workbook = WorkbookFactory.create(fis)) {
 
             for (int s = 0; s < workbook.getNumberOfSheets(); s++) {
                 Sheet sheet = workbook.getSheetAt(s);

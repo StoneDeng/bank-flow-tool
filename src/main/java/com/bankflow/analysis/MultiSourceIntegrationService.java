@@ -471,7 +471,7 @@ public class MultiSourceIntegrationService {
         for (File caseRoot : dirs) {
             if (!caseRoot.isDirectory()) continue;
             propertyFiles += countFilesUnder(caseRoot, "自然资源部");
-            vehicleFiles += countFilesUnder(caseRoot, "公安部机动车");
+            vehicleFiles += countFilesUnder(caseRoot, "公安部机动车", "违章", "违法");
         }
         try {
             List<PropertyRecord> properties = new ArrayList<>();
@@ -551,13 +551,22 @@ public class MultiSourceIntegrationService {
         }
     }
 
-    /** 统计指定关键字子目录下的 Excel 文件数（单层，不解析） */
-    private static int countFilesUnder(File caseRoot, String keyword) {
+    /** 统计目录下 Excel 文件数；excludeKeywords 中任一命中则排除该目录（如「违章」「违法」） */
+    private static int countFilesUnder(File caseRoot, String keyword, String... excludeKeywords) {
         int count = 0;
         File[] subDirs = caseRoot.listFiles(File::isDirectory);
         if (subDirs == null) return 0;
         for (File subDir : subDirs) {
-            if (!subDir.getName().contains(keyword)) continue;
+            String dirName = subDir.getName();
+            if (!dirName.contains(keyword)) continue;
+            boolean excluded = false;
+            for (String excludeKeyword : excludeKeywords) {
+                if (excludeKeyword != null && dirName.contains(excludeKeyword)) {
+                    excluded = true;
+                    break;
+                }
+            }
+            if (excluded) continue;
             File[] files = subDir.listFiles();
             if (files == null) continue;
             for (File f : files) {
@@ -810,5 +819,101 @@ public class MultiSourceIntegrationService {
             listener.onLog("地址交集分析失败：" + e.getMessage() + "\n");
             log.warning("地址交集分析失败: " + e.getMessage());
         }
+    }
+
+    /**
+     * 车牌碰撞分析：把车辆登记、同车违章、机动车违章信息的号牌合并，按车牌分组，
+     * 只保留关联到两个及以上不同人的车牌（口径参照地址碰撞）。
+     */
+    public void analyzePlateCollisions(File caseDir, ProgressListener listener) {
+        listener.onProgress(62, "车牌碰撞分析...");
+        listener.onLog("开始车牌碰撞分析...\n");
+        try {
+            List<PlateCollisionAnalyzer.PlateEntry> entries = new ArrayList<>();
+
+            // 1. 车辆登记（公安部机动车）：所有人 + 号牌
+            List<VehicleRecord> vehicles = resultStore.getVehicleRecords();
+            if (vehicles != null) {
+                for (VehicleRecord v : vehicles) {
+                    PlateCollisionAnalyzer.PlateEntry vehicleEntry = new PlateCollisionAnalyzer.PlateEntry(
+                            v.getOwnerName(), v.getPlateNumber(), v.getPlateType(),
+                            "公安部机动车", "车辆登记", "", "", "", "", false);
+                    vehicleEntry.registerDate = v.getRegisterDate();
+                    entries.add(vehicleEntry);
+                }
+            }
+
+            // 2. 同车违章：一条关系同时关联主体与同车人，两边都记到同一个车牌上
+            int sameCarRows = 0;
+            List<RelationshipInfo> relations = resultStore.getMultiSourceRelationships();
+            if (relations != null) {
+                for (RelationshipInfo rel : relations) {
+                    if (rel.getRelationshipType() == null || !rel.getRelationshipType().contains("同车违章")) continue;
+                    String plate = rel.getPlateNumber();
+                    if (plate == null || plate.trim().isEmpty()) plate = detailOf(rel, "车号牌");
+                    if (plate == null || plate.trim().isEmpty()) continue;
+                    String time = detailOf(rel, "违法时间");
+                    String location = firstNonEmpty(detailOf(rel, "违法地点"), detailOf(rel, "违法地址"));
+                    String org = detailOf(rel, "处理机关");
+                    String code = detailOf(rel, "违法行为");
+                    sameCarRows++;
+                    entries.add(new PlateCollisionAnalyzer.PlateEntry(
+                            rel.getFromPerson(), plate, rel.getPlateType(),
+                            "同车违章", "同车违章", time, location, org, code, true));
+                    entries.add(new PlateCollisionAnalyzer.PlateEntry(
+                            rel.getToPerson(), plate, rel.getPlateType(),
+                            "同车违章", "同车违章", time, location, org, code, true));
+                }
+            }
+
+            // 3. 机动车违章信息：当事人 + 号牌（违法行为代码原样保留）
+            List<File> dirs = getEffectiveCaseDirs();
+            if (dirs.isEmpty() && caseDir != null) {
+                dirs = Collections.singletonList(caseDir);
+            }
+            int violationRows = 0;
+            for (File root : dirs) {
+                if (!root.isDirectory()) continue;
+                for (com.bankflow.model.TrafficViolationRecord record
+                        : com.bankflow.io.multisource.TrafficViolationParser.parseViolations(root)) {
+                    violationRows++;
+                    entries.add(new PlateCollisionAnalyzer.PlateEntry(
+                            record.getPersonName(), record.getPlateNumber(), record.getPlateType(),
+                            "机动车违章信息", "机动车违章", record.getViolationTime(),
+                            record.getViolationAddress(), record.getProcessOrg(),
+                            record.getViolationCode(), true));
+                }
+            }
+
+            PlateCollisionAnalyzer.PlateCollisionAnalysisResult result =
+                    new PlateCollisionAnalyzer().analyze(entries);
+            resultStore.setPlateEntries(result.entries);
+            resultStore.setPlateCollisions(result.collisions);
+
+            listener.onLog("  车牌关联：车辆登记 " + (vehicles != null ? vehicles.size() : 0)
+                    + " 条、同车违章 " + sameCarRows + " 条、机动车违章 " + violationRows + " 条\n");
+            listener.onLog("  车牌碰撞：发现 " + result.collisions.size() + " 个车牌关联两个及以上人员\n");
+            for (PlateCollisionAnalyzer.PlateCollisionResult c : result.collisions) {
+                listener.onLog("    " + c.displayPlate + " → " + String.join("、", c.personNames)
+                        + "（违法 " + c.violationCount + " 次）\n");
+            }
+            listener.onLog("车牌碰撞分析完成\n");
+        } catch (Exception e) {
+            listener.onLog("车牌碰撞分析失败：" + e.getMessage() + "\n");
+            log.warning("车牌碰撞分析失败: " + e.getMessage());
+        }
+    }
+
+    /** 读取关系详情中的字符串值 */
+    private static String detailOf(RelationshipInfo rel, String key) {
+        if (rel == null || rel.getDetails() == null) return "";
+        Object value = rel.getDetails().get(key);
+        if (value == null) return "";
+        String s = String.valueOf(value).trim();
+        return "null".equalsIgnoreCase(s) ? "" : s;
+    }
+
+    private static String firstNonEmpty(String a, String b) {
+        return (a != null && !a.isEmpty()) ? a : (b != null ? b : "");
     }
 }

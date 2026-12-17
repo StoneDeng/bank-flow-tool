@@ -8,6 +8,7 @@ import com.bankflow.util.DateTimeParser;
 import com.bankflow.util.HeaderResolver;
 import org.apache.poi.hssf.usermodel.HSSFWorkbook;
 import org.apache.poi.openxml4j.opc.OPCPackage;
+import org.apache.poi.openxml4j.opc.PackageAccess;
 import org.apache.poi.ss.usermodel.*;
 import org.apache.poi.xssf.eventusermodel.XSSFReader;
 import org.apache.poi.xssf.model.SharedStrings;
@@ -249,8 +250,28 @@ public class ExcelReaderImpl {
         return allData;
     }
 
+    /**
+     * 以只读方式打开 OOXML 包。
+     * <p>
+     * 两个约束必须同时满足，所以只能用 {@code OPCPackage.open(File, PackageAccess.READ)}：
+     * <p>
+     * 1) 不能省略 PackageAccess：默认的 {@code OPCPackage.open(File)} 以 READ_WRITE 打开，关闭时会回写
+     * 源文件、把 xlsx 的 lastModified 刷成当前时间。解析缓存依赖源文件快照（名+大小+mtime）判断有效性，
+     * 一旦读文件就改 mtime，缓存会被自己反复判失效，导致每次加载都重新解析。显式传 READ 后实测读取
+     * 前后 mtime 完全一致。
+     * <p>
+     * 2) 不能用 {@code OPCPackage.open(InputStream)}：该方式（ZipInputStreamZipEntrySource）会把 zip
+     * 中每个条目整体解压进内存，单条目上限 100,000,000 字节（ZipArchiveFakeEntry.DEFAULT_MAX_ENTRY_SIZE）。
+     * 单个 sheet 解压后超过 100MB 的大流水文件（如华夏 254MB、浦发 229MB、柯莱特-工行 112MB）会直接抛
+     * "Tried to read data but the maximum length for this record type is 100,000,000"。按 File 打开走
+     * ZipFileZipEntrySource，条目按流读取，不受该上限约束、内存占用也更低。
+     */
+    private static OPCPackage openPackageReadOnly(String excelPath) throws Exception {
+        return OPCPackage.open(new File(excelPath), PackageAccess.READ);
+    }
+
     private List<List<String>> readXlsxAllColumnsEventReader(String excelPath, List<String> targetHeaders) {
-        try (OPCPackage pkg = OPCPackage.open(excelPath)) {
+        try (OPCPackage pkg = openPackageReadOnly(excelPath)) {
             XSSFReader reader = new XSSFReader(pkg);
             SharedStrings sharedStrings = reader.getSharedStringsTable();
             StylesTable stylesTable = reader.getStylesTable();
@@ -669,7 +690,7 @@ public class ExcelReaderImpl {
     }
 
     private List<List<String>> readXlsxWithEventReader(String excelPath, List<String> targetHeaders) {
-        try (OPCPackage pkg = OPCPackage.open(excelPath)) {
+        try (OPCPackage pkg = openPackageReadOnly(excelPath)) {
             XSSFReader reader = new XSSFReader(pkg);
             SharedStrings sharedStrings = reader.getSharedStringsTable();
             StylesTable stylesTable = reader.getStylesTable();
@@ -706,7 +727,7 @@ public class ExcelReaderImpl {
     private List<List<String>> readXlsxWithNameAndTimeEventFilter(String excelPath, List<String> targetHeaders,
                                                                  String nameHeader, List<String> selectedNames,
                                                                  LocalDateTime startTime, LocalDateTime endTime) {
-        try (OPCPackage pkg = OPCPackage.open(excelPath)) {
+        try (OPCPackage pkg = openPackageReadOnly(excelPath)) {
             XSSFReader reader = new XSSFReader(pkg);
             SharedStrings sharedStrings = reader.getSharedStringsTable();
             StylesTable stylesTable = reader.getStylesTable();

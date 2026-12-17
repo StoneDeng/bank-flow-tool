@@ -231,7 +231,10 @@ public class TransactionCategoryAnalyzer {
 
     /** 房贷/按揭 */
     private static final String[] MORTGAGE_WORDS = {
-            "按揭", "房贷", "个人住房贷款", "住房贷款", "公积金贷款", "公积金还款", "住房抵押"};
+            "按揭", "房贷", "个人住房贷款", "住房贷款", "公积金贷款", "公积金还款", "住房抵押", "贷款本息"};
+
+    /** 本人互转例外：摘要/交易类型/备注/商户命中贷款语境词即不按本人互转剔除，交正常分类 */
+    private static final String[] OWN_TRANSFER_LOAN_WORDS = {"贷款", "房贷", "按揭"};
 
     /** 车贷 */
     private static final String[] CAR_LOAN_WORDS = {"车贷", "汽车贷款", "购车贷款", "车辆贷款", "汽车金融"};
@@ -1231,6 +1234,8 @@ public class TransactionCategoryAnalyzer {
      */
     private static boolean isOwnTransfer(TransactionRecord r, boolean income, String targetPerson,
                                          InternalTransferAnalyzer.Result transfers) {
+        // 贷款还款例外：贷款文本（含交易类型列的「贷款本息」）优先于对划/同名判定，放行到正常分类
+        if (containsAnyNormalized(loanTextOf(r), OWN_TRANSFER_LOAN_WORDS)) return false;
         if (transfers != null && (income
                 ? transfers.internalInflowSet().contains(r)
                 : transfers.internalOutflowSet().contains(r))) {

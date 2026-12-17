@@ -10,3 +10,4 @@ com.bankflow.io.multisource.BusinessRegistrationParser
 com.bankflow.io.multisource.ExpressDeliveryParser
 com.bankflow.io.multisource.HouseholdRegistrationParser
 com.bankflow.io.multisource.BankAccountInfoParser
+com.bankflow.io.multisource.TrafficViolationParser

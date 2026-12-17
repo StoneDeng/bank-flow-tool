@@ -91,7 +91,7 @@ public class SameCarViolationParser implements DataSourceParser {
 
                 // 每个文件只打开一次，同一 Sheet 同时产出人物与关系
                 try (FileInputStream fis = new FileInputStream(file);
-                     Workbook workbook = new XSSFWorkbook(fis)) {
+                     Workbook workbook = WorkbookFactory.create(fis)) {
                     try {
                         persons.addAll(parseExcel(workbook, subjectName));
                     } catch (Exception e) {
@@ -148,6 +148,10 @@ public class SameCarViolationParser implements DataSourceParser {
                     RelationshipInfo rel = new RelationshipInfo(targetName, name, "同车违章");
                     rel.addDataSource("同车违章");
                     rel.setEvidenceCount(Math.max(coCount, 1));
+                    // 车号牌落成结构化字段，供车牌碰撞按车牌分组（details 中仍保留一份供关联详情展示）
+                    if (!plateNumber.isEmpty()) {
+                        rel.setPlateNumber(plateNumber);
+                    }
                     if (!idCard.isEmpty()) {
                         rel.setIdCard(idCard);
                     }

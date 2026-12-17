@@ -248,6 +248,7 @@ public class CaseScanner {
     private static String sourceLabel(DataSourceParser parser) {
         switch (sourceType(parser)) {
             case "same_car": return "同车违章";
+            case "traffic_violation": return "机动车违章信息";
             case "railway": return "铁路同行";
             case "flight": return "航空同行";
             case "tax": return "国税申报";
@@ -300,6 +301,7 @@ public class CaseScanner {
     /** 固定的 source_type 名称，保证日志可 grep、不随类名变动 */
     private static String sourceType(DataSourceParser parser) {
         if (parser instanceof SameCarViolationParser) return "same_car";
+        if (parser instanceof TrafficViolationParser) return "traffic_violation";
         if (parser instanceof RailwayCompanionParser) return "railway";
         if (parser instanceof FlightCompanionParser) return "flight";
         if (parser instanceof TaxInfoParser) return "tax";

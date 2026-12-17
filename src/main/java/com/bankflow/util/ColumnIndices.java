@@ -58,6 +58,8 @@ public final class ColumnIndices {
     public final int accountIndex;
     /** 本方卡号（独立列，与查询卡号互补） */
     public final int cardIndex;
+    /** 本方账号（标准列「本方账号」，独立于查询卡号/本方卡号） */
+    public final int ownAccountIndex;
     /** 曾用账号 */
     public final int previousAccountIndex;
     /** 交易对方账号 */
@@ -90,6 +92,7 @@ public final class ColumnIndices {
         // 账号相关列
         this.accountIndex = find(header, "查询卡号", "本方卡号", "本方账号");
         this.cardIndex = find(header, "本方卡号");
+        this.ownAccountIndex = find(header, "本方账号");
         this.previousAccountIndex = find(header, "曾用账号");
         this.counterpartyAccountIndex = find(header, "交易对方账号");
         this.counterpartyBankIndex = find(header, "交易对方账号开户行");
@@ -138,7 +141,8 @@ public final class ColumnIndices {
                 ", amount=" + amountIndex +
                 ", debitCredit=" + debitCreditIndex +
                 ", time=" + timeIndex +
-                ", account=" + accountIndex +
+                ", account=" + accountIndex
+                + ", ownAccount=" + ownAccountIndex +
                 ", previousAccount=" + previousAccountIndex +
                 ", counterpartyAccount=" + counterpartyAccountIndex +
                 '}';

@@ -1579,6 +1579,31 @@ public class BankFlowUI extends JFrame implements AnalysisView {
             }
             visualizationPanel.setAddressCollisionData(filteredCollisions, targetProps, targetAddresses);
             });
+            // 传递车牌碰撞分析数据：明细展示全部来源，碰撞按目标主体过滤
+            pushTab("车牌碰撞", () -> {
+                java.util.List<com.bankflow.analysis.PlateCollisionAnalyzer.PlateCollisionResult> plateCollisions =
+                        store.getPlateCollisions();
+                java.util.List<com.bankflow.analysis.PlateCollisionAnalyzer.PlateEntry> plateEntries =
+                        store.getPlateEntries();
+                if (targetPerson != null && !targetPerson.isEmpty()) {
+                    String targetKey = targetPerson.replaceAll("[\\s\\u00a0\\u3000]", "");
+                    java.util.List<com.bankflow.analysis.PlateCollisionAnalyzer.PlateCollisionResult> fc =
+                            new java.util.ArrayList<>();
+                    if (plateCollisions != null) {
+                        for (com.bankflow.analysis.PlateCollisionAnalyzer.PlateCollisionResult c : plateCollisions) {
+                            for (String name : c.personNames) {
+                                if (name.replaceAll("[\\s\\u00a0\\u3000]", "").equals(targetKey)) {
+                                    fc.add(c);
+                                    break;
+                                }
+                            }
+                        }
+                    }
+                    plateCollisions = fc;
+                }
+                // 上表与碰撞表均按当前目标人员过滤，三个来源都保留
+                visualizationPanel.setPlateCollisionData(plateCollisions, plateEntries);
+            });
             // 人企任职索引：全量分析时已构建，切主体时按名称查表
             pushTab("人企任职索引", () -> {
                 visualizationPanel.setAffiliationIndex(

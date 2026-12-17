@@ -7,6 +7,7 @@ import com.bankflow.model.PropertyRecord;
 import com.bankflow.model.TaxIncomeRecord;
 import com.bankflow.model.VehicleRecord;
 import com.bankflow.model.TransactionRecord;
+import com.bankflow.analysis.AccountIdentityResolver;
 import com.bankflow.analysis.IncomeGapAnalyzer;
 import com.bankflow.ui.UIConstants;
 
@@ -16,6 +17,8 @@ import javax.swing.table.DefaultTableModel;
 import javax.swing.table.JTableHeader;
 import java.awt.*;
 import java.math.BigDecimal;
+import java.time.LocalDateTime;
+import java.time.format.DateTimeFormatter;
 import java.util.*;
 import java.util.List;
 
@@ -35,6 +38,8 @@ public class FamilyAssetTab extends JPanel {
     // 家庭资产数据
     private List<PropertyRecord> familyProperties;
     private List<VehicleRecord> familyVehicles;
+    /** 银行账户信息（按姓名分组）：卡号 → 证件号，存款口径据此区分同名不同人 */
+    private Map<String, List<BankAccountInfo>> bankAccountInfoMap = new LinkedHashMap<>();
     /** 各数据源采集状态；用于把“未采集/解析失败”与“确实没有”区分开 */
     private Map<String, DataSourceStatus> dataSourceStatuses = new HashMap<>();
     private Map<String, RelationshipInfo> familyRelationMap;
@@ -57,6 +62,8 @@ public class FamilyAssetTab extends JPanel {
     private static final String NO_COUNTERPARTY_SALARY_LABEL = "无对手方的备注型工资";
     /** 无对手方但按备注等识别出的理财行显示名 */
     private static final String NO_COUNTERPARTY_FINANCE_LABEL = "无对手方的备注型理财";
+    /** 存款小节“最后一笔交易日期”展示格式 */
+    private static final DateTimeFormatter DEPOSIT_DATE_FMT = DateTimeFormatter.ofPattern("yyyy-MM-dd");
 
     /** 全案流水：透传给履历时间轴，并用于收支缺口日志 */
     private List<TransactionRecord> transactions;
@@ -139,7 +146,7 @@ public class FamilyAssetTab extends JPanel {
         JPanel rightPanel = new JPanel(new BorderLayout(0, UIConstants.SPACING_SM));
         rightPanel.setBackground(SECTION_BG);
 
-        familyStatCardsPanel = createStatCardsPanel(4);
+        familyStatCardsPanel = createStatCardsPanel(5);
         rightPanel.add(familyStatCardsPanel, BorderLayout.NORTH);
 
         familyContentPanel = new VerticalStackPanel();
@@ -186,9 +193,14 @@ public class FamilyAssetTab extends JPanel {
         if (affiliationPanel != null) affiliationPanel.setNavigateCallback(callback);
     }
 
-    /** 透传银行账户信息（定向查询），供履历时间轴按身份证号绑定同名账户 */
+    /** 透传银行账户信息（定向查询），供履历时间轴按身份证号绑定同名账户；存款小节也按卡号取证件号 */
     public void setBankAccountInfoMap(Map<String, List<BankAccountInfo>> bankAccountInfoMap) {
+        this.bankAccountInfoMap = bankAccountInfoMap != null ? bankAccountInfoMap : new LinkedHashMap<>();
         if (resumeTimelineTab != null) resumeTimelineTab.setBankAccountInfoMap(bankAccountInfoMap);
+        // 账户信息晚于流水到达时，重绘存款小节
+        if (familyPersonList != null && familyPersonList.getSelectedIndices().length > 0) {
+            refreshFamilyAssetDetail();
+        }
     }
 
     /**
@@ -443,6 +455,8 @@ public class FamilyAssetTab extends JPanel {
         sectionLocations.clear();
         for (String personName : selectedNames) {
             addFamilySection("工资收入", createSalaryTable(personName));
+            // 存款与工资/房产/车辆同级，独立小节；理财分组下只剩三类理财子标题
+            addFamilySection("存款", createDepositTable(personName));
             addInvestmentSections(personName);
             addFamilySection("房产信息", createPropertyTable(personName));
             addFamilySection("车辆信息", createVehicleTable(personName));
@@ -456,12 +470,17 @@ public class FamilyAssetTab extends JPanel {
 
     /** 追加一个小节并记下标题与所在组件下标，供 KPI 卡点击定位（理财按子类拆成多节后索引不固定） */
     private void addFamilySection(String title, JTable table) {
-        familyContentPanel.add(createFamilySectionPanel(title, table));
+        addFamilySection(title, table, com.bankflow.ui.theme.UIComponents.sectionHeader(title));
+    }
+
+    /** 追加一个小节，标题组件由调用方提供（理财子类用降级标题，其余沿用 sectionHeader） */
+    private void addFamilySection(String title, JTable table, JComponent titleComponent) {
+        familyContentPanel.add(createFamilySectionPanel(title, table, titleComponent));
         sectionTitles.add(title);
         sectionLocations.add(familyContentPanel.getComponentCount() - 1);
     }
 
-    private JPanel createFamilySectionPanel(String title, JTable table) {
+    private JPanel createFamilySectionPanel(String title, JTable table, JComponent titleLabel) {
         JPanel panel = new JPanel(new BorderLayout(0, UIConstants.SPACING_SM));
         panel.setBackground(SECTION_BG);
         panel.setAlignmentX(Component.LEFT_ALIGNMENT);
@@ -475,7 +494,6 @@ public class FamilyAssetTab extends JPanel {
             JPanel northWrap = new JPanel();
             northWrap.setLayout(new BoxLayout(northWrap, BoxLayout.Y_AXIS));
             northWrap.setOpaque(false);
-            JComponent titleLabel = com.bankflow.ui.theme.UIComponents.sectionHeader(title);
             titleLabel.setOpaque(false);
             titleLabel.setAlignmentX(Component.LEFT_ALIGNMENT);
             header.setAlignmentX(Component.LEFT_ALIGNMENT);
@@ -487,7 +505,6 @@ public class FamilyAssetTab extends JPanel {
             panel.add(table, BorderLayout.CENTER);
             table.setPreferredScrollableViewportSize(new Dimension(1, prefH));
         } else {
-            JComponent titleLabel = com.bankflow.ui.theme.UIComponents.sectionHeader(title);
             titleLabel.setOpaque(false);
             panel.add(titleLabel, BorderLayout.NORTH);
             JLabel emptyLabel = new JLabel(emptyStateText(title)); emptyLabel.setFont(SMALL_FONT); emptyLabel.setForeground(UIConstants.TEXT_SECONDARY);
@@ -692,8 +709,9 @@ public class FamilyAssetTab extends JPanel {
     }
 
     /**
-     * 理财明细小节：证券基金 / 家庭保险 / 信托理财 各一个独立小节、各一张表，
-     * 无数据的小节省略；每节末尾一行小计（可双击穿透）。
+     * 理财明细：先出一个「理财信息」分组标题（蓝色标识条 + TITLE_FONT），
+     * 证券基金 / 家庭保险 / 信托理财 是该分组下的三个小标题（无标识条 + SUBTITLE_FONT），
+     * 不再与工资/存款/房产/车辆平级。无数据的分组整体不出现。
      */
     private void addInvestmentSections(String personName) {
         List<FinanceGroup> groups = classifiedFinanceGroups(personName);
@@ -702,12 +720,215 @@ public class FamilyAssetTab extends JPanel {
                 com.bankflow.analysis.TransactionCategoryAnalyzer.SUB_SECURITIES,
                 com.bankflow.analysis.TransactionCategoryAnalyzer.SUB_INSURANCE,
                 com.bankflow.analysis.TransactionCategoryAnalyzer.SUB_FINANCE};
+        // 先按子类归并，只有存在数据的子类才出小标题，避免分组标题下挂空节
+        Map<String, List<FinanceGroup>> bySub = new LinkedHashMap<>();
         for (String sub : wealthSubs) {
             List<FinanceGroup> list = new ArrayList<>();
             for (FinanceGroup g : groups) if (sub.equals(g.sub)) list.add(g);
-            if (list.isEmpty()) continue;
-            addFamilySection("理财信息 · " + sub, createWealthSubTable(personName, sub, list));
+            if (!list.isEmpty()) bySub.put(sub, list);
         }
+        if (bySub.isEmpty()) return;
+        addInvestmentGroupHeader();
+        for (Map.Entry<String, List<FinanceGroup>> e : bySub.entrySet()) {
+            addFamilySection(e.getKey(), createWealthSubTable(personName, e.getKey(), e.getValue()),
+                    createInvestmentSubTitle(e.getKey()));
+        }
+    }
+
+    /**
+     * 「理财信息」分组标题：结构沿用 {@link com.bankflow.ui.theme.UIComponents#sectionHeader} 的
+     * 蓝色标识条 + 左对齐标题，只把字号令牌换成 TITLE_FONT，与下方 SUBTITLE_FONT 子标题形成层级差；
+     * 不新增配色与尺寸常量（标识条用 SECTION_BAR_W/H，颜色用 PRIMARY_COLOR）。
+     */
+    private void addInvestmentGroupHeader() {
+        JPanel panel = new JPanel(new BorderLayout());
+        panel.setBackground(SECTION_BG);
+        panel.setAlignmentX(Component.LEFT_ALIGNMENT);
+        panel.setMaximumSize(new Dimension(Integer.MAX_VALUE, Integer.MAX_VALUE));
+        panel.setBorder(new EmptyBorder(UIConstants.SPACING_MD, 2, UIConstants.SPACING_XS, 2));
+
+        JLabel bar = new JLabel();
+        bar.setOpaque(true);
+        bar.setBackground(UIConstants.PRIMARY_COLOR);
+        bar.setPreferredSize(new Dimension(UIConstants.SECTION_BAR_W, UIConstants.SECTION_BAR_H));
+
+        JLabel label = new JLabel("理财信息");
+        label.setFont(UIConstants.TITLE_FONT);
+        label.setForeground(UIConstants.TEXT_PRIMARY);
+        label.setBorder(new EmptyBorder(0, UIConstants.SPACING_SM, 0, 0));
+
+        JPanel titleRow = new JPanel(new BorderLayout());
+        titleRow.setOpaque(false);
+        titleRow.add(bar, BorderLayout.WEST);
+        titleRow.add(label, BorderLayout.CENTER);
+        panel.add(titleRow, BorderLayout.CENTER);
+
+        familyContentPanel.add(panel);
+        sectionTitles.add("理财信息");
+        sectionLocations.add(familyContentPanel.getComponentCount() - 1);
+    }
+
+    /**
+     * 理财子类小标题（证券基金 / 家庭保险 / 信托理财）：与
+     * {@link com.bankflow.ui.theme.UIComponents#sectionHeader} 同构的标题容器
+     * （同一个 JPanel + 同一底部留白 SPACING_SM），只是去掉蓝色标识条、文字缩进一级，
+     * 因此「小标题 → 表头」的间距与工资/房产/车辆一致。
+     * 必须用 JPanel 而不是裸 JLabel：裸 JLabel 的最大高度等于自身首选高度，
+     * 放进小节标题行的 Y 轴 BoxLayout 会把同排 JTableHeader 压到 19px（首选 36px），
+     * 空出的高度变成标题与表格之间的空白带。
+     */
+    private JComponent createInvestmentSubTitle(String title) {
+        JPanel panel = new JPanel(new BorderLayout());
+        panel.setOpaque(false);
+        panel.setBorder(new EmptyBorder(0, 0, UIConstants.SPACING_SM, 0));
+
+        JLabel label = new JLabel(title);
+        label.setFont(UIConstants.SUBTITLE_FONT);
+        label.setForeground(UIConstants.TEXT_PRIMARY);
+        label.setBorder(new EmptyBorder(0, UIConstants.SPACING_SM, 0, 0));
+        panel.add(label, BorderLayout.CENTER);
+        return panel;
+    }
+
+    /**
+     * 存款小节的表：开户行 / 账号 / 最后一笔交易日期 / 余额(元)，末尾一行小计。
+     * 取数见 {@link #depositAccounts(String)}；无账户时返回 null，小节不出现。
+     */
+    private JTable createDepositTable(String personName) {
+        List<DepositAccount> accounts = depositAccounts(personName);
+        if (accounts == null || accounts.isEmpty()) return null;
+        Object[][] data = new Object[accounts.size() + 1][4];
+        BigDecimal total = BigDecimal.ZERO;
+        for (int i = 0; i < accounts.size(); i++) {
+            DepositAccount d = accounts.get(i);
+            data[i][0] = d.bankName;
+            data[i][1] = d.displayNo();
+            data[i][2] = d.lastTime != null ? d.lastTime.format(DEPOSIT_DATE_FMT) : "";
+            // 整组余额都为空/「-」的账户仍保留一行，显示「—」且不计入小计
+            data[i][3] = d.balance != null ? com.bankflow.util.Formats.money(d.balance) : "—";
+            if (d.balance != null) total = total.add(d.balance);
+        }
+        data[accounts.size()] = new Object[]{"小计", "", "", com.bankflow.util.Formats.money(total)};
+
+        String[] columnNames = {"开户行", "卡号", "最后一笔交易日期", "余额(元)"};
+        JTable table = createStyledTable(data, columnNames);
+        table.getColumnModel().getColumn(0).setPreferredWidth(220);
+        table.getColumnModel().getColumn(1).setPreferredWidth(180);
+        table.getColumnModel().getColumn(2).setPreferredWidth(130);
+        table.getColumnModel().getColumn(3).setPreferredWidth(120);
+        applyTablePreferredSize(table);
+        return table;
+    }
+
+    /**
+     * 存款账户行：一个账户（按本方账号优先、无本方账号时用本方卡号分组）取「交易时间最新且交易余额非空」的那一行。
+     */
+    private static final class DepositAccount {
+        final String account;
+        /** 组内出现的本方卡号；为空时展示列回落到 account */
+        String cardNo = "";
+        String bankName = "";
+        LocalDateTime lastTime;
+        /** 该账户最后一笔非空余额；整组都为空/「-」时为 null（仍出一行，显示「—」） */
+        BigDecimal balance;
+        DepositAccount(String account) {
+            this.account = account;
+        }
+        /** 展示列：卡号优先，没有卡号时显示本方账号 */
+        String displayNo() {
+            return cardNo.isEmpty() ? account : cardNo;
+        }
+    }
+
+    /**
+     * 存款口径：按账户（本方账号优先，没有本方账号时回退本方卡号；查询卡号不参与成键）分组，
+     * 每个账户取交易时间最新且交易余额非空的那一行，余额按该行取值，再把该主体名下各账户相加。
+     * <ul>
+     *   <li>只在有流水的账户里取数：账户信息里存在但没有流水的账户不计入。</li>
+     *   <li>同组多张卡只产出一行，不再按卡拆开。</li>
+     *   <li>整组余额都是空/「-」的账户仍保留一行，余额显示「—」，不计入小计。</li>
+     *   <li>同名不同人按证件号区分：分组键带证件号，不同证件号的账户各自成行；本页签只能按姓名选人，
+     *       同名多证件号时按项目既有约定退化为姓名匹配（见 {@link AccountIdentityResolver}），不吞账户。</li>
+     * </ul>
+     * 无可用账户时返回 null。
+     */
+    private List<DepositAccount> depositAccounts(String personName) {
+        if (personName == null || transactions == null || transactions.isEmpty()) return null;
+        String targetKey = com.bankflow.util.DataFilterUtil.normalizePersonName(personName);
+        if (targetKey.isEmpty()) return null;
+        Map<String, BankAccountInfo> infoByNo = accountInfoByCard(personName);
+
+        Map<String, DepositAccount> byAccount = new LinkedHashMap<>();
+        for (TransactionRecord r : transactions) {
+            if (r == null) continue;
+            String rowName = r.nameClean != null && !r.nameClean.isEmpty() ? r.nameClean : r.name;
+            if (!targetKey.equals(com.bankflow.util.DataFilterUtil.normalizePersonName(rowName))) continue;
+            String ownAccount = firstNonEmpty(r.ownAccountClean, r.ownAccount);
+            String card = firstNonEmpty(r.cardClean, r.card);
+            // 分组键：本方账号优先，没有本方账号时回退本方卡号；查询卡号一律不参与成键
+            String key = ownAccount.isEmpty() ? card : ownAccount;
+            if (key.isEmpty()) continue;
+            DepositAccount row = byAccount.get(key);
+            if (row == null) {
+                row = new DepositAccount(key);
+                byAccount.put(key, row);
+            }
+            // 展示列卡号优先：同组任一行有卡号就取用，没有则回落到本方账号
+            if (row.cardNo.isEmpty() && !card.isEmpty()) row.cardNo = card;
+            BankAccountInfo byCard = card.isEmpty() ? null : infoByNo.get(card);
+            BankAccountInfo byAccountNo = ownAccount.isEmpty() ? null : infoByNo.get(ownAccount);
+            // 开户行：反馈单位 → 账户信息按卡号 → 账户信息按账号 → 留空
+            String rowBank = firstNonEmpty(r.bank,
+                    byCard != null ? byCard.getBankName() : null,
+                    byAccountNo != null ? byAccountNo.getBankName() : null);
+            if (r.balance != null && (row.balance == null || isLaterThan(r.time, row.lastTime))) {
+                row.balance = r.balance;
+                row.lastTime = r.time;
+                row.bankName = rowBank;
+            } else if (row.bankName.isEmpty()) {
+                // 整组没有非空余额（如信用卡）时，开户行仍从行上取，避免留白
+                row.bankName = rowBank;
+            }
+        }
+        List<DepositAccount> rows = new ArrayList<>(byAccount.values());
+        return rows.isEmpty() ? null : rows;
+    }
+
+    /** 该姓名在银行账户信息里的「卡号 → 账户信息」；Map 以姓名为键，匹配时忽略空白与括号注释 */
+    private Map<String, BankAccountInfo> accountInfoByCard(String personName) {
+        Map<String, BankAccountInfo> byCard = new LinkedHashMap<>();
+        if (bankAccountInfoMap == null || bankAccountInfoMap.isEmpty()) return byCard;
+        List<BankAccountInfo> accounts = bankAccountInfoMap.get(personName);
+        if (accounts == null) {
+            String key = com.bankflow.util.DataFilterUtil.normalizePersonName(personName);
+            for (Map.Entry<String, List<BankAccountInfo>> e : bankAccountInfoMap.entrySet()) {
+                if (key.equals(com.bankflow.util.DataFilterUtil.normalizePersonName(e.getKey()))) {
+                    accounts = e.getValue();
+                    break;
+                }
+            }
+        }
+        if (accounts == null) return byCard;
+        for (BankAccountInfo info : accounts) {
+            if (info == null) continue;
+            String card = AccountIdentityResolver.normalizeAccount(info.getCardNo());
+            if (!card.isEmpty()) byCard.put(card, info);
+        }
+        return byCard;
+    }
+
+    /** a 是否晚于 b（null 视为最早） */
+    private static boolean isLaterThan(LocalDateTime a, LocalDateTime b) {
+        if (a == null) return false;
+        return b == null || a.isAfter(b);
+    }
+
+    /** 取第一个非空白值（保持入参优先级） */
+    private static String firstNonEmpty(String... values) {
+        for (String v : values) {
+            if (v != null && !v.trim().isEmpty()) return v.trim();
+        }
+        return "";
     }
 
     /** 单个理财子类的明细表：机构 / 支出（转出）/ 流入（转入）/ 净支出 / 交易笔数 + 末尾小计 */
@@ -776,6 +997,7 @@ public class FamilyAssetTab extends JPanel {
         familyStatCardsPanel.removeAll();
         int totalProps = 0; BigDecimal totalArea = BigDecimal.ZERO; int totalVehs = 0; double totalSalary = 0; boolean hasSalary = false;
         BigDecimal investNet = BigDecimal.ZERO; boolean hasInvestRecord = false;
+        BigDecimal depositTotal = BigDecimal.ZERO; boolean hasDeposit = false;
         for (String name : names) {
             // 房产按「权利人 + 单元」去重后计数，避免预告登记与房地产权重复计套数
             java.util.Set<String> units = new java.util.HashSet<>();
@@ -801,12 +1023,23 @@ public class FamilyAssetTab extends JPanel {
                     personOut = personOut.add(g.outflow);
                     personIn = personIn.add(g.inflow);
                 }
-                // 理财类净额（与收支缺口同口径）：证券基金 + 家庭保险 + 信托理财，可为负
+                // 理财类净额（与收支缺口同口径）：证券基金 + 家庭保险 + 信托理财，可为负，不含存款
                 investNet = investNet.add(personOut.subtract(personIn));
             }
+            // 存款直接复用存款小节的那份账户数据（同一出口，不另算一遍）；余额为「—」的账户不计入
+            List<DepositAccount> depositAccounts = depositAccounts(name);
+            if (depositAccounts != null && !depositAccounts.isEmpty()) {
+                hasDeposit = true;
+                for (DepositAccount d : depositAccounts) {
+                    if (d.balance != null) depositTotal = depositTotal.add(d.balance);
+                }
+            }
         }
-        // KPI 卡顺序：工资收入 → 理财 → 房产 → 车辆（与下方详情区顺序一致，点击卡定位到对应 section）
+        // KPI 卡顺序：工资收入 → 存款 → 理财 → 房产 → 车辆（与下方详情区顺序一致，点击卡定位到对应 section）
         addClickableStatCard("工资收入", hasSalary ? formatAmount(BigDecimal.valueOf(totalSalary)) : "未检出", UIConstants.SALARY_FG, "工资收入");
+        String depositText = hasDeposit
+                ? String.format("%.2f 万元", depositTotal.doubleValue() / 10000.0) : "未检出";
+        addClickableStatCard("存款", depositText, hasDeposit ? UIConstants.MONEY_IN_FG : Color.GRAY, "存款");
         String investText;
         Color investColor;
         if (hasInvestRecord) {

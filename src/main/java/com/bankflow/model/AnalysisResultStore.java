@@ -103,6 +103,8 @@ public class AnalysisResultStore {
     private List<TransactionRecord> subjectIndexSource; // 索引对应的数据源，用于判断是否需要重建
     private List<AddressCollisionResult> addressCollisions = new ArrayList<>();  // 地址碰撞结果
     private List<AddressInconsistency> addressInconsistencies = new ArrayList<>();  // 地址不一致提示
+    private List<com.bankflow.analysis.PlateCollisionAnalyzer.PlateCollisionResult> plateCollisions = new ArrayList<>();  // 车牌碰撞结果
+    private List<com.bankflow.analysis.PlateCollisionAnalyzer.PlateEntry> plateEntries = new ArrayList<>();  // 车牌关联明细
     private Map<String, List<BankAccountInfo>> bankAccountInfoMap = new LinkedHashMap<>();  // 银行账户信息（按姓名分组）
     private Map<String, DataSourceStatus> dataSourceStatusMap = new LinkedHashMap<>();  // 各多源数据源采集状态（已采集/未采集/解析失败）
     
@@ -375,6 +377,8 @@ public class AnalysisResultStore {
         subjectIndexSource = null;
         addressCollisions.clear();
         addressInconsistencies.clear();
+        plateCollisions.clear();
+        plateEntries.clear();
         bankAccountInfoMap.clear();
         personAnalysisMap.clear();
     }
@@ -915,6 +919,24 @@ public class AnalysisResultStore {
 
     public synchronized List<AddressInconsistency> getAddressInconsistencies() {
         return addressInconsistencies;
+    }
+
+    public synchronized List<com.bankflow.analysis.PlateCollisionAnalyzer.PlateCollisionResult> getPlateCollisions() {
+        return plateCollisions;
+    }
+
+    public synchronized void setPlateCollisions(
+            List<com.bankflow.analysis.PlateCollisionAnalyzer.PlateCollisionResult> plateCollisions) {
+        this.plateCollisions = plateCollisions != null ? plateCollisions : new ArrayList<>();
+    }
+
+    public synchronized List<com.bankflow.analysis.PlateCollisionAnalyzer.PlateEntry> getPlateEntries() {
+        return plateEntries;
+    }
+
+    public synchronized void setPlateEntries(
+            List<com.bankflow.analysis.PlateCollisionAnalyzer.PlateEntry> plateEntries) {
+        this.plateEntries = plateEntries != null ? plateEntries : new ArrayList<>();
     }
 
     public synchronized void setAddressInconsistencies(List<AddressInconsistency> addressInconsistencies) {

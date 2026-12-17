@@ -85,7 +85,7 @@ public class FlightCompanionParser implements DataSourceParser {
 
                 // 每个文件只打开一次，两个 Sheet 同时产出人物与关系
                 try (FileInputStream fis = new FileInputStream(file);
-                     Workbook wb = new XSSFWorkbook(fis)) {
+                     Workbook wb = WorkbookFactory.create(fis)) {
                     try {
                         persons.addAll(parseCompanionInfo(wb));
                     } catch (Exception e) {

@@ -163,6 +163,7 @@ public class FullAnalysisTask {
         // 人企任职索引：依赖人企任职解析结果与企业登记信息（法定代表人），须在此之后构建
         com.bankflow.analysis.AffiliationIndexService.build(resultStore);
         ctx.multiSourceService.analyzeAddressCollisions(getCaseDir(), msListener);
+        ctx.multiSourceService.analyzePlateCollisions(getCaseDir(), msListener);
 
         // 并行计算每人结果
         computeAllPersonResults(data, view, resultStore, rawRowCount);
