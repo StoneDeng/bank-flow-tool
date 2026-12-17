@@ -154,6 +154,10 @@ public class VisualizationPanel extends JPanel {
         familyAssetTab.setInvestmentPenetrateCallback(
                 (targetPerson, rows) ->
                         bankFlowAnalysisTab.showSummaryFlowBySourceRows(targetPerson, null, rows));
+        // 家庭资产「存款」明细双击（余额行）→ 按该余额流水的原始明细行号定位
+        familyAssetTab.setDepositPenetrateCallback(
+                (targetPerson, rows) ->
+                        bankFlowAnalysisTab.showSummaryFlowBySourceRows(targetPerson, null, rows));
         // 履历时间轴"可疑对手方"双击 → 按 (目标人员, 对手方) 筛选汇总流水
         familyAssetTab.setFilterByCounterpartyCallback(
                 (targetPerson, counterparty, sm, em) ->
@@ -397,6 +401,29 @@ public class VisualizationPanel extends JPanel {
         this.pendingPersonCategorySummaries = summaries;
         // 同上：概览卡与家庭资产页必须拿到同一批分类结果，不依赖页签渲染顺序
         familyAssetTab.setPersonCategorySummaries(summaries);
+    }
+
+    /**
+     * 手工分类调整后就地刷新：只更新分类派生数据并刷新当前可见页签，
+     * 不重推关联人 / 图表总览 / 碰撞等与分类无关的页签。
+     */
+    public void refreshCategoryDerived(com.bankflow.analysis.TransactionCategoryAnalyzer.Summary summary,
+                                       com.bankflow.analysis.IncomeGapAnalyzer.Result incomeGap,
+                                       double concentrationRate,
+                                       ConcernResult concernResult) {
+        this.pendingCategorySummary = summary;
+        this.pendingIncomeGapResult = incomeGap;
+        this.pendingConcentrationRate = concentrationRate;
+        this.pendingConcernResult = concernResult;
+        Map<String, com.bankflow.analysis.TransactionCategoryAnalyzer.Summary> summaries =
+                new java.util.LinkedHashMap<>();
+        if (pendingPersonCategorySummaries != null) summaries.putAll(pendingPersonCategorySummaries);
+        if (pendingTargetPerson != null) summaries.put(pendingTargetPerson, summary);
+        this.pendingPersonCategorySummaries = summaries;
+        // 概览资产摘要与家庭资产页共用这份分类结果，立即下发，不等页签可见
+        familyAssetTab.setCategorySummary(summary);
+        familyAssetTab.setPersonCategorySummaries(summaries);
+        refreshVisibleTab();
     }
 
     public void updateCharts(
@@ -769,6 +796,12 @@ public class VisualizationPanel extends JPanel {
 
     public void setFamilyMemberMap(Map<String, String> familyMap) {
         bankFlowAnalysisTab.setFamilyMemberMap(familyMap);
+    }
+
+    /** 手工分类调整保存后就地刷新当前主体分类的回调（透传给资金流水页签） */
+    public void setManualCategoryChangedCallback(
+            java.util.function.BiConsumer<List<com.bankflow.model.TransactionRecord>, String> callback) {
+        bankFlowAnalysisTab.setManualCategoryChangedCallback(callback);
     }
 
     /** 供外部获取汇总流水弹窗 owner 等引用 */

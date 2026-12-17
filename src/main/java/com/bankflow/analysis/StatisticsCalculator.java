@@ -141,6 +141,30 @@ public class StatisticsCalculator {
         calculateAnomalyStatisticsAndConcerns(targetPerson, personAll);
     }
 
+    /**
+     * 手工分类调整后就地刷新：分类变化只影响集中度、收支缺口与关注点；
+     * 收支明细 / 账户画像 / 时间维度与分类无关，保留已有结果，避免重复构建。
+     * 与完整统计复用同一批私有实现，口径不变。
+     */
+    public void recalculateClassificationDependent(String targetPerson,
+                                                   List<TransactionRecord> personAll,
+                                                   InternalTransferAnalyzer.Result ownTransfers) {
+        this.precomputedOwnTransfers = ownTransfers;
+        if (personAll == null || personAll.isEmpty()) return;
+        resultStore.setTargetPerson(targetPerson);
+        resultStore.setSubjectTransactions(personAll);
+
+        AccountProfileService.SubjectConcentration concentration =
+                analysisEngine.getAccountProfileService().calculateSubjectConcentration(
+                        resultStore.getCategorySummary());
+        resultStore.setConcentrationRate(concentration.top3Rate * 100);
+        resultStore.setTop1CounterpartyRate(concentration.top1Rate * 100);
+        resultStore.setSubjectConcentration(concentration);
+
+        computeIncomeGapOnce(targetPerson, personAll);
+        calculateAnomalyStatisticsAndConcerns(targetPerson, personAll);
+    }
+
     /** 异常分类统计 + 关注点结果（两种入口共用） */
     private void calculateAnomalyStatisticsAndConcerns(String targetPerson, List<TransactionRecord> personAll) {
         Map<String, Integer> anomalyTypeCountMap = new LinkedHashMap<>();

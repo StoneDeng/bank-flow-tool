@@ -7,6 +7,7 @@ import com.bankflow.util.EntityClassifier;
 import com.bankflow.util.SalaryDetector;
 import com.bankflow.util.TextNormalizer;
 import com.bankflow.util.TransactionClassifier;
+import com.bankflow.util.TransactionFingerprint;
 
 import java.math.BigDecimal;
 import java.math.RoundingMode;
@@ -483,6 +484,8 @@ public class TransactionCategoryAnalyzer {
         public HolidayCalendar.TimeNature timeNature = HolidayCalendar.TimeNature.OTHER;
         /** 是否现金存取（沿用 {@link TransactionCategoryAnalyzer#isCashRecord}，同样在分析阶段算好） */
         public boolean cash;
+        /** 子类是否来自手工调整覆盖表：界面据此给改过的行加可见标记 */
+        public boolean manual;
     }
 
     /** 期间汇总（年度 / 月度）：六个大类的期间转入/转出/净额 */
@@ -787,6 +790,20 @@ public class TransactionCategoryAnalyzer {
     public static Summary analyze(List<Relationship> relationships, Set<String> familyNames,
                                   List<TransactionRecord> records, String targetPerson,
                                   InternalTransferAnalyzer.Result transfers) {
+        return analyze(relationships, familyNames, records, targetPerson, transfers, null);
+    }
+
+    /**
+     * @param manualSubsByFingerprint 手工分类覆盖表（{@link TransactionFingerprint} → 子类）：
+     *                                逐笔分类时先按指纹命中，命中即用手工指定的子类，
+     *                                大类随子类自动推导；后续大类/子类汇总、期间台账、
+     *                                对手方汇总与导出都直接用这份结果，不再另算一遍。
+     *                                为 null 时等同于无手工调整
+     */
+    public static Summary analyze(List<Relationship> relationships, Set<String> familyNames,
+                                  List<TransactionRecord> records, String targetPerson,
+                                  InternalTransferAnalyzer.Result transfers,
+                                  Map<String, String> manualSubsByFingerprint) {
         Summary summary = new Summary();
         summary.person = targetPerson;
         Map<String, MajorStat> stats = new LinkedHashMap<>();
@@ -813,7 +830,8 @@ public class TransactionCategoryAnalyzer {
         boolean perRecord = records != null && !records.isEmpty();
         if (relationships == null) {
             accumulatePeriods(summary, typeByName, typeByKey, netByName, netByKey,
-                    expenseByName, expenseByKey, familyNames, records, targetPerson, transfers);
+                    expenseByName, expenseByKey, familyNames, records, targetPerson, transfers,
+                    manualSubsByFingerprint);
             rebuildFromPeriods(summary);
             return summary;
         }
@@ -888,7 +906,103 @@ public class TransactionCategoryAnalyzer {
         }
 
         accumulatePeriods(summary, typeByName, typeByKey, netByName, netByKey,
-                expenseByName, expenseByKey, familyNames, records, targetPerson, transfers);
+                expenseByName, expenseByKey, familyNames, records, targetPerson, transfers,
+                manualSubsByFingerprint);
+        rebuildFromPeriods(summary);
+        // 占比统一以「全部转出」为分母；收入类用转入做分子（它本来就是转入），其余用转出
+        if (summary.totalExpense.signum() > 0) {
+            for (MajorStat st : summary.majors) {
+                BigDecimal numerator = MAJOR_INCOME.equals(st.major) ? st.income : st.expense;
+                st.percent = numerator.multiply(BigDecimal.valueOf(100))
+                        .divide(summary.totalExpense, 1, RoundingMode.HALF_UP);
+            }
+            for (SubStat st : summary.subs) {
+                BigDecimal numerator = MAJOR_INCOME.equals(st.major) ? st.income : st.expense;
+                st.percent = numerator.multiply(BigDecimal.valueOf(100))
+                        .divide(summary.totalExpense, 1, RoundingMode.HALF_UP);
+            }
+        }
+        return summary;
+    }
+
+    /**
+     * 用已算好的逐笔归属就地重建分类结果（供手工分类调整后的即时刷新）：
+     * 不重新判定子类、不计算去重键指纹、不重读流水，只把指定流水换到新子类，
+     * 再用与完整分类相同的累计函数重算大类/子类/年度/月度/对手方汇总，口径保持一致。
+     *
+     * @param previous       当前这份分类结果（逐笔记录里已有各自的子类归属）
+     * @param newSubByRecord 本次改判的流水 → 新子类；为 null/空时原样重建
+     */
+    public static Summary reclassifyRecords(Summary previous,
+                                            Map<TransactionRecord, String> newSubByRecord) {
+        if (previous == null || previous.periodRecords.isEmpty()) return previous;
+        Map<TransactionRecord, String> changes = newSubByRecord != null
+                ? newSubByRecord : Collections.emptyMap();
+
+        Summary summary = new Summary();
+        summary.person = previous.person;
+        summary.excludedInflow = previous.excludedInflow;
+        summary.excludedInflowCount = previous.excludedInflowCount;
+        summary.excludedOutflow = previous.excludedOutflow;
+        summary.excludedOutflowCount = previous.excludedOutflowCount;
+        summary.counterpartyTotal = previous.counterpartyTotal;
+        summary.naturalCount = previous.naturalCount;
+        summary.orgCount = previous.orgCount;
+        summary.channelCount = previous.channelCount;
+        summary.missingCount = previous.missingCount;
+        for (String major : MAJOR_ORDER) summary.majors.add(new MajorStat(major));
+        for (String sub : SUB_ORDER) summary.subs.add(new SubStat(sub, majorOf(sub)));
+
+        Map<Integer, PeriodStat> years = new TreeMap<>();
+        Map<String, PeriodStat> months = new TreeMap<>();
+        for (PeriodRecord old : previous.periodRecords) {
+            if (old == null) continue;
+            boolean changedHere = old.record != null && changes.containsKey(old.record);
+            String sub = changedHere && isKnownSub(changes.get(old.record))
+                    ? changes.get(old.record).trim() : old.sub;
+            if (sub == null || sub.isEmpty()) sub = SUB_UNKNOWN;
+            String major = majorOf(sub);
+            String partyKey = old.partyKey != null ? old.partyKey : nameKey(old.counterparty);
+
+            PeriodRecord record = new PeriodRecord();
+            record.year = old.year;
+            record.month = old.month;
+            record.major = major;
+            record.sub = sub;
+            record.income = old.income;
+            record.amount = old.amount;
+            record.counterparty = old.counterparty;
+            record.partyKey = partyKey;
+            record.record = old.record;
+            record.timeNature = old.timeNature;
+            record.cash = old.cash;
+            record.manual = old.manual || changedHere;
+
+            accumulateParty(summary, old.year, old.counterparty, partyKey, sub, old.income, old.amount);
+            PeriodStat yearStat = years.get(old.year);
+            if (yearStat == null) {
+                yearStat = new PeriodStat(old.year, 0);
+                years.put(old.year, yearStat);
+            }
+            String monthKey = formatMonthKey(old.year, old.month);
+            PeriodStat monthStat = months.get(monthKey);
+            if (monthStat == null) {
+                monthStat = new PeriodStat(old.year, old.month);
+                months.put(monthKey, monthStat);
+            }
+            int ledgerBucket = GapBucketMapping.isLivingConsumption(sub) ? 1
+                    : (SUB_FINANCE.equals(sub) ? 2 : (SUB_INSURANCE.equals(sub) ? 3 : 0));
+            accumulatePeriod(yearStat, major, sub, old.income, old.amount, ledgerBucket);
+            accumulatePeriod(monthStat, major, sub, old.income, old.amount, ledgerBucket);
+            accumulatePeriod(summary.allPeriod, major, sub, old.income, old.amount, ledgerBucket);
+            yearStat.records.add(record);
+            monthStat.records.add(record);
+            summary.allPeriod.records.add(record);
+            summary.periodRecords.add(record);
+        }
+        summary.yearStats.addAll(years.values());
+        summary.monthStats.addAll(months.values());
+        finalizePartyStats(summary);
         rebuildFromPeriods(summary);
         // 占比统一以「全部转出」为分母；收入类用转入做分子（它本来就是转入），其余用转出
         if (summary.totalExpense.signum() > 0) {
@@ -1012,7 +1126,8 @@ public class TransactionCategoryAnalyzer {
                                           Set<String> familyNames,
                                           List<TransactionRecord> records,
                                           String targetPerson,
-                                          InternalTransferAnalyzer.Result transfers) {
+                                          InternalTransferAnalyzer.Result transfers,
+                                          Map<String, String> manualSubsByFingerprint) {
         if (records == null || records.isEmpty()) return;
         Map<Integer, PeriodStat> years = new TreeMap<>();
         Map<String, PeriodStat> months = new TreeMap<>();
@@ -1110,6 +1225,16 @@ public class TransactionCategoryAnalyzer {
                             loanText);
                 }
             }
+            // 手工分类覆盖表优先：按去重键指纹命中即用手工子类，大类随后由子类推导。
+            // 命中后不再走任何自动判定，保证汇总/筛选/结余/导出只消费这一份分类结果。
+            boolean manual = false;
+            if (manualSubsByFingerprint != null && !manualSubsByFingerprint.isEmpty()) {
+                String manualSub = manualSubsByFingerprint.get(TransactionFingerprint.of(r));
+                if (manualSub != null && isKnownSub(manualSub)) {
+                    sub = manualSub.trim();
+                    manual = true;
+                }
+            }
             String major = majorOf(sub);
 
             int year = r.time.getYear();
@@ -1143,9 +1268,10 @@ public class TransactionCategoryAnalyzer {
             record.counterparty = name != null ? name : "";
             record.partyKey = partyKey;
             record.record = r;
-            // 时间性质与现金标记在分析阶段一次性算好，界面筛选只读缓存
+            // 时间性质、现金标记与手工调整标记在分析阶段一次性算好，界面只读
             record.timeNature = HolidayCalendar.classify(r.time.toLocalDate());
             record.cash = cashRecord;
+            record.manual = manual;
             yearStat.records.add(record);
             monthStat.records.add(record);
             summary.allPeriod.records.add(record);

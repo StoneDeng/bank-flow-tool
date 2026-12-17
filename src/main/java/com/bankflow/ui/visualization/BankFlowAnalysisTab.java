@@ -244,6 +244,15 @@ public class BankFlowAnalysisTab extends JPanel {
         this.pendingCategorySummary = categorySummary;
     }
 
+    /**
+     * 手工分类调整保存后通知外层就地刷新当前主体分类：分类阶段重读案件覆盖表，
+     * 汇总/子类筛选/结余/导出随之更新，界面不另算一遍。
+     */
+    public void setManualCategoryChangedCallback(
+            java.util.function.BiConsumer<java.util.List<com.bankflow.model.TransactionRecord>, String> callback) {
+        if (relationshipPanel != null) relationshipPanel.setManualCategoryChanged(callback);
+    }
+
     public void setFamilyMemberMap(Map<String, String> familyMap) {
         this.familyMemberMap = new LinkedHashMap<>();
         if (familyMap != null) {

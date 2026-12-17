@@ -172,7 +172,11 @@ public class DataDeduplicator {
         return result;
     }
 
-    private String normalizeValue(String value) {
+    /**
+     * 去重键取值归一：trim；纯数字（含千分位/小数）去掉分隔符并按两位小数补齐。
+     * 手工分类覆盖表的交易指纹复用同一归一口径，保证两边认的是同一笔流水。
+     */
+    public static String normalizeValue(String value) {
         if (value == null) {
             return "";
         }
@@ -180,7 +184,7 @@ public class DataDeduplicator {
         if (normalized.isEmpty()) {
             return "";
         }
-        if (normalized.matches("^[\\d,\\.]+$")) {
+        if (isNumericValue(normalized)) {
             normalized = normalized.replace(",", "").replace(" ", "");
             int dotIndex = normalized.indexOf('.');
             if (dotIndex == -1) {
@@ -192,5 +196,14 @@ public class DataDeduplicator {
             }
         }
         return normalized;
+    }
+
+    /** 等价于原正则 ^[\d,\.]+$，但不再逐次编译 Pattern（去重与交易指纹共用，属热路径） */
+    private static boolean isNumericValue(String value) {
+        for (int i = 0; i < value.length(); i++) {
+            char c = value.charAt(i);
+            if ((c < '0' || c > '9') && c != ',' && c != '.') return false;
+        }
+        return !value.isEmpty();
     }
 }

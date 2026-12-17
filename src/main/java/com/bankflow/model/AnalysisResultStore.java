@@ -156,6 +156,13 @@ public class AnalysisResultStore {
         private List<Relationship> relationships;
         /** 交易类型统计大类口径（分析层产出，界面只读） */
         private com.bankflow.analysis.TransactionCategoryAnalyzer.Summary categorySummary;
+        /** 本主体的本方流水（分析时已按完整姓名/别名过滤）：手工分类后就地刷新直接复用，避免再扫全量 */
+        private List<TransactionRecord> subjectRecords;
+
+        public List<TransactionRecord> getSubjectRecords() { return subjectRecords; }
+        public void setSubjectRecords(List<TransactionRecord> subjectRecords) {
+            this.subjectRecords = subjectRecords;
+        }
         
         // 异常交易
         private List<List<String>> anomalyResult;

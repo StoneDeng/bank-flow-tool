@@ -54,6 +54,8 @@ public class FamilyAssetTab extends JPanel {
     private java.util.function.BiConsumer<String, List<Integer>> salaryPenetrateCallback;
     /** 理财明细行（含子类小计、三类总计）双击穿透：按（目标人员, 原始明细行号集合）在汇总流水定位 */
     private java.util.function.BiConsumer<String, List<Integer>> investmentPenetrateCallback;
+    /** 存款明细行双击穿透：按余额行的原始明细行号在汇总流水定位 */
+    private java.util.function.BiConsumer<String, List<Integer>> depositPenetrateCallback;
     /** 详情区小节标题（按渲染顺序），KPI 卡点击时按标题前缀定位 */
     private final List<String> sectionTitles = new ArrayList<>();
     /** 与 sectionTitles 一一对应的组件下标（小节之间夹着 separator/strut，不能按序号直接推算） */
@@ -397,6 +399,11 @@ public class FamilyAssetTab extends JPanel {
     /** 理财明细行（含子类小计与三类总计）双击穿透：按原始明细行号集合在汇总流水定位 */
     public void setInvestmentPenetrateCallback(java.util.function.BiConsumer<String, List<Integer>> callback) {
         this.investmentPenetrateCallback = callback;
+    }
+
+    /** 存款明细行双击穿透：按余额流水的原始明细行号集合在汇总流水定位 */
+    public void setDepositPenetrateCallback(java.util.function.BiConsumer<String, List<Integer>> callback) {
+        this.depositPenetrateCallback = callback;
     }
 
     /** 左侧目标人员切换时同步收支缺口的分析主体（该页签始终分析左侧目标人员） */
@@ -816,6 +823,22 @@ public class FamilyAssetTab extends JPanel {
         table.getColumnModel().getColumn(1).setPreferredWidth(180);
         table.getColumnModel().getColumn(2).setPreferredWidth(130);
         table.getColumnModel().getColumn(3).setPreferredWidth(120);
+        // 双击账户行 → 打开汇总流水并定位该账户的代表流水（有余额取余额行，「—」取最新一行）；小计行不跳
+        if (depositPenetrateCallback != null) {
+            final List<DepositAccount> clickAccounts = accounts;
+            table.addMouseListener(new java.awt.event.MouseAdapter() {
+                @Override
+                public void mouseClicked(java.awt.event.MouseEvent e) {
+                    if (e.getClickCount() < 2) return;
+                    int row = table.rowAtPoint(e.getPoint());
+                    if (row < 0 || row >= clickAccounts.size()) return; // 小计行不穿透
+                    DepositAccount d = clickAccounts.get(row);
+                    if (d.balanceSourceRow < 0) return; // 没有任何可用原始行时不穿透
+                    depositPenetrateCallback.accept(personName,
+                            java.util.Collections.singletonList(d.balanceSourceRow));
+                }
+            });
+        }
         applyTablePreferredSize(table);
         return table;
     }
@@ -825,18 +848,31 @@ public class FamilyAssetTab extends JPanel {
      */
     private static final class DepositAccount {
         final String account;
-        /** 组内出现的本方卡号；为空时展示列回落到 account */
-        String cardNo = "";
+        /** 取数（最后一笔非空余额）那一行自己的本方卡号 */
+        String balanceCardNo = "";
+        /** 组内任一行的本方卡号，仅当取数行卡号为空时兜底 */
+        String anyCardNo = "";
         String bankName = "";
         LocalDateTime lastTime;
         /** 该账户最后一笔非空余额；整组都为空/「-」时为 null（仍出一行，显示「—」） */
         BigDecimal balance;
+        /** 取数余额那条流水在汇总流水中的原始明细行号，供双击穿透定位，-1 表示无；
+         *  整组无非空余额时改用组内交易时间最新那一行 */
+        int balanceSourceRow = -1;
+        /** 整组没有非空余额时的代表行（交易时间最新）：时间、卡号、开户行与穿透行号 */
+        LocalDateTime latestTime;
+        String latestCardNo = "";
+        String latestBank = "";
+        int latestSourceRow = -1;
         DepositAccount(String account) {
             this.account = account;
         }
-        /** 展示列：卡号优先，没有卡号时显示本方账号 */
+        /** 展示列：有余额时用取数余额那行的卡号（为空用组内其他卡号）；「—」账户用代表行的卡号 */
         String displayNo() {
-            return cardNo.isEmpty() ? account : cardNo;
+            String card = balance != null
+                    ? firstNonEmpty(balanceCardNo, anyCardNo)
+                    : firstNonEmpty(latestCardNo, anyCardNo);
+            return card.isEmpty() ? account : card;
         }
     }
 
@@ -846,7 +882,7 @@ public class FamilyAssetTab extends JPanel {
      * <ul>
      *   <li>只在有流水的账户里取数：账户信息里存在但没有流水的账户不计入。</li>
      *   <li>同组多张卡只产出一行，不再按卡拆开。</li>
-     *   <li>整组余额都是空/「-」的账户仍保留一行，余额显示「—」，不计入小计。</li>
+     *   <li>整组余额都是空/「-」的账户仍保留一行，余额显示「—」且不计入小计；日期、开户行与双击穿透取组内交易时间最新的一行。</li>
      *   <li>同名不同人按证件号区分：分组键带证件号，不同证件号的账户各自成行；本页签只能按姓名选人，
      *       同名多证件号时按项目既有约定退化为姓名匹配（见 {@link AccountIdentityResolver}），不吞账户。</li>
      * </ul>
@@ -873,22 +909,39 @@ public class FamilyAssetTab extends JPanel {
                 row = new DepositAccount(key);
                 byAccount.put(key, row);
             }
-            // 展示列卡号优先：同组任一行有卡号就取用，没有则回落到本方账号
-            if (row.cardNo.isEmpty() && !card.isEmpty()) row.cardNo = card;
+            // 展示列卡号优先：以取数余额那行的卡号为准，该行为空时才用组内其他卡号
+            if (row.anyCardNo.isEmpty() && !card.isEmpty()) row.anyCardNo = card;
             BankAccountInfo byCard = card.isEmpty() ? null : infoByNo.get(card);
             BankAccountInfo byAccountNo = ownAccount.isEmpty() ? null : infoByNo.get(ownAccount);
             // 开户行：反馈单位 → 账户信息按卡号 → 账户信息按账号 → 留空
             String rowBank = firstNonEmpty(r.bank,
                     byCard != null ? byCard.getBankName() : null,
                     byAccountNo != null ? byAccountNo.getBankName() : null);
+            // 代表行：组内交易时间最新的一行（与余额是否为空无关），供「—」账户展示日期/开户行/穿透
+            if (row.latestSourceRow < 0 || isLaterThan(r.time, row.latestTime)) {
+                row.latestTime = r.time;
+                row.latestSourceRow = r.sourceRowIndex;
+                row.latestBank = rowBank;
+                row.latestCardNo = card;
+            }
             if (r.balance != null && (row.balance == null || isLaterThan(r.time, row.lastTime))) {
                 row.balance = r.balance;
                 row.lastTime = r.time;
+                row.balanceSourceRow = r.sourceRowIndex;
                 row.bankName = rowBank;
+                row.balanceCardNo = card;
             } else if (row.bankName.isEmpty()) {
                 // 整组没有非空余额（如信用卡）时，开户行仍从行上取，避免留白
                 row.bankName = rowBank;
             }
+        }
+        // 整组余额全是「-」/空：仍用最新一行的日期、开户行与穿透行号，余额保持 null（显示「—」且不计入小计）
+        for (DepositAccount row : byAccount.values()) {
+            if (row.balance != null) continue;
+            if (row.latestSourceRow < 0) continue;
+            row.lastTime = row.latestTime;
+            row.balanceSourceRow = row.latestSourceRow;
+            row.bankName = firstNonEmpty(row.latestBank, row.bankName);
         }
         List<DepositAccount> rows = new ArrayList<>(byAccount.values());
         return rows.isEmpty() ? null : rows;

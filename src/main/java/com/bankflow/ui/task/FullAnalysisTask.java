@@ -323,6 +323,9 @@ public class FullAnalysisTask {
                 + "，线程数=" + threadCount
                 + "（" + threadReason + "，堆上限 " + heapMB + " MB）");
         ExecutorService pool = Executors.newFixedThreadPool(threadCount);
+        // 手工分类覆盖表按案件根目录读取一次，逐人分类时按去重键指纹命中；
+        // 命中记录直接使用手工子类，后续汇总/结余/导出都消费同一份分类结果
+        Map<String, String> manualCategorySubs = com.bankflow.io.CategoryOverrideStore.loadSubMap();
 
         // 每个线程复用一个资金流向分析器：交易索引按数据引用缓存，全量数据只构建一次
         final ThreadLocal<FundFlowAnalyzer> ffAnalyzerTL = ThreadLocal.withInitial(() -> {
@@ -407,11 +410,13 @@ public class FullAnalysisTask {
                 // 同时逐笔归年/归月，收支缺口新口径（消费类 / 理财类）直接取这份结果。
                 // 传入本人互转结果，把「对划 / 同名本人划转」与「空对手方」区分开：前者明示剔除，后者落对手方缺失
                 List<TransactionRecord> personAll = personAllRecords.get(person);
+                // 留存本主体流水：手工分类调整后就地刷新直接复用，不再扫全量流水
+                pa.setSubjectRecords(personAll);
                 InternalTransferAnalyzer.Result ownTransfers =
                         InternalTransferAnalyzer.analyze(person, personAll);
                 pa.setCategorySummary(com.bankflow.analysis.TransactionCategoryAnalyzer.analyze(
                         relResult.getRelationships(), collectFamilyCounterparties(person, resultStore),
-                        personAll, person, ownTransfers));
+                        personAll, person, ownTransfers, manualCategorySubs));
 
                 List<List<String>> personAnomalyExport = anomalyResult.getExportData();
                 List<AnomalyTransaction> personAnomalyTxns = anomalyResult.getAnomalyTransactions();

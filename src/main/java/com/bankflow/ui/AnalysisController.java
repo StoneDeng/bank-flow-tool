@@ -5,6 +5,7 @@ import com.bankflow.io.DataLoaderService;
 import com.bankflow.io.ExcelReaderImpl;
 import com.bankflow.io.ExcelWriterImpl;
 import com.bankflow.model.AnalysisResultStore;
+import com.bankflow.model.TransactionRecord;
 import com.bankflow.util.BankFlowLogger;
 import com.bankflow.util.DataDeduplicator;
 import com.bankflow.io.DataPreprocessingPipeline;
@@ -542,6 +543,99 @@ public class AnalysisController {
         };
 
         worker.execute();
+    }
+
+    // ─────────────────── 手工分类调整（就地刷新） ───────────────────
+
+    /**
+     * 手工分类调整后，用内存中已有的分类结果就地改判并刷新：
+     * 不重读 Excel、不走解析缓存、不重做逐笔分类与指纹，只把指定流水换到新子类后重算汇总，
+     * 并刷新依赖分类的集中度 / 收支缺口 / 关注点。
+     *
+     * @param records 本次改判的流水（有对手方的行为整行逐笔；对手方缺失行为选中的一笔）
+     * @param sub     新子类（大类由子类自动推导）
+     * @return 是否刷新成功
+     */
+    public boolean refreshCurrentPersonCategory(List<TransactionRecord> records, String sub) {
+        try {
+            return doRefreshCurrentPersonCategory(records, sub);
+        } catch (Exception e) {
+            log.warning("[manual-category] 就地刷新分类失败：" + e.getMessage());
+            return false;
+        }
+    }
+
+    private boolean doRefreshCurrentPersonCategory(List<TransactionRecord> records, String sub) {
+        String person = resultStore.getTargetPerson();
+        if (person == null || person.trim().isEmpty()
+                || records == null || records.isEmpty()
+                || sub == null || sub.trim().isEmpty()) {
+            return false;
+        }
+        AnalysisResultStore.PersonAnalysis pa = resultStore.getPersonAnalysisMap().get(person);
+        TransactionCategoryAnalyzer.Summary previous = resultStore.getCategorySummary();
+        if (previous == null && pa != null) previous = pa.getCategorySummary();
+        if (previous == null) return false;
+
+        // 分析阶段已按完整姓名/别名过滤并留存在人员缓存中，直接复用，不再扫全量流水
+        List<TransactionRecord> personAll = pa != null && pa.getSubjectRecords() != null
+                ? pa.getSubjectRecords() : resultStore.getSubjectTransactions();
+        if (personAll == null || personAll.isEmpty()) return false;
+
+        Map<TransactionRecord, String> changes = new LinkedHashMap<>();
+        for (TransactionRecord record : records) {
+            if (record != null) changes.put(record, sub.trim());
+        }
+        TransactionCategoryAnalyzer.Summary summary =
+                TransactionCategoryAnalyzer.reclassifyRecords(previous, changes);
+        if (summary == null) return false;
+        if (pa != null) pa.setCategorySummary(summary);
+        resultStore.setCategorySummary(summary);
+
+        // 分类结果先落库，集中度/收支缺口/关注点统一读这一份，再回存人员缓存
+        if (analysisEngine != null) {
+            InternalTransferAnalyzer.Result ownTransfers =
+                    InternalTransferAnalyzer.analyze(person, personAll);
+            if (analysisEngine.getResultHolder() != null) {
+                analysisEngine.getResultHolder().setFundPaths(resultStore.getFundPaths());
+            }
+            StatisticsCalculator calculator = new StatisticsCalculator(resultStore, analysisEngine);
+            calculator.recalculateClassificationDependent(person, personAll, ownTransfers);
+            if (pa != null) copyStatisticsToPersonAnalysis(pa);
+        }
+        int manualCount = 0;
+        for (TransactionCategoryAnalyzer.PeriodRecord pr : summary.periodRecords) {
+            if (pr != null && pr.manual) manualCount++;
+        }
+        log.info("[manual-category] 已就地刷新 " + person + " 的分类结果（本次改判 " + changes.size()
+                + " 笔，当前手工调整共 " + manualCount + " 笔）");
+        return true;
+    }
+
+    /** 统计结果回存人员缓存：切换主体后仍是刷新后的口径 */
+    private void copyStatisticsToPersonAnalysis(AnalysisResultStore.PersonAnalysis pa) {
+        pa.setIncomeGapResult(resultStore.getIncomeGapResult());
+        pa.setTotalIncome(resultStore.getTotalIncome());
+        pa.setTotalExpense(resultStore.getTotalExpense());
+        pa.setTotalTransactionAmount(resultStore.getTotalTransactionAmount());
+        pa.setTotalTransactionCount(resultStore.getTotalTransactionCount());
+        pa.setAnomalyTypeCountMap(new LinkedHashMap<>(resultStore.getAnomalyTypeCountMap()));
+        pa.setHighRiskTransactionCount(resultStore.getHighRiskTransactionCount());
+        pa.setLargeAmountTotal(resultStore.getLargeAmountTotal());
+        pa.setCashAnomalyTotal(resultStore.getCashAnomalyTotal());
+        pa.setWithdrawAnomalyTotal(resultStore.getWithdrawAnomalyTotal());
+        pa.setConcernMetrics(resultStore.getConcernMetrics());
+        pa.setConcernResult(resultStore.getConcernResult());
+        pa.setAnalysisRunId(resultStore.getAnalysisRunId());
+        pa.setRulesetVersion(resultStore.getRulesetVersion());
+        pa.setMetricSchemaVersion(resultStore.getMetricSchemaVersion());
+        pa.setConcentrationRate(resultStore.getConcentrationRate());
+        pa.setTop1CounterpartyRate(resultStore.getTop1CounterpartyRate());
+        pa.setIncomeStatsMap(new LinkedHashMap<>(resultStore.getIncomeStatsMap()));
+        pa.setExpenseStatsMap(new LinkedHashMap<>(resultStore.getExpenseStatsMap()));
+        pa.setExpenseMap(new LinkedHashMap<>(resultStore.getExpenseMap()));
+        pa.setAccountProfileDataList(resultStore.getAccountProfileDataList());
+        pa.setBurstPeriods(resultStore.getBurstPeriods());
     }
 
     // ─────────────────── 人员切换 & 工具方法 ───────────────────

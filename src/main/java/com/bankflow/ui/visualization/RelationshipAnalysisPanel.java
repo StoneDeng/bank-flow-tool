@@ -3,9 +3,12 @@ package com.bankflow.ui.visualization;
 import com.bankflow.analysis.HolidayCalendar;
 import com.bankflow.analysis.RelationshipAnalyzer.Relationship;
 import com.bankflow.analysis.TransactionCategoryAnalyzer;
+import com.bankflow.io.CategoryOverrideStore;
+import com.bankflow.model.TransactionRecord;
 import com.bankflow.ui.UIConstants;
-import com.bankflow.ui.theme.Colors;
+import com.bankflow.ui.theme.DialogStyle;
 import com.bankflow.ui.theme.RoundedLineBorder;
+import com.bankflow.ui.theme.UIComponents;
 
 import javax.swing.*;
 import javax.swing.table.DefaultTableCellRenderer;
@@ -49,6 +52,8 @@ public class RelationshipAnalysisPanel extends JPanel {
     private static final String NATURE_FILTER_HOLIDAY = HolidayCalendar.TimeNature.HOLIDAY.label();
     private static final String NATURE_FILTER_PRE = HolidayCalendar.TimeNature.PRE_HOLIDAY.label();
     private static final String NATURE_FILTER_BOTH = "节假日加前三天";
+    /** 手工调整过的行在「交易类型」列前的可见标记 */
+    private static final String MANUAL_MARK = "手工 · ";
     private JComboBox<String> timeNatureCombo;
     /** 时间性质筛选行容器：仅当子类筛选为「现金存取」时显示 */
     private JPanel timeNatureFilterPanel;
@@ -69,6 +74,8 @@ public class RelationshipAnalysisPanel extends JPanel {
     private List<Relationship> currentRelationships;
     /** 与表格模型行一一对应的亲密标记，渲染器按模型行索引读取 */
     private final List<Boolean> rowIntimate = new ArrayList<>();
+    /** 与表格模型行一一对应：该行是否含手工调整过分类的流水，渲染器据此加可见标记 */
+    private final List<Boolean> rowManual = new ArrayList<>();
     /** 与表格模型行一一对应的对手方比对键（分类层 nameKey），子类视图下可能是分类有、关系列表没有的对手方 */
     private final List<String> rowPartyKeys = new ArrayList<>();
     /** 与表格模型行一一对应的关联档案，关系列表没有该对手方时为 null */
@@ -82,6 +89,8 @@ public class RelationshipAnalysisPanel extends JPanel {
     }
 
     private PenetrateCallback penetrateCallback;
+    /** 手工分类调整落盘后的回调：(本次改判的逐笔流水, 新子类) → 外层就地刷新当前主体分类 */
+    private java.util.function.BiConsumer<List<TransactionRecord>, String> manualCategoryChanged;
 
     public RelationshipAnalysisPanel() {
         setLayout(new BorderLayout());
@@ -90,6 +99,11 @@ public class RelationshipAnalysisPanel extends JPanel {
 
     public void setPenetrateCallback(PenetrateCallback callback) {
         this.penetrateCallback = callback;
+    }
+
+    /** 手工分类调整已保存到案件覆盖表后调用外部的就地刷新 */
+    public void setManualCategoryChanged(java.util.function.BiConsumer<List<TransactionRecord>, String> callback) {
+        this.manualCategoryChanged = callback;
     }
 
     public void setFamilyMemberMap(Map<String, String> map) {
@@ -126,6 +140,7 @@ public class RelationshipAnalysisPanel extends JPanel {
         majorCardPanels.clear();
         majorCardColors.clear();
         rowIntimate.clear();
+        rowManual.clear();
         if (relationshipTableModel != null) relationshipTableModel.setRowCount(0);
         if (majorCardsPanel != null) { majorCardsPanel.removeAll(); majorCardsPanel.revalidate(); majorCardsPanel.repaint(); }
         if (subChipPanel != null) { subChipPanel.removeAll(); subChipPanel.revalidate(); subChipPanel.repaint(); }
@@ -245,16 +260,22 @@ public class RelationshipAnalysisPanel extends JPanel {
             public void mouseExited(java.awt.event.MouseEvent e) { relationshipTable.setCursor(Cursor.getDefaultCursor()); }
         });
 
-        // 右键菜单：查看详情（原双击打开的关联人详情弹窗移到这里）
+        // 右键菜单只保留「调整分类」：大类级联子类，点一下即生效
         JPopupMenu relationshipPopup = new JPopupMenu();
-        JMenuItem detailItem = new JMenuItem("查看详情");
-        detailItem.setFont(LABEL_FONT);
-        detailItem.addActionListener(ev -> {
-            int row = relationshipTable.getSelectedRow();
-            if (row >= 0) showRelationshipDetail(relationshipTable.convertRowIndexToModel(row));
+        relationshipPopup.addPopupMenuListener(new javax.swing.event.PopupMenuListener() {
+            @Override public void popupMenuWillBecomeVisible(javax.swing.event.PopupMenuEvent e) {
+                rebuildAdjustMenu(relationshipPopup);
+            }
+            @Override public void popupMenuWillBecomeInvisible(javax.swing.event.PopupMenuEvent e) { }
+            @Override public void popupMenuCanceled(javax.swing.event.PopupMenuEvent e) { }
         });
-        relationshipPopup.add(detailItem);
         relationshipTable.setComponentPopupMenu(relationshipPopup);
+
+        // 右键先把光标所在行设为选中行，避免菜单指向上一行
+        relationshipTable.addMouseListener(new java.awt.event.MouseAdapter() {
+            @Override public void mousePressed(MouseEvent e) { selectRowOnRightClick(e); }
+            @Override public void mouseReleased(MouseEvent e) { selectRowOnRightClick(e); }
+        });
 
         // 渲染器只初始化一次（性能：避免每次 populate 都新建匿名类）
         relationshipTable.setDefaultRenderer(Object.class, new DefaultTableCellRenderer() {
@@ -269,6 +290,14 @@ public class RelationshipAnalysisPanel extends JPanel {
                 intimateCell = intimate && column == 0;
                 String susp = String.valueOf(table.getValueAt(row, 6));
                 applyRiskRowStyle(this, susp, isSelected);
+                // 手工调整过的行：交易类型列用警告橙加粗，并在文本前带「手工 · 」标记
+                boolean manualRow = modelRow >= 0 && modelRow < rowManual.size()
+                        && Boolean.TRUE.equals(rowManual.get(modelRow));
+                if (column == 1 && manualRow && !isSelected) {
+                    setForeground(UIConstants.WARNING_COLOR);
+                    setFont(UIConstants.TABLE_BOLD_FONT);
+                }
+                setToolTipText(column == 1 && manualRow ? "该行包含手工调整过分类的流水" : null);
                 // 亲密行：整行浅粉底（选中时保留统一选中色，避免盖住选中态）
                 if (!isSelected && intimate) setBackground(UIConstants.RELATION_ROW_BG);
                 // 净流入列：负数红字、正数绿字
@@ -698,6 +727,224 @@ public class RelationshipAnalysisPanel extends JPanel {
         return name == null ? "" : name.replaceAll("[\\s\\u3000\\u200B]", "");
     }
 
+    // ==================== 手动分类调整 ====================
+
+    /** 当前筛选范围（大类 / 子类 / 时间性质）下含手工调整流水的对手方键 */
+    private Set<String> manualPartyKeysInScope() {
+        if (categorySummary == null) return Collections.emptySet();
+        Set<String> keys = new HashSet<>();
+        for (TransactionCategoryAnalyzer.PeriodRecord pr : categorySummary.periodRecords) {
+            if (pr == null || !pr.manual) continue;
+            if (!matchesCurrentScope(pr)) continue;
+            keys.add(pr.partyKey != null ? pr.partyKey : nameKey(pr.counterparty));
+        }
+        return keys;
+    }
+
+    /** 该逐笔记录是否落在当前明细表的筛选范围内 */
+    private boolean matchesCurrentScope(TransactionCategoryAnalyzer.PeriodRecord pr) {
+        if (cashNatureFilterActive()) return pr.cash && matchesCashNature(pr.timeNature);
+        if (subTypeFilter != null) return subTypeFilter.equals(pr.sub);
+        if (majorFilter != null) return majorFilter.equals(pr.major);
+        return true;
+    }
+
+    /** 表格某行对应的逐笔流水（与明细行同一筛选范围） */
+    private List<TransactionCategoryAnalyzer.PeriodRecord> recordsOfRow(int modelRow) {
+        List<TransactionCategoryAnalyzer.PeriodRecord> list = new ArrayList<>();
+        if (categorySummary == null || modelRow < 0 || modelRow >= rowPartyKeys.size()) return list;
+        String key = rowPartyKeys.get(modelRow);
+        for (TransactionCategoryAnalyzer.PeriodRecord pr : categorySummary.periodRecords) {
+            if (pr == null || pr.record == null) continue;
+            String partyKey = pr.partyKey != null ? pr.partyKey : nameKey(pr.counterparty);
+            if (!key.equals(partyKey)) continue;
+            if (!matchesCurrentScope(pr)) continue;
+            list.add(pr);
+        }
+        return list;
+    }
+
+    private void selectRowOnRightClick(MouseEvent e) {
+        if (!SwingUtilities.isRightMouseButton(e)) return;
+        int row = relationshipTable.rowAtPoint(e.getPoint());
+        if (row >= 0 && row < relationshipTable.getRowCount()) {
+            relationshipTable.setRowSelectionInterval(row, row);
+        }
+    }
+
+    /**
+     * 右键菜单：只保留「调整分类」。
+     * 有对手方的行按对手方聚合，直接级联大类 → 子类，一次覆盖该行全部逐笔；
+     * 「对手方缺失」行没有对手方聚合口径，先弹窗选出该行的一笔，再选大类 → 子类，只改该笔。
+     */
+    private void rebuildAdjustMenu(JPopupMenu popup) {
+        popup.removeAll();
+        int viewRow = relationshipTable.getSelectedRow();
+        int modelRow = viewRow >= 0 ? relationshipTable.convertRowIndexToModel(viewRow) : -1;
+        List<TransactionCategoryAnalyzer.PeriodRecord> records = recordsOfRow(modelRow);
+        String partyKey = modelRow >= 0 && modelRow < rowPartyKeys.size() ? rowPartyKeys.get(modelRow) : null;
+        boolean missingParty = partyKey == null || partyKey.isEmpty();
+
+        if (missingParty) {
+            JMenuItem pick = new JMenuItem("调整分类");
+            pick.setFont(LABEL_FONT);
+            pick.setEnabled(!records.isEmpty());
+            pick.addActionListener(e -> showMissingPartyAdjustDialog(records));
+            popup.add(pick);
+            return;
+        }
+        JMenu adjust = new JMenu("调整分类");
+        adjust.setFont(LABEL_FONT);
+        adjust.setEnabled(!records.isEmpty());
+        for (String major : MAJOR_TYPES) {
+            JMenu majorMenu = new JMenu(major);
+            majorMenu.setFont(LABEL_FONT);
+            for (String sub : TransactionCategoryAnalyzer.subTypesOf(major)) {
+                JMenuItem subItem = new JMenuItem(sub);
+                subItem.setFont(LABEL_FONT);
+                subItem.addActionListener(e -> applyManualCategory(records, sub));
+                majorMenu.add(subItem);
+            }
+            adjust.add(majorMenu);
+        }
+        popup.add(adjust);
+    }
+
+    /**
+     * 把指定的逐笔流水归到子类：只写子类，大类由子类自动确定。
+     * 覆盖表按去重键指纹写入案件根目录；随后的刷新只用内存数据就地重算分类结果，
+     * 不重新读取 Excel、不走解析缓存。
+     */
+    private void applyManualCategory(List<TransactionCategoryAnalyzer.PeriodRecord> records, String sub) {
+        if (records == null || records.isEmpty() || !TransactionCategoryAnalyzer.isKnownSub(sub)) return;
+        List<TransactionRecord> targets = new ArrayList<>(records.size());
+        for (TransactionCategoryAnalyzer.PeriodRecord pr : records) {
+            if (pr != null && pr.record != null) targets.add(pr.record);
+        }
+        if (targets.isEmpty()) return;
+        if (!CategoryOverrideStore.putAll(sub, targets)) {
+            UIComponents.showInfo(this, "保存失败：案件目录未知或文件不可写。", "调整分类");
+            return;
+        }
+        if (manualCategoryChanged != null) manualCategoryChanged.accept(targets, sub);
+    }
+
+    /**
+     * 对手方缺失行的逐笔调整弹窗：没有对手方聚合口径，先列出该行流水供选一笔，
+     * 再按「大类 → 子类」选择，只覆盖选中的那一笔。
+     * 视觉复用 UIComponents 的标题/表格/按钮与 UIConstants 令牌，不新造颜色字体。
+     */
+    private void showMissingPartyAdjustDialog(List<TransactionCategoryAnalyzer.PeriodRecord> records) {
+        if (records == null || records.isEmpty()) return;
+        JPanel root = new JPanel(new BorderLayout(0, UIConstants.SPACING_SM));
+        root.setBackground(UIConstants.PAGE_BG);
+        root.setBorder(BorderFactory.createEmptyBorder(UIConstants.SPACING_MD, UIConstants.SPACING_LG,
+                UIConstants.SPACING_MD, UIConstants.SPACING_LG));
+
+        JPanel head = new JPanel(new BorderLayout(0, UIConstants.SPACING_XS));
+        head.setOpaque(false);
+        head.add(UIComponents.sectionHeader("调整对手方缺失流水"), BorderLayout.NORTH);
+        JLabel tip = new JLabel("<html>对手方缺失没有对手方聚合口径：先选要调整的那一笔，再选大类 → 子类，"
+                + "只覆盖选中的这一笔；大类随子类自动确定。</html>");
+        tip.setFont(SMALL_FONT);
+        tip.setForeground(UIConstants.TEXT_SECONDARY);
+        head.add(tip, BorderLayout.CENTER);
+        root.add(head, BorderLayout.NORTH);
+
+        DateTimeFormatter timeFmt = DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm:ss");
+        String[] cols = {"交易时间", "借贷", "金额", "交易摘要", "当前子类"};
+        Object[][] data = new Object[records.size()][cols.length];
+        for (int i = 0; i < records.size(); i++) {
+            TransactionCategoryAnalyzer.PeriodRecord pr = records.get(i);
+            TransactionRecord r = pr.record;
+            data[i][0] = r != null && r.time != null ? r.time.format(timeFmt) : "";
+            data[i][1] = pr.income ? "进" : "出";
+            data[i][2] = formatAmount(pr.amount);
+            data[i][3] = r != null && r.summary != null ? r.summary : "";
+            data[i][4] = pr.sub;
+        }
+        DefaultTableModel model = new DefaultTableModel(data, cols) {
+            @Override public boolean isCellEditable(int r, int c) { return false; }
+        };
+        JTable table = new JTable(model);
+        table.setAutoResizeMode(JTable.AUTO_RESIZE_ALL_COLUMNS);
+        styleDataTable(table);
+        int[] widths = {150, 50, 100, 220, 120};
+        for (int i = 0; i < widths.length; i++) {
+            table.getColumnModel().getColumn(i).setPreferredWidth(widths[i]);
+        }
+        table.setSelectionMode(ListSelectionModel.SINGLE_SELECTION);
+        if (table.getRowCount() > 0) table.setRowSelectionInterval(0, 0);
+        JScrollPane scroll = UIComponents.cardTable(table);
+        scroll.setPreferredSize(new Dimension(620, 230));
+        root.add(scroll, BorderLayout.CENTER);
+
+        JPanel south = new JPanel(new BorderLayout(0, UIConstants.SPACING_SM));
+        south.setOpaque(false);
+        JPanel form = createFilterGroup("选择分类（大类 → 子类）", new FlowLayout(FlowLayout.LEFT, 12, 0));
+        JPanel formContent = (JPanel) form.getClientProperty("filterContent");
+        JComboBox<String> majorCombo = new JComboBox<>();
+        majorCombo.setFont(SMALL_FONT);
+        majorCombo.addItem("请选择大类");
+        for (String major : MAJOR_TYPES) majorCombo.addItem(major);
+        JComboBox<String> subCombo = new JComboBox<>();
+        subCombo.setFont(SMALL_FONT);
+        subCombo.setEnabled(false);
+        majorCombo.addActionListener(e -> {
+            subCombo.removeAllItems();
+            String major = (String) majorCombo.getSelectedItem();
+            if (major == null || "请选择大类".equals(major)) {
+                subCombo.setEnabled(false);
+                return;
+            }
+            for (String sub : TransactionCategoryAnalyzer.subTypesOf(major)) subCombo.addItem(sub);
+            subCombo.setEnabled(subCombo.getItemCount() > 0);
+            if (subCombo.getItemCount() > 0) subCombo.setSelectedIndex(0);
+        });
+        formContent.add(majorCombo);
+        formContent.add(subCombo);
+        south.add(form, BorderLayout.NORTH);
+
+        JPanel buttons = new JPanel(new FlowLayout(FlowLayout.RIGHT, 8, 0));
+        buttons.setOpaque(false);
+        JButton cancel = UIComponents.secondaryButton("取消");
+        cancel.addActionListener(e -> closeDialogOf(root));
+        JButton ok = UIComponents.primaryButton("确定");
+        ok.addActionListener(e -> {
+            int row = table.getSelectedRow();
+            if (row < 0) {
+                UIComponents.showInfo(root, "请选择要调整的那一笔流水。", "调整分类");
+                return;
+            }
+            String major = (String) majorCombo.getSelectedItem();
+            if (major == null || "请选择大类".equals(major)) {
+                UIComponents.showInfo(root, "请先选择大类。", "调整分类");
+                return;
+            }
+            String sub = (String) subCombo.getSelectedItem();
+            if (sub == null || sub.isEmpty()) {
+                UIComponents.showInfo(root, "请选择子类。", "调整分类");
+                return;
+            }
+            closeDialogOf(root);
+            applyManualCategory(java.util.Collections.singletonList(records.get(row)), sub);
+        });
+        buttons.add(cancel);
+        buttons.add(ok);
+        south.add(buttons, BorderLayout.SOUTH);
+        root.add(south, BorderLayout.SOUTH);
+
+        DialogStyle.form(SwingUtilities.getWindowAncestor(this), "调整分类")
+                .customSize(680, 1000, 480, 700)
+                .content(root)
+                .open();
+    }
+
+    private static void closeDialogOf(Component component) {
+        Window window = SwingUtilities.getWindowAncestor(component);
+        if (window != null) window.dispose();
+    }
+
     /** 全选视图的「交易类型」：直接取分类结果里的主导子类，不再按名字重算 */
     private String dominantSubOf(String name) {
         if (categorySummary == null) return null;
@@ -750,6 +997,7 @@ public class RelationshipAnalysisPanel extends JPanel {
     private void populateRelationshipTable() {
         relationshipTableModel.setRowCount(0);
         rowIntimate.clear();
+        rowManual.clear();
         rowPartyKeys.clear();
         rowRelationships.clear();
         if (currentRelationships == null) currentRelationships = new ArrayList<>();
@@ -778,6 +1026,17 @@ public class RelationshipAnalysisPanel extends JPanel {
         } else {
             if (currentRelationships.isEmpty()) return;
             fillRelationshipRows(dateFmt, rows, intimateFlags);
+        }
+        // 手工调整标记：当前筛选范围内含手工分类流水的对手方行，交易类型前加标记
+        Set<String> manualKeys = manualPartyKeysInScope();
+        for (int i = 0; i < rows.size(); i++) {
+            String partyKey = i < rowPartyKeys.size() ? rowPartyKeys.get(i) : "";
+            boolean manual = manualKeys.contains(partyKey);
+            if (manual) {
+                Object type = rows.get(i)[1];
+                rows.get(i)[1] = MANUAL_MARK + (type == null ? "" : type.toString());
+            }
+            rowManual.add(manual);
         }
         // 批量填充（只触发 1 次 fireTableDataChanged 事件）
         @SuppressWarnings({"unchecked", "rawtypes"})
@@ -1094,111 +1353,6 @@ public class RelationshipAnalysisPanel extends JPanel {
         if (suspicionLevelCheckBoxes != null) for (JCheckBox cb : suspicionLevelCheckBoxes) cb.setSelected(false);
     }
 
-    /** 无关联档案时的详情：只展示当前子类的对手方切片，数字与表格行一致 */
-    private void showSubSliceDetail(int rowIndex) {
-        Object name = relationshipTableModel.getValueAt(rowIndex, 0);
-        Object type = relationshipTableModel.getValueAt(rowIndex, 1);
-        Object count = relationshipTableModel.getValueAt(rowIndex, 2);
-        Object in = relationshipTableModel.getValueAt(rowIndex, 3);
-        Object out = relationshipTableModel.getValueAt(rowIndex, 4);
-        Object net = relationshipTableModel.getValueAt(rowIndex, 5);
-        Object range = relationshipTableModel.getValueAt(rowIndex, 7);
-        String html = "<html><body style='font-family:" + CHINESE_FONT.getName() + ";font-size:11px;padding:8px'>"
-                + "<div style='font-weight:bold;font-size:12px;margin-bottom:6px'>" + escapeHtml(String.valueOf(name)) + "</div>"
-                + "交易类型：" + escapeHtml(String.valueOf(type)) + "<br/>"
-                + "交易笔数：" + count + " 笔<br/>"
-                + "转入：" + in + "　转出：" + out + "<br/>"
-                + "净流入：" + net + "<br/>"
-                + "时间范围：" + escapeHtml(String.valueOf(range))
-                + "</body></html>";
-        JOptionPane.showMessageDialog(this, html, "对手方明细", JOptionPane.INFORMATION_MESSAGE);
-    }
-
-    private void showRelationshipDetail(int rowIndex) {
-        if (rowIndex < 0 || rowIndex >= rowRelationships.size()) return;
-        Relationship rel = rowRelationships.get(rowIndex);
-        if (rel == null) {
-            // 分类里有、关联分析里没有独立档案的对手方（如空对手方的现金存取），只展示子类切片
-            showSubSliceDetail(rowIndex);
-            return;
-        }
-        String familyRel = getFamilyRelation(rel.getName());
-        StringBuilder html = new StringBuilder("<html><head><style>");
-        html.append("body { font-family: '").append(CHINESE_FONT.getName()).append("'; font-size: 11px; padding: 8px; }");
-        html.append(".section { margin-top: 10px; margin-bottom: 3px; font-weight: bold; font-size: 12px; color: ")
-                .append(Colors.toHex(UIConstants.TEXT_PRIMARY)).append("; border-bottom: 1px solid ")
-                .append(Colors.toHex(UIConstants.BORDER_COLOR)).append("; padding-bottom: 3px; }");
-        html.append(".label { color: ").append(Colors.toHex(UIConstants.TEXT_SECONDARY))
-                .append("; } .value { color: ").append(Colors.toHex(UIConstants.TEXT_PRIMARY))
-                .append("; } .intimate { color: ").append(Colors.toHex(UIConstants.RELATION_PINK))
-                .append("; font-weight: bold; }");
-        html.append(".intimate-box { background: ").append(Colors.toHex(UIConstants.RELATION_PINK_BG))
-                .append("; border: 1px solid ").append(Colors.toHex(UIConstants.RELATION_PINK_BORDER))
-                .append("; border-radius: 6px; padding: 6px; margin: 6px 0; }");
-        html.append(".high { color: ").append(Colors.toHex(UIConstants.DANGER_COLOR))
-                .append("; font-weight: bold; } .medium { color: ").append(Colors.toHex(UIConstants.WARNING_COLOR))
-                .append("; font-weight: bold; } .low { color: ").append(Colors.toHex(UIConstants.SUCCESS_COLOR))
-                .append("; font-weight: bold; }");
-        html.append(".family-box { background: ").append(Colors.toHex(UIConstants.TAG_BLUE_BG))
-                .append("; border: 1px solid ").append(Colors.toHex(UIConstants.PRIMARY_BORDER))
-                .append("; border-radius: 6px; padding: 6px; margin: 6px 0; }");
-        html.append(".expert { background: ").append(Colors.toHex(UIConstants.RISK_MID_BG))
-                .append("; border: 1px solid ").append(Colors.toHex(UIConstants.RELATION_AMBER_BORDER))
-                .append("; border-radius: 6px; padding: 6px; margin-top: 6px; }");
-        html.append("</style></head><body>");
-        html.append("<div class='section'>关联人基本信息</div><table cellpadding='2'>");
-        html.append("<tr><td class='label'>对手方姓名：</td><td class='value'>").append(escapeHtml(rel.getName())).append("</td></tr>");
-        String scopedSub = subTypeFilter != null ? subTypeFilter
-                : (majorFilter != null && subInMajor(rel.getName(), majorFilter) != null
-                ? subInMajor(rel.getName(), majorFilter) : displaySubOf(rel));
-        html.append("<tr><td class='label'>交易类型：</td><td class='value'>").append(familyRel != null ? "家庭往来(" + familyRel + ")" : escapeHtml(scopedSub)).append("</td></tr>");
-        html.append("<tr><td class='label'>核心类型：</td><td class='value'>").append(escapeHtml(rel.getCoreType())).append("</td></tr>");
-        String sc = "高".equals(rel.getSuspicionLevel()) ? "high" : "中".equals(rel.getSuspicionLevel()) ? "medium" : "low";
-        html.append("<tr><td class='label'>可疑度：</td><td class='").append(sc).append("'>").append(isFamilyMember(rel.getName()) ? "低(家庭成员)" : escapeHtml(rel.getSuspicionLevel())).append("</td></tr></table>");
-        if (familyRel != null) {
-            html.append("<div class='family-box'><div style='font-weight:bold;color:")
-                    .append(Colors.toHex(UIConstants.TAG_BLUE_FG)).append("'>&#x1f468; 家庭成员确认</div>");
-            html.append("<div>该关联人为目标人员的 <span style='color:")
-                    .append(Colors.toHex(UIConstants.TAG_BLUE_FG)).append(";font-weight:bold'>").append(escapeHtml(familyRel)).append("</span></div>");
-            html.append("<div>数据来源：外部输入源（国税/征信）</div></div>");
-        }
-        // 亲密关系信号同样只对自然人对手方（含家庭往来）展示
-        boolean naturalParty = TransactionCategoryAnalyzer.NATURE_NATURAL.equals(
-                TransactionCategoryAnalyzer.natureOfSub(scopedSub));
-        boolean hasIntimate = naturalParty && rel.getIntimateTransactionCount() > 0;
-        if (hasIntimate) {
-            html.append("<div class='intimate-box'><div style='font-weight:bold;color:")
-                    .append(Colors.toHex(UIConstants.RELATION_PINK_DEEP)).append("'>&#x1f495; 亲密关系信号</div>");
-            html.append("<div>发现 <span class='intimate'>").append(rel.getIntimateTransactionCount()).append(" 笔</span> 含特殊金额或亲密备注的交易</div>");
-            List<String> details = rel.getIntimateTransactionDetails();
-            if (details != null) for (int i = 0; i < details.size(); i++) html.append("<div style='color:")
-                    .append(Colors.toHex(UIConstants.RELATION_PINK_TEXT))
-                    .append(";margin-top:2px;padding-left:8px'>").append(i+1).append(". ").append(escapeHtml(details.get(i))).append("</div>");
-            html.append("</div>");
-        }
-        html.append("<div class='section'>交易统计</div><table cellpadding='2'>");
-        html.append("<tr><td class='label'>交易笔数：</td><td class='value'>").append(rel.getTransactionCount()).append(" 笔</td></tr>");
-        html.append("<tr><td class='label'>转入：</td><td class='value'>").append(formatAmount(rel.getIncomeAmount())).append("</td></tr>");
-        html.append("<tr><td class='label'>转出：</td><td class='value'>").append(formatAmount(rel.getExpenseAmount())).append("</td></tr>");
-        html.append("<tr><td class='label'>净流入：</td><td class='value'>").append(formatSignedAmount(rel.getNetFlow())).append("</td></tr>");
-        html.append("<tr><td class='label'>资金流向：</td><td class='value'>").append(escapeHtml(rel.getFlowDirection())).append("</td></tr></table>");
-        DateTimeFormatter tf = DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm:ss");
-        html.append("<div class='section'>时间范围</div><table cellpadding='2'>");
-        if (rel.getFirstTransactionTime() != null) html.append("<tr><td class='label'>首次交易：</td><td class='value'>").append(rel.getFirstTransactionTime().format(tf)).append("</td></tr>");
-        if (rel.getLastTransactionTime() != null) html.append("<tr><td class='label'>最近交易：</td><td class='value'>").append(rel.getLastTransactionTime().format(tf)).append("</td></tr>");
-        html.append("</table>");
-        html.append("<div class='expert'><div style='font-weight:bold;color:")
-                .append(Colors.toHex(UIConstants.TAG_ORANGE_FG)).append("'>办案专家视角分析</div>");
-        String susp = rel.getSuspicionLevel();
-        if ("高".equals(susp)) { html.append("<div class='high'>&#x1f6a8; 高度可疑</div>建议重点调查该关联人。<br>"); }
-        else if ("中".equals(susp)) { html.append("<div class='medium'>&#x26a1; 中等可疑</div>建议进一步核实。<br>"); }
-        else { html.append("<div class='low'>&#x2705; 低可疑度</div>该关联关系较为正常。<br>"); }
-        if (hasIntimate) html.append("<span class='intimate'>存在亲密关系信号</span><br>");
-        html.append("</div></body></html>");
-        JEditorPane ep = new JEditorPane("text/html", html.toString());
-        showHtmlDetailDialog(SwingUtilities.getWindowAncestor(this), "关联人详情", ep, new Dimension(550, 580));
-    }
-
     private void setupRelationshipTableSorting() {
         TableRowSorter<DefaultTableModel> sorter = new TableRowSorter<>(relationshipTableModel);
         sorter.setComparator(2, (a, b) -> Integer.compare(parseIntSafe(a), parseIntSafe(b)));
@@ -1207,14 +1361,6 @@ public class RelationshipAnalysisPanel extends JPanel {
         sorter.setComparator(5, (a, b) -> Double.compare(parseAmountString(String.valueOf(a)), parseAmountString(String.valueOf(b))));
         sorter.setComparator(6, (a, b) -> Integer.compare(suspicionRank(String.valueOf(a)), suspicionRank(String.valueOf(b))));
         relationshipTable.setRowSorter(sorter);
-    }
-
-    /** 带正负号的金额：+1,916.03万 / -12.34万 / ¥0.00 */
-    private static String formatSignedAmount(BigDecimal v) {
-        BigDecimal val = v != null ? v : BigDecimal.ZERO;
-        if (val.signum() > 0) return "+" + formatAmount(val);
-        if (val.signum() < 0) return "-" + formatAmount(val.negate());
-        return formatAmount(BigDecimal.ZERO);
     }
 
     /** 本页签净流入专用：正数不带「+」，负数保留「-」；不改动其他页签的带号格式 */

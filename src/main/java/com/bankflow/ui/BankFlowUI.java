@@ -397,6 +397,8 @@ public class BankFlowUI extends JFrame implements AnalysisView {
         visualizationPanel.bindRelatedPersonSummaryFlow();
         // 关联企业/关联自然人/股东企业面板双击 → 跳转到对应分析主体
         visualizationPanel.setNavigateSubjectCallback(this::navigateToSubject);
+        // 交易分类手动调整保存/清空后就地刷新当前主体分类，不重读流水
+        visualizationPanel.setManualCategoryChangedCallback(this::refreshManualCategoryInMemory);
 
         // 可视化页签直接铺在右侧，不再套白色圆角卡片（避免外圈白边与内边距占位）
         rightPanel.add(visualizationPanel, BorderLayout.CENTER);
@@ -1070,6 +1072,22 @@ public class BankFlowUI extends JFrame implements AnalysisView {
             log.warning("[autoStartAnalysis] 启动分析失败: " + e.getClass().getName() + " - " + e.getMessage());
             log.warning("启动分析失败：" + e.getMessage());
         }
+    }
+
+    /**
+     * 手工分类调整后：用内存中已有的分类结果就地改判并刷新，
+     * 不重读 Excel、不走解析缓存；只刷新当前可见页签的分类相关展示。
+     */
+    private void refreshManualCategoryInMemory(java.util.List<com.bankflow.model.TransactionRecord> records,
+                                               String sub) {
+        if (analysisController == null) return;
+        if (!analysisController.refreshCurrentPersonCategory(records, sub)) {
+            log.warning("[manual-category] 当前主体无法就地刷新分类，请重新分析");
+            return;
+        }
+        AnalysisResultStore store = analysisController.getResultStore();
+        visualizationPanel.refreshCategoryDerived(store.getCategorySummary(), store.getIncomeGapResult(),
+                store.getConcentrationRate(), store.getConcernResult());
     }
 
     private void selectInputPath() {
