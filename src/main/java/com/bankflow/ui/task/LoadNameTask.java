@@ -5,7 +5,7 @@ import com.bankflow.config.ConfigUtils;
 import com.bankflow.io.DataCacheService;
 import com.bankflow.io.DataLoaderService;
 import com.bankflow.io.ExcelReaderImpl;
-import com.bankflow.model.AnalysisResultStore;
+import com.bankflow.analysis.result.AnalysisResultStore;
 import com.bankflow.ui.AnalysisView;
 import com.bankflow.util.BankFlowLogger;
 import com.bankflow.util.ColumnIndices;

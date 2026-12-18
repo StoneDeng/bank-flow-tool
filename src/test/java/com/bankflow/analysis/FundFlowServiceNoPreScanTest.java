@@ -23,7 +23,7 @@ class FundFlowServiceNoPreScanTest {
                 .build());
         when(analyzer.analyzeFullChainFromRecords(records, "李四", 3, threshold))
                 .thenReturn(Collections.emptyList());
-        FundFlowService service = new FundFlowService(analyzer, new AnalysisResultHolder());
+        FundFlowService service = new FundFlowService(analyzer);
 
         service.analyzeFromRecords(records, "李四", 3, threshold);
 

@@ -1,7 +1,7 @@
 package com.bankflow.ui;
 
 import com.bankflow.analysis.CollisionAnalyzer.CollisionResult;
-import com.bankflow.model.AnalysisResultStore;
+import com.bankflow.analysis.result.AnalysisResultStore;
 
 import java.util.Set;
 

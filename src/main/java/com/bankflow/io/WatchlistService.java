@@ -33,7 +33,15 @@ public final class WatchlistService {
             .create();
     private static final Type LIST_TYPE = new TypeToken<List<String>>() { }.getType();
 
+    /** 案件目录来源：默认委托 AnnotationService，可注入替换（测试/多案件） */
+    private static volatile CaseDirProvider caseDirProvider = AnnotationService.DEFAULT_PROVIDER;
+
     private WatchlistService() {
+    }
+
+    /** 注入案件目录提供者；传 null 恢复默认实现 */
+    public static void setCaseDirProvider(CaseDirProvider provider) {
+        caseDirProvider = provider != null ? provider : AnnotationService.DEFAULT_PROVIDER;
     }
 
     /** 读取当前案件关注名单；无案件目录或文件不存在时返回空列表 */
@@ -93,7 +101,7 @@ public final class WatchlistService {
     }
 
     private static Path filePath() {
-        Path caseDir = AnnotationService.getCaseDir();
+        Path caseDir = caseDirProvider.getCaseDir();
         return caseDir != null ? caseDir.resolve(FILE_NAME) : null;
     }
 }

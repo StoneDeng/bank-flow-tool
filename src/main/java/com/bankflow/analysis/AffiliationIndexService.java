@@ -1,6 +1,6 @@
 package com.bankflow.analysis;
 
-import com.bankflow.model.AnalysisResultStore;
+import com.bankflow.analysis.result.AnalysisResultStore;
 import com.bankflow.model.CompanyAffiliation;
 import com.bankflow.model.CompanyRegistration;
 

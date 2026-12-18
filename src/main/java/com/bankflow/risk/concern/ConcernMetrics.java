@@ -1,6 +1,7 @@
 package com.bankflow.risk.concern;
 
 import com.bankflow.model.BurstPeriod;
+import com.bankflow.model.DataSourceKey;
 import com.bankflow.model.DataSourceStatus;
 
 import java.math.BigDecimal;
@@ -15,7 +16,7 @@ public class ConcernMetrics {
     public String analysisRunId;
     public String rulesetVersion = "concern-v1";
     public String metricSchemaVersion = "metrics-v6";
-    public Map<String, DataSourceStatus> dataSourceStatuses = new LinkedHashMap<>();
+    public Map<DataSourceKey, DataSourceStatus> dataSourceStatuses = new LinkedHashMap<>();
 
     public Integer originalTotalTransactionCount;
     public BigDecimal totalInflow;

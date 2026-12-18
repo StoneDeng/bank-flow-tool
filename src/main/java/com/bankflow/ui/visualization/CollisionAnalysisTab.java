@@ -3,6 +3,7 @@ package com.bankflow.ui.visualization;
 import com.bankflow.analysis.CollisionAnalyzer;
 import com.bankflow.analysis.CollisionAnalyzer.CollisionPoint;
 import com.bankflow.analysis.CollisionAnalyzer.CollisionEntry;
+import com.bankflow.analysis.query.CollisionQueryService;
 import com.bankflow.model.CounterpartyRelation;
 import com.bankflow.model.TransactionRecord;
 import com.bankflow.ui.UIConstants;
@@ -64,6 +65,9 @@ public class CollisionAnalysisTab extends JPanel {
 
     // ======== 关联人数据 ========
     private Map<String, List<CounterpartyRelation>> allCounterpartyRelations;
+
+    /** 交集分析查询（分析逻辑在 analysis.query，页签只做后台调度与展示） */
+    private final CollisionQueryService collisionQueryService = new CollisionQueryService();
 
     // ======== 导航回调 ========
     /** 穿透回调：双击交易明细行时，把原始行交给汇总流水定位 */
@@ -1781,8 +1785,7 @@ public class CollisionAnalysisTab extends JPanel {
         collisionWorker = new SwingWorker<CollisionAnalyzer.CollisionResult, Void>() {
             @Override
             protected CollisionAnalyzer.CollisionResult doInBackground() {
-                CollisionAnalyzer analyzer = new CollisionAnalyzer();
-                return analyzer.analyze(relations);
+                return collisionQueryService.analyze(relations);
             }
 
             @Override

@@ -21,7 +21,7 @@ class AnomalyAnalysisFailureTest {
                 throw new IllegalStateException("boom");
             }
         };
-        AnomalyDetectionService service = new AnomalyDetectionService(failing, new AnalysisResultHolder());
+        AnomalyDetectionService service = new AnomalyDetectionService(failing);
 
         AnomalyDetectionService.AnomalyResult result = service.analyzeFromPreFilteredRecords(
                 Collections.singletonList(new TransactionRecord()), "张三",
@@ -34,8 +34,7 @@ class AnomalyAnalysisFailureTest {
 
     @Test
     void emptyInputIsSuccessfulCollectedEmpty() {
-        AnomalyDetectionService service = new AnomalyDetectionService(
-                new AnomalyDetector(), new AnalysisResultHolder());
+        AnomalyDetectionService service = new AnomalyDetectionService(new AnomalyDetector());
 
         AnomalyDetectionService.AnomalyResult result = service.analyzeFromPreFilteredRecords(
                 Collections.emptyList(), "张三",

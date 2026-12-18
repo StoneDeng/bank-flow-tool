@@ -62,31 +62,20 @@ public final class TabUIHelper {
     public static final Color TABLE_SELECTED_BG = UIConstants.TABLE_SELECTED_BG;
 
     /**
-     * 只设字体颜色的风险等级骨架：选中=黑字，未选中按风险等级变色（极高/高→DANGER_COLOR，中→WARNING_COLOR，低→SUCCESS_COLOR，空→默认黑）。
-     * 背景完全不动，留给调用方自己管（适合 SummaryFlowPanel 这种有追踪/穿透/核查标注等多层背景通道的复杂场景）。
+     * 只设字体颜色的风险等级骨架。
+     * 唯一实现已下沉到 {@link com.bankflow.ui.theme.UIComponents#applyRiskForeground(Component, String, boolean)}，
+     * 此处仅做委托，避免 theme 层反向依赖 visualization。
      */
     public static void applyRiskForeground(Component c, String risk, boolean isSelected) {
-        if (isSelected) {
-            c.setForeground(Color.BLACK);
-        } else {
-            if ("极高".equals(risk) || "高".equals(risk)) c.setForeground(DANGER_COLOR);
-            else if ("中".equals(risk)) c.setForeground(WARNING_COLOR);
-            else if ("低".equals(risk)) c.setForeground(SUCCESS_COLOR);
-            else c.setForeground(Color.BLACK);
-        }
+        com.bankflow.ui.theme.UIComponents.applyRiskForeground(c, risk, isSelected);
     }
 
     /**
-     * 完整的"风险等级驱动"行骨架：选中=TABLE_SELECTED_BG+黑字；未选中=纯白底+风险字体色（不做斑马纹）。
-     * 内部先调 applyRiskForeground 再补背景，适合三个子页签那种简单场景。
+     * 完整的"风险等级驱动"行骨架。
+     * 唯一实现已下沉到 {@link com.bankflow.ui.theme.UIComponents#applyRiskRowStyle(Component, String, boolean)}。
      */
     public static void applyRiskRowStyle(Component c, String risk, boolean isSelected) {
-        if (isSelected) {
-            c.setBackground(TABLE_SELECTED_BG);
-        } else {
-            c.setBackground(CARD_BG);
-        }
-        applyRiskForeground(c, risk, isSelected);
+        com.bankflow.ui.theme.UIComponents.applyRiskRowStyle(c, risk, isSelected);
     }
 
     /**

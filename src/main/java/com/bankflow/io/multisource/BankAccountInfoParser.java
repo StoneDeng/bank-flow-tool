@@ -1,6 +1,7 @@
 package com.bankflow.io.multisource;
 
 import com.bankflow.model.BankAccountInfo;
+import com.bankflow.model.DataSourceKey;
 import com.bankflow.model.PersonInfo;
 import com.bankflow.util.BankFlowLogger;
 import org.apache.poi.ss.usermodel.*;
@@ -30,6 +31,11 @@ public class BankAccountInfoParser implements DataSourceParser {
     // 预编译正则（避免循环内重复编译）
     private static final Pattern FILE_EXT_PATTERN = Pattern.compile("\\.(xlsx|xls)$");
     private static final Pattern NULL_RESIDUE_PATTERN = Pattern.compile("(?i)null");
+
+    @Override
+    public DataSourceKey getKey() {
+        return DataSourceKey.BANK_ACCOUNT;
+    }
 
     @Override
     public String getDataSourceName() {

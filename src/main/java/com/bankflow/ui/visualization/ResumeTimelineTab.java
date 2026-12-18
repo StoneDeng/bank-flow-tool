@@ -1,8 +1,8 @@
 package com.bankflow.ui.visualization;
 
-import com.bankflow.analysis.AccountIdentityResolver;
 import com.bankflow.analysis.AnomalyDetector;
 import com.bankflow.analysis.TenureAnalyzer;
+import com.bankflow.analysis.query.TenureQueryService;
 import com.bankflow.config.ConfigUtils;
 import com.bankflow.io.PersonnelCacheService;
 import com.bankflow.io.PersonnelInfoParser;
@@ -81,7 +81,7 @@ public class ResumeTimelineTab extends JPanel {
     private ResumeEntry soloEntry;   // "只看这一段"筛选；null 表示全部任期
     private boolean scrollToTopOnNextPaint; // 聚焦切换后内容高度变化，下一次渲染完成回到顶部
 
-    private final TenureAnalyzer tenureAnalyzer = new TenureAnalyzer();
+    private final TenureQueryService tenureQueryService = new TenureQueryService();
 
     private JPanel contentPanel;      // 中部可滚动内容
     private JScrollPane scrollPane;   // 内容滚动容器
@@ -1022,10 +1022,10 @@ public class ResumeTimelineTab extends JPanel {
                         : computeProfile(record, records, person, accounts, threshold);
                 TenureAnalyzer.applyClassifiedSalary(profile, person, classification);
                 Map<ResumeEntry, SegmentRisk> risks =
-                        tenureAnalyzer.assessSegmentRisks(profile, anomalies);
+                        tenureQueryService.assessSegmentRisks(profile, anomalies);
                 Map<ResumeEntry, WatchlistHit> watchHits =
-                        tenureAnalyzer.summarizeWatchlist(profile, watchSnapshot);
-                OverlayResult overlay = tenureAnalyzer.overlay(profile, mode, keyword, anomalies, highOnly);
+                        tenureQueryService.summarizeWatchlist(profile, watchSnapshot);
+                OverlayResult overlay = tenureQueryService.overlay(profile, mode, keyword, anomalies, highOnly);
                 return new RenderResult(profile, risks, watchHits, overlay);
             }
 
@@ -1126,15 +1126,7 @@ public class ResumeTimelineTab extends JPanel {
     private TenureProfile computeProfile(PersonnelRecord record, List<TransactionRecord> records,
                                          String person, List<BankAccountInfo> accounts,
                                          BigDecimal threshold) {
-        Set<String> ownAccounts = Collections.emptySet();
-        Set<String> otherAccounts = Collections.emptySet();
-        if (accounts != null && !accounts.isEmpty()) {
-            AccountIdentityResolver.Result identity =
-                    AccountIdentityResolver.resolve(accounts, record.getIdCard());
-            ownAccounts = identity.ownAccounts;
-            otherAccounts = identity.otherSameNameAccounts;
-        }
-        return tenureAnalyzer.analyze(record, records, person, threshold, ownAccounts, otherAccounts);
+        return tenureQueryService.analyze(record, records, person, threshold, accounts);
     }
 
     /** 取当前目标人员的同名账户列表（Map 以姓名为键，匹配时忽略空白与括号注释） */
@@ -2024,7 +2016,7 @@ public class ResumeTimelineTab extends JPanel {
     /** 高风险异常 KPI：复用叠加层明细弹窗（仅高/极高；区间外取 outOfRange） */
     private void openHighRiskDialog(Segment segment) {
         if (tenureProfile == null || segment == null) return;
-        OverlayResult result = tenureAnalyzer.overlay(
+        OverlayResult result = tenureQueryService.overlay(
                 tenureProfile, OverlayMode.ANOMALY, "", currentAnomalies, true);
         List<OverlayItem> items = segment.entry != null
                 ? result.segment(segment.entry) : result.outOfRange;

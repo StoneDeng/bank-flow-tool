@@ -1,5 +1,6 @@
 package com.bankflow.io.multisource;
 
+import com.bankflow.model.DataSourceKey;
 import com.bankflow.model.PersonInfo;
 import com.bankflow.model.RelationshipInfo;
 import com.bankflow.model.TaxIncomeRecord;
@@ -29,6 +30,11 @@ public class TaxInfoParser implements DataSourceParser {
     private static final String DIR_KEYWORD = "国税";
     private static final Pattern FILE_NAME_PATTERN = 
         Pattern.compile("^(.+?)_([\\d]{17}[\\dXx]?)_(.+)$");
+
+    @Override
+    public DataSourceKey getKey() {
+        return DataSourceKey.TAX;
+    }
 
     @Override
     public String getDataSourceName() {
@@ -81,64 +87,29 @@ public class TaxInfoParser implements DataSourceParser {
         public final List<TaxIncomeRecord> incomeRecords = new ArrayList<>();
     }
 
-    private static final class CachedBundle {
-        private final String fingerprint;
-        private final ParseBundle bundle;
+    /** 本轮分析的解析缓存上下文；未 bind 时使用独立上下文，避免跨轮次残留 */
+    private DataSourceParseContext parseContext = new DataSourceParseContext();
 
-        private CachedBundle(String fingerprint, ParseBundle bundle) {
-            this.fingerprint = fingerprint;
-            this.bundle = bundle;
-        }
+    @Override
+    public void bind(DataSourceParseContext context) {
+        this.parseContext = context;
     }
 
-    /** 目录级缓存：key = 绝对路径，value = 文件指纹 + 单次解析结果 */
-    private static final int CACHE_MAX = 8;
-    private static final Map<String, CachedBundle> CACHE =
-            Collections.synchronizedMap(new LinkedHashMap<String, CachedBundle>(16, 0.75f, true) {
-                @Override
-                protected boolean removeEldestEntry(Map.Entry<String, CachedBundle> eldest) {
-                    return size() > CACHE_MAX;
-                }
-            });
-
-    /** 清空目录缓存：每轮分析开始时调用，避免跨轮次复用已被合并修改过的对象 */
-    public static void clearCache() {
-        synchronized (CACHE) {
-            CACHE.clear();
-        }
-    }
-
-    /** 一次遍历、每个文件只打开一次，产出人物 / 关系 / 个税收入 */
+    /** 一次遍历、每个文件只打开一次，产出人物 / 关系 / 个税收入（同一轮内按目录复用） */
     public ParseBundle parseBundle(File directory) {
         if (directory == null || !directory.isDirectory()) {
             return new ParseBundle();
         }
-        File[] files = directory.listFiles((d, name) -> name.endsWith(".xlsx") || name.endsWith(".xls"));
-        if (files == null) files = new File[0];
+        File[] listed = directory.listFiles((d, name) -> name.endsWith(".xlsx") || name.endsWith(".xls"));
+        final File[] files = listed != null ? listed : new File[0];
 
-        String fingerprint = fingerprint(files);
-        String key = directory.getAbsolutePath();
-        synchronized (CACHE) {
-            CachedBundle cached = CACHE.get(key);
-            if (cached != null && cached.fingerprint.equals(fingerprint)) {
-                return cached.bundle;
-            }
+        try {
+            return parseContext.getOrLoad("tax-bundle:" + directory.getAbsolutePath(),
+                    () -> computeBundle(files));
+        } catch (Exception e) {
+            // 与原实现一致：目录级解析异常向外抛出，由调用方记录
+            throw new RuntimeException(e.getMessage(), e);
         }
-
-        ParseBundle computed = computeBundle(files);
-        synchronized (CACHE) {
-            CACHE.put(key, new CachedBundle(fingerprint, computed));
-        }
-        return computed;
-    }
-
-    private static String fingerprint(File[] files) {
-        List<String> parts = new ArrayList<>(files.length);
-        for (File f : files) {
-            parts.add(f.getName() + ":" + f.length() + ":" + f.lastModified());
-        }
-        Collections.sort(parts);
-        return String.join("|", parts);
     }
 
     private ParseBundle computeBundle(File[] files) {

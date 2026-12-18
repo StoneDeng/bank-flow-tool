@@ -1,5 +1,6 @@
 package com.bankflow.ui.visualization;
 
+import com.bankflow.model.DataSourceKey;
 import com.bankflow.model.DataSourceStatus;
 import com.bankflow.model.RelationshipInfo;
 import com.bankflow.model.BankAccountInfo;
@@ -41,7 +42,7 @@ public class FamilyAssetTab extends JPanel {
     /** 银行账户信息（按姓名分组）：卡号 → 证件号，存款口径据此区分同名不同人 */
     private Map<String, List<BankAccountInfo>> bankAccountInfoMap = new LinkedHashMap<>();
     /** 各数据源采集状态；用于把“未采集/解析失败”与“确实没有”区分开 */
-    private Map<String, DataSourceStatus> dataSourceStatuses = new HashMap<>();
+    private Map<DataSourceKey, DataSourceStatus> dataSourceStatuses = new HashMap<>();
     private Map<String, RelationshipInfo> familyRelationMap;
     private List<String> familySelectedSubjects;
 
@@ -219,7 +220,7 @@ public class FamilyAssetTab extends JPanel {
     }
 
     /** 设置各数据源采集状态，供空表格显示准确的“未采集/解析失败”提示 */
-    public void setDataSourceStatuses(Map<String, DataSourceStatus> statuses) {
+    public void setDataSourceStatuses(Map<DataSourceKey, DataSourceStatus> statuses) {
         this.dataSourceStatuses = statuses != null ? statuses : new HashMap<>();
     }
 
@@ -525,16 +526,16 @@ public class FamilyAssetTab extends JPanel {
      * 房产、车辆按其数据源状态；工资、理财依赖银行流水。
      */
     private String emptyStateText(String sectionTitle) {
-        String key;
+        DataSourceKey key;
         String collectedEmptyText;
         if ("房产信息".equals(sectionTitle)) {
-            key = "property";
+            key = DataSourceKey.PROPERTY;
             collectedEmptyText = "已采集房产登记，该人员名下无记录";
         } else if ("车辆信息".equals(sectionTitle)) {
-            key = "vehicle";
+            key = DataSourceKey.VEHICLE;
             collectedEmptyText = "已采集车辆登记，该人员名下无记录";
         } else {
-            key = "bank_flow";
+            key = DataSourceKey.BANK_FLOW;
             collectedEmptyText = "已采集银行流水，未识别到" + sectionTitle;
         }
         DataSourceStatus status = dataSourceStatuses.get(key);

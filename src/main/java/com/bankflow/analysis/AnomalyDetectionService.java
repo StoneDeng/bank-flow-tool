@@ -23,11 +23,9 @@ public class AnomalyDetectionService {
             "异常类型", "风险等级", "交易金额", "借贷标志", "交易时间", "关键信息", "描述");
 
     private final AnomalyDetector anomalyDetector;
-    private final AnalysisResultHolder resultHolder;
 
-    public AnomalyDetectionService(AnomalyDetector anomalyDetector, AnalysisResultHolder resultHolder) {
+    public AnomalyDetectionService(AnomalyDetector anomalyDetector) {
         this.anomalyDetector = anomalyDetector;
-        this.resultHolder = resultHolder;
     }
 
     /**
@@ -62,7 +60,6 @@ public class AnomalyDetectionService {
         try {
             if (targetRecords == null || targetRecords.isEmpty()) {
                 List<List<String>> emptyExportData = createEmptyExportData();
-                resultHolder.setAnomalyResult(emptyExportData);
                 return new AnomalyResult("", emptyExportData, 0, new ArrayList<>());
             }
 
@@ -77,8 +74,6 @@ public class AnomalyDetectionService {
         } catch (Exception e) {
             String message = e.getMessage() != null ? e.getMessage() : e.getClass().getSimpleName();
             logger.error("异常检测（TransactionRecord）失败: " + message, e);
-            List<List<String>> emptyExportData = createEmptyExportData();
-            resultHolder.setAnomalyResult(emptyExportData);
             return AnomalyResult.failure(message);
         }
     }
@@ -118,7 +113,6 @@ public class AnomalyDetectionService {
 
         if (total == 0) {
             List<List<String>> emptyExportData = createEmptyExportData();
-            resultHolder.setAnomalyResult(emptyExportData);
             return new AnomalyResult("", emptyExportData, 0, new ArrayList<>());
         }
 
@@ -184,8 +178,6 @@ public class AnomalyDetectionService {
 
         index = appendAnomaliesToResult(sb, exportData, index, "高频交易", result.getFrequentTransactions(),
                 counterpartyIndex, debitCreditIndex, tradeSummaryIndex, frequentDedupSet, a -> "低");
-
-        resultHolder.setAnomalyResult(exportData);
 
         List<AnomalyDetector.AnomalyTransaction> allAnomalies = new ArrayList<>();
         allAnomalies.addAll(result.getLargeAmountTransactions());

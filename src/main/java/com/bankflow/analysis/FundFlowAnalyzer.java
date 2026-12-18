@@ -27,7 +27,7 @@ import java.util.stream.Collectors;
  * 3. 优化路径复制，减少内存占用
  * 4. 添加超时保护，防止长时间运行
  */
-public class FundFlowAnalyzer implements Analyzer {
+public class FundFlowAnalyzer {
     
     private static final BankFlowLogger logger = BankFlowLogger.getLogger(FundFlowAnalyzer.class);
 
@@ -112,7 +112,6 @@ public class FundFlowAnalyzer implements Analyzer {
         if (days > 0) this.trackWindowDays = days;
     }
     
-    @Override
     public void clear() {
         fundPaths.clear();
         transactionMap.clear();
@@ -2297,38 +2296,13 @@ public class FundFlowAnalyzer implements Analyzer {
         public int getMergedCount() { return mergedCount; }
     }
 
-    @Override
-    public String getName() {
-        return "资金流向追踪";
-    }
 
     /**
      * Analyzer 接口入口：统一委托全链路追踪。
      * 旧的正向/反向独立追踪入口（analyzeFundFlow/traceFundSource）已删除，
      * 资金流向追踪的唯一实现为 analyzeFullChain（UI/统计/风险评估均经由 FundFlowService 调用）。
      */
-    @Override
-    public AnalysisResult analyze(List<List<String>> data, AnalysisContext context) {
-        AnalysisResult result = new AnalysisResult(getName());
 
-        if (context == null || context.getTargetName() == null) {
-            return result;
-        }
-
-        int depth = context.getDepth() > 0 ? context.getDepth() : 3;
-        List<FundPath> chains = analyzeFullChain(data, context.getTargetName(), depth, null);
-
-        result.setRecordCount(chains.size());
-        result.addMetadata("chainCount", chains.size());
-        result.setSummary("【资金流向追踪】全链路 " + chains.size() + " 条（详见资金流向追踪页签）");
-
-        return result;
-    }
-
-    @Override
-    public List<List<String>> getExportData() {
-        return new ArrayList<>();
-    }
 
     public List<FundPath> getFundPaths() {
         return fundPaths;

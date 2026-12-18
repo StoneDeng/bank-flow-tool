@@ -1,5 +1,6 @@
 package com.bankflow.io.multisource;
 
+import com.bankflow.model.DataSourceKey;
 import com.bankflow.model.PersonInfo;
 import com.bankflow.util.BankFlowLogger;
 import org.apache.poi.ss.usermodel.*;
@@ -28,6 +29,11 @@ public class HouseholdRegistrationParser implements DataSourceParser {
     private static final String DIR_KEYWORD = "公安部"; // 匹配"公安部人口和户籍"或"公安部户籍"
     private static final Pattern FILE_NAME_PATTERN =
         Pattern.compile("^(.+?)_([\\d]{17}[\\dXx]?)_(.+)$");
+
+    @Override
+    public DataSourceKey getKey() {
+        return DataSourceKey.HOUSEHOLD;
+    }
 
     @Override
     public String getDataSourceName() {

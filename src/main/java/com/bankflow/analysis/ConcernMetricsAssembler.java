@@ -1,7 +1,7 @@
 package com.bankflow.analysis;
 
-import com.bankflow.model.AnalysisResultStore;
 import com.bankflow.model.BurstPeriod;
+import com.bankflow.model.DataSourceKey;
 import com.bankflow.model.DataSourceStatus;
 import com.bankflow.model.TransactionRecord;
 import com.bankflow.risk.concern.ConcernMetrics;
@@ -30,27 +30,27 @@ public final class ConcernMetricsAssembler {
     private ConcernMetricsAssembler() {
     }
 
-    public static ConcernMetrics assemble(AnalysisResultStore store, List<TransactionRecord> personAll) {
+    public static ConcernMetrics assemble(ConcernInput in) {
         ConcernMetrics metrics = new ConcernMetrics();
-        metrics.subject = store.getTargetPerson();
-        metrics.analysisRunId = store.getAnalysisRunId() != null
-                ? store.getAnalysisRunId() : UUID.randomUUID().toString();
-        metrics.dataSourceStatuses = new LinkedHashMap<>(store.getDataSourceStatusMap());
-        metrics.originalTotalTransactionCount = store.getOriginalTotalTransactionCount();
-        metrics.totalInflow = store.getTotalIncome();
-        metrics.totalOutflow = store.getTotalExpense();
+        metrics.subject = in.subject;
+        metrics.analysisRunId = in.analysisRunId != null
+                ? in.analysisRunId : UUID.randomUUID().toString();
+        metrics.dataSourceStatuses = new LinkedHashMap<>(in.dataSourceStatuses);
+        metrics.originalTotalTransactionCount = in.originalTotalTransactionCount;
+        metrics.totalInflow = in.totalInflow;
+        metrics.totalOutflow = in.totalOutflow;
 
-        fillIncome(metrics, store.getIncomeGapResult(), store.getCategorySummary());
-        fillConcentration(metrics, store.getSubjectConcentration(), store.getCategorySummary());
-        fillAssets(metrics, store);
-        fillAnomalies(metrics, store, personAll);
-        fillBursts(metrics, store);
+        fillIncome(metrics, in.incomeGapResult, in.categorySummary);
+        fillConcentration(metrics, in.subjectConcentration, in.categorySummary);
+        fillAssets(metrics, in);
+        fillAnomalies(metrics, in);
+        fillBursts(metrics, in.burstPeriods);
         return metrics;
     }
 
     private static void fillIncome(ConcernMetrics metrics, IncomeGapAnalyzer.Result gap,
                                    TransactionCategoryAnalyzer.Summary category) {
-        DataSourceStatus taxSource = metrics.dataSourceStatuses.get("tax");
+        DataSourceStatus taxSource = metrics.dataSourceStatuses.get(DataSourceKey.TAX);
         metrics.taxDataStatus = sourceStatus(taxSource);
         metrics.hasTaxData = taxSource != null && taxSource.isJudgable();
         metrics.yearlyBalanceCount = 0;
@@ -163,36 +163,35 @@ public final class ConcernMetricsAssembler {
         }
     }
 
-    private static void fillAssets(ConcernMetrics metrics, AnalysisResultStore store) {
-        DataSourceStatus propertySource = metrics.dataSourceStatuses.get("property");
-        DataSourceStatus vehicleSource = metrics.dataSourceStatuses.get("vehicle");
+    private static void fillAssets(ConcernMetrics metrics, ConcernInput in) {
+        DataSourceStatus propertySource = metrics.dataSourceStatuses.get(DataSourceKey.PROPERTY);
+        DataSourceStatus vehicleSource = metrics.dataSourceStatuses.get(DataSourceKey.VEHICLE);
         boolean propertyReady = propertySource != null && propertySource.isJudgable();
         boolean vehicleReady = vehicleSource != null && vehicleSource.isJudgable();
         metrics.assetStatus = propertyReady ? MetricStatus.AVAILABLE : MetricStatus.MISSING;
         if (propertyReady) {
-            metrics.propertyUnitCount = store.getPropertyUnitCount(metrics.subject);
-            metrics.registeredAssetValue = store.getRegisteredAssetValue(metrics.subject);
+            metrics.propertyUnitCount = in.propertyUnitCount;
+            metrics.registeredAssetValue = in.registeredAssetValue;
         }
         if (vehicleReady) {
-            metrics.vehicleUnitCount = store.getVehicleUnitCount(metrics.subject);
-            metrics.vehicleDedupStatus = store.isVehicleDedupComplete(metrics.subject)
+            metrics.vehicleUnitCount = in.vehicleUnitCount;
+            metrics.vehicleDedupStatus = in.vehicleDedupComplete
                     ? MetricStatus.AVAILABLE : MetricStatus.INVALID;
         }
     }
 
-    private static void fillAnomalies(ConcernMetrics metrics, AnalysisResultStore store,
-                                      List<TransactionRecord> personAll) {
-        if (!store.isAnomalyAnalysisComplete()) {
+    private static void fillAnomalies(ConcernMetrics metrics, ConcernInput in) {
+        if (!in.anomalyAnalysisComplete) {
             metrics.splittingStatus = MetricStatus.MISSING;
             metrics.cashStatus = MetricStatus.MISSING;
             metrics.nightStatus = MetricStatus.MISSING;
             return;
         }
-        List<AnomalyDetector.AnomalyTransaction> anomalies = store.getAnomalyTransactions();
+        List<AnomalyDetector.AnomalyTransaction> anomalies = in.anomalyTransactions;
         Map<Integer, TransactionRecord> recordsByRow = new HashMap<>();
         Set<String> selfAccounts = new HashSet<>();
         String subject = DataFilterUtil.normalizePersonName(metrics.subject);
-        for (TransactionRecord record : personAll) {
+        for (TransactionRecord record : in.personRecords) {
             if (record == null) continue;
             if (record.getSourceRowIndex() >= 0) recordsByRow.put(record.getSourceRowIndex(), record);
             if (record.accountClean != null && !record.accountClean.isEmpty()) selfAccounts.add(record.accountClean);
@@ -268,7 +267,7 @@ public final class ConcernMetricsAssembler {
 
         metrics.cashTotal = metrics.cashDepositTotal.add(metrics.cashWithdrawTotal);
         // 存现率/取现率统一用分类口径总流入（与综合概览、六大类一致），不再用含本人互转的原始总流入
-        TransactionCategoryAnalyzer.Summary category = store.getCategorySummary();
+        TransactionCategoryAnalyzer.Summary category = in.categorySummary;
         BigDecimal classifiedInflow = category != null && category.totalIncome != null
                 ? category.totalIncome : metrics.totalInflow;
         metrics.classifiedTotalInflow = classifiedInflow;
@@ -313,9 +312,8 @@ public final class ConcernMetricsAssembler {
         }
     }
 
-    private static void fillBursts(ConcernMetrics metrics, AnalysisResultStore store) {
+    private static void fillBursts(ConcernMetrics metrics, List<BurstPeriod> stored) {
         // 爆发期已在分析阶段一次性算好并落库，这里只读，不再重跑 FundBurstAnalyzer
-        List<BurstPeriod> stored = store.getBurstPeriods();
         if (stored == null) {
             metrics.burstPeriods = Collections.emptyList();
             metrics.burstStatus = MetricStatus.MISSING;

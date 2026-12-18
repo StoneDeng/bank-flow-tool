@@ -8,7 +8,7 @@ import com.bankflow.io.CMBBatchQueryParser;
 import com.bankflow.io.DataLoaderService;
 import com.bankflow.io.ExcelReaderImpl;
 import com.bankflow.io.ICBCBatchQueryParser;
-import com.bankflow.model.AnalysisResultStore;
+import com.bankflow.analysis.result.AnalysisResultStore;
 import com.bankflow.ui.AnalysisView;
 import com.bankflow.util.BankFlowLogger;
 import com.bankflow.util.ColumnIndices;

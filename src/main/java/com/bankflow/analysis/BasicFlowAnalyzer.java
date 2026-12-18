@@ -1,6 +1,5 @@
 package com.bankflow.analysis;
 
-import com.bankflow.exception.AnalysisException;
 import com.bankflow.model.TransactionRecord;
 import com.bankflow.util.BankFlowLogger;
 import com.bankflow.config.ConfigUtils;
@@ -29,9 +28,6 @@ public class BasicFlowAnalyzer implements BankFlowAnalyzer {
     private BigDecimal amountThreshold = BigDecimal.valueOf(10000.0);
 
     // 明细数据（资金流向、关联人、异常检测由其他分析器管理）
-    private List<List<String>> fundFlowResult;
-    private List<List<String>> relationshipResult;
-    private List<List<String>> anomalyResult;
 
     // 进度更新器
     private BiConsumer<Integer, String> progressUpdater;
@@ -49,9 +45,6 @@ public class BasicFlowAnalyzer implements BankFlowAnalyzer {
         analysisResult.clear();
         nameAllStatsMap.clear();
         globalSummary = new GlobalSummary();
-        fundFlowResult = null;
-        relationshipResult = null;
-        anomalyResult = null;
         timeParseCache.clear();
         progressUpdater = null;
     }
@@ -95,58 +88,15 @@ public class BasicFlowAnalyzer implements BankFlowAnalyzer {
     
 
 
-    @Override
-    public void setFundFlowResult(List<List<String>> fundFlowResult) {
-        this.fundFlowResult = fundFlowResult;
-        logger.debug("资金流向分析结果已设置，记录数：" + (fundFlowResult != null ? fundFlowResult.size() : 0));
-    }
 
-    @Override
-    public List<List<String>> getFundFlowResult() {
-        return fundFlowResult;
-    }
     
-    @Override
-    public List<FundFlowAnalyzer.FundPath> getFundPaths() {
-        return new ArrayList<>();
-    }
     
-    @Override
-    public void setRelationshipResult(List<List<String>> relationshipResult) {
-        this.relationshipResult = relationshipResult;
-        logger.debug("关联人分析结果已设置，记录数：" + (relationshipResult != null ? relationshipResult.size() : 0));
-    }
 
-    @Override
-    public List<List<String>> getRelationshipResult() {
-        return relationshipResult;
-    }
 
-    @Override
-    public void setAnomalyResult(List<List<String>> anomalyResult) {
-        this.anomalyResult = anomalyResult;
-        logger.debug("异常交易检测结果已设置，记录数：" + (anomalyResult != null ? anomalyResult.size() : 0));
-    }
 
-    @Override
-    public List<List<String>> getAnomalyResult() {
-        return anomalyResult;
-    }
 
-    @Override
-    public List<List<String>> getIncomeSourceSheet() {
-        return new ArrayList<>();
-    }
 
-    @Override
-    public List<List<String>> getExpenseSheet() {
-        return new ArrayList<>();
-    }
 
-    @Override
-    public List<List<String>> getIncomeExpenseCombinedSheet() {
-        return new ArrayList<>();
-    }
 
     @Override
     public void setProgressUpdater(BiConsumer<Integer, String> updater) {
@@ -844,11 +794,6 @@ public class BasicFlowAnalyzer implements BankFlowAnalyzer {
         Map<String, Object> result = new LinkedHashMap<>();
         analysisResult.forEach((key, value) -> result.put(key, value));
         return result;
-    }
-
-    @Override
-    public Map<String, Object> getDepositWithdrawalAnalysis() {
-        return buildGlobalCashStats();
     }
 
     public Map<String, Object> getGlobalSummary() {

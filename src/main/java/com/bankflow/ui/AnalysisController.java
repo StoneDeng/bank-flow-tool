@@ -4,7 +4,7 @@ import com.bankflow.analysis.*;
 import com.bankflow.io.DataLoaderService;
 import com.bankflow.io.ExcelReaderImpl;
 import com.bankflow.io.ExcelWriterImpl;
-import com.bankflow.model.AnalysisResultStore;
+import com.bankflow.analysis.result.AnalysisResultStore;
 import com.bankflow.model.TransactionRecord;
 import com.bankflow.util.BankFlowLogger;
 import com.bankflow.util.DataDeduplicator;
@@ -69,7 +69,8 @@ public class AnalysisController {
         this.resultStore = new AnalysisResultStore();
         this.dataDeduplicator = new DataDeduplicator();
         this.riskMapBuilder = new RiskMapBuilder();
-        this.multiSourceService = new MultiSourceIntegrationService(resultStore);
+        this.multiSourceService = new MultiSourceIntegrationService(
+                resultStore.getCaseData(), resultStore.getGlobalResults());
         this.dataLoaderService = new DataLoaderService();
         this.excelReader.setFilePostProcessor(dataLoaderService::backfillEmptyNames);
         this.taskContext = new TaskContext(this, view, resultStore, dataLoaderService,
@@ -572,13 +573,12 @@ public class AnalysisController {
                 || sub == null || sub.trim().isEmpty()) {
             return false;
         }
-        AnalysisResultStore.PersonAnalysis pa = resultStore.getPersonAnalysisMap().get(person);
-        TransactionCategoryAnalyzer.Summary previous = resultStore.getCategorySummary();
-        if (previous == null && pa != null) previous = pa.getCategorySummary();
+        com.bankflow.analysis.result.PersonAnalysis pa = resultStore.getPersonSnapshots().get(person);
+        TransactionCategoryAnalyzer.Summary previous = pa == null ? null : pa.getCategorySummary();
         if (previous == null) return false;
 
-        // 分析阶段已按完整姓名/别名过滤并留存在人员缓存中，直接复用，不再扫全量流水
-        List<TransactionRecord> personAll = pa != null && pa.getSubjectRecords() != null
+        // 分析阶段已按完整姓名/别名过滤并留存在人员快照中，直接复用，不再扫全量流水
+        List<TransactionRecord> personAll = pa.getSubjectRecords() != null
                 ? pa.getSubjectRecords() : resultStore.getSubjectTransactions();
         if (personAll == null || personAll.isEmpty()) return false;
 
@@ -589,19 +589,39 @@ public class AnalysisController {
         TransactionCategoryAnalyzer.Summary summary =
                 TransactionCategoryAnalyzer.reclassifyRecords(previous, changes);
         if (summary == null) return false;
-        if (pa != null) pa.setCategorySummary(summary);
-        resultStore.setCategorySummary(summary);
 
-        // 分类结果先落库，集中度/收支缺口/关注点统一读这一份，再回存人员缓存
+        // 分类结果先算，集中度/收支缺口/关注点统一消费这一份，再按人替换快照
         if (analysisEngine != null) {
             InternalTransferAnalyzer.Result ownTransfers =
                     InternalTransferAnalyzer.analyze(person, personAll);
-            if (analysisEngine.getResultHolder() != null) {
-                analysisEngine.getResultHolder().setFundPaths(resultStore.getFundPaths());
-            }
             StatisticsCalculator calculator = new StatisticsCalculator(resultStore, analysisEngine);
-            calculator.recalculateClassificationDependent(person, personAll, ownTransfers);
-            if (pa != null) copyStatisticsToPersonAnalysis(pa);
+            com.bankflow.analysis.result.Totals previousTotals = new com.bankflow.analysis.result.Totals(
+                    pa.getTotalIncome(), pa.getTotalExpense(), pa.getTotalTransactionAmount(),
+                    pa.getTotalTransactionCount(), resultStore.getOriginalTotalTransactionAmount(),
+                    pa.getOriginalTotalTransactionCount());
+            StatisticsCalculator.Output out = calculator.recalculate(new StatisticsCalculator.Input(
+                    person, personAll, personAll, 10, 10, ownTransfers, summary,
+                    pa.getAnomalyTransactions(), pa.isAnomalyAnalysisSucceeded(), pa.getBurstPeriods(),
+                    pa.getFundPaths(), pa.getAnalysisRunId(), previousTotals));
+            if (out != null) {
+                // 按人替换 Map 值：分类刷新后的统计口径整体换入新快照，其他字段沿用原值
+                com.bankflow.analysis.AccountProfileService.SubjectConcentration concentration =
+                        resultStore.getSubjectConcentration();
+                resultStore.putPersonSnapshot(person, new com.bankflow.analysis.result.PersonSnapshotBuilder()
+                        .copyOf(pa)
+                        .categorySummary(summary)
+                        .totals(out.totals)
+                        .anomalyStats(out.anomalyStats)
+                        .concern(out.concernMetrics, out.concernResult,
+                                out.concernMetrics.analysisRunId, out.concernMetrics.rulesetVersion,
+                                out.concernMetrics.metricSchemaVersion)
+                        .metrics(pa.getRelatedAccountCount(),
+                                concentration == null ? pa.getConcentrationRate() : concentration.top3Rate * 100,
+                                concentration == null ? pa.getTop1CounterpartyRate() : concentration.top1Rate * 100,
+                                out.anomalyStats.circularPathCount)
+                        .incomeGap(out.incomeGapResult)
+                        .build());
+            }
         }
         int manualCount = 0;
         for (TransactionCategoryAnalyzer.PeriodRecord pr : summary.periodRecords) {
@@ -612,36 +632,10 @@ public class AnalysisController {
         return true;
     }
 
-    /** 统计结果回存人员缓存：切换主体后仍是刷新后的口径 */
-    private void copyStatisticsToPersonAnalysis(AnalysisResultStore.PersonAnalysis pa) {
-        pa.setIncomeGapResult(resultStore.getIncomeGapResult());
-        pa.setTotalIncome(resultStore.getTotalIncome());
-        pa.setTotalExpense(resultStore.getTotalExpense());
-        pa.setTotalTransactionAmount(resultStore.getTotalTransactionAmount());
-        pa.setTotalTransactionCount(resultStore.getTotalTransactionCount());
-        pa.setAnomalyTypeCountMap(new LinkedHashMap<>(resultStore.getAnomalyTypeCountMap()));
-        pa.setHighRiskTransactionCount(resultStore.getHighRiskTransactionCount());
-        pa.setLargeAmountTotal(resultStore.getLargeAmountTotal());
-        pa.setCashAnomalyTotal(resultStore.getCashAnomalyTotal());
-        pa.setWithdrawAnomalyTotal(resultStore.getWithdrawAnomalyTotal());
-        pa.setConcernMetrics(resultStore.getConcernMetrics());
-        pa.setConcernResult(resultStore.getConcernResult());
-        pa.setAnalysisRunId(resultStore.getAnalysisRunId());
-        pa.setRulesetVersion(resultStore.getRulesetVersion());
-        pa.setMetricSchemaVersion(resultStore.getMetricSchemaVersion());
-        pa.setConcentrationRate(resultStore.getConcentrationRate());
-        pa.setTop1CounterpartyRate(resultStore.getTop1CounterpartyRate());
-        pa.setIncomeStatsMap(new LinkedHashMap<>(resultStore.getIncomeStatsMap()));
-        pa.setExpenseStatsMap(new LinkedHashMap<>(resultStore.getExpenseStatsMap()));
-        pa.setExpenseMap(new LinkedHashMap<>(resultStore.getExpenseMap()));
-        pa.setAccountProfileDataList(resultStore.getAccountProfileDataList());
-        pa.setBurstPeriods(resultStore.getBurstPeriods());
-    }
-
     // ─────────────────── 人员切换 & 工具方法 ───────────────────
 
     public void switchToPerson(String personName) {
-        if (resultStore.getPersonAnalysisMap().isEmpty()) return;
+        if (resultStore.getPersonSnapshots().isEmpty()) return;
         com.bankflow.util.TimingLogger.start("switch.person");
         resultStore.loadPersonAnalysis(personName);
         updateVisualizationData();

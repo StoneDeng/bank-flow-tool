@@ -16,74 +16,52 @@ import java.util.*;
  * 家庭资产数据解析工具
  * 从自然资源部和公安部机动车Excel中提取房产和车辆记录
  *
- * 解析结果按文件缓存（指纹 = 修改时间 + 文件长度），供 PropertyParser 与本类共用：
- * 同一批源文件在整条主链路中只被物理打开一次。每轮分析开始时调用 {@link #clearCache()}。
+ * 解析结果按文件缓存在本轮分析的 {@link DataSourceParseContext} 中，
+ * 供 PropertyParser 与本类共用：同一批源文件在整条主链路中只被物理打开一次。
+ * 缓存生命周期由每轮新建的上下文决定，不再需要静态 clearCache()。
  */
 public class FamilyAssetParser {
 
     private static final BankFlowLogger log = BankFlowLogger.getLogger(FamilyAssetParser.class);
 
-    private static final Map<String, CachedPropertyFile> PROPERTY_CACHE = new HashMap<>();
-    private static final Map<String, CachedVehicleFile> VEHICLE_CACHE = new HashMap<>();
+    private final DataSourceParseContext context;
 
-    /** 新一轮分析开始：丢弃上一轮的解析缓存 */
-    public static synchronized void clearCache() {
-        PROPERTY_CACHE.clear();
-        VEHICLE_CACHE.clear();
+    public FamilyAssetParser(DataSourceParseContext context) {
+        this.context = context;
     }
 
     /**
-     * 解析线索目录下所有房产记录
+     * 解析单个房产目录（目录名由调用方按解析器匹配规则筛出）
      */
-    public static List<PropertyRecord> parseProperties(File caseDir) {
+    public List<PropertyRecord> parsePropertyDirectory(File dir) {
         List<PropertyRecord> records = new ArrayList<>();
-        if (caseDir == null || !caseDir.isDirectory()) return records;
+        if (dir == null || !dir.isDirectory()) return records;
 
-        File[] subDirs = caseDir.listFiles(File::isDirectory);
-        if (subDirs == null) return records;
+        log.info("[家庭资产] 匹配房产目录：" + dir.getName());
+        File[] files = dir.listFiles((d, name) -> name.endsWith(".xlsx") || name.endsWith(".xls"));
+        if (files == null) return records;
+        log.info("[家庭资产] 房产Excel文件数量：" + files.length);
 
-        log.info("[家庭资产] 扫描房产目录，线索目录：" + caseDir.getAbsolutePath());
-        log.info("[家庭资产] 子目录数量：" + subDirs.length);
-        boolean foundMatch = false;
-        for (File subDir : subDirs) {
-            log.info("[家庭资产] 检查子目录：" + subDir.getName());
-            if (!subDir.getName().contains("自然资源部")) continue;
-            foundMatch = true;
-            log.info("[家庭资产] 匹配房产目录：" + subDir.getName());
-            File[] files = subDir.listFiles((dir, name) -> name.endsWith(".xlsx") || name.endsWith(".xls"));
-            if (files == null) continue;
-            log.info("[家庭资产] 房产Excel文件数量：" + files.length);
-
-            for (File file : files) {
-                try {
-                    List<PropertyRecord> fileRecords = toPropertyRecords(readPropertyRows(file));
-                    log.info("[家庭资产] 解析房产文件：" + file.getName() + " -> " + fileRecords.size() + " 条记录");
-                    records.addAll(fileRecords);
-                } catch (Exception e) {
-                    log.warning("[家庭资产] 解析房产文件失败: " + file.getName() + " - " + e.getMessage());
-                }
+        for (File file : files) {
+            try {
+                List<PropertyRecord> fileRecords = toPropertyRecords(readPropertyRows(file));
+                log.info("[家庭资产] 解析房产文件：" + file.getName() + " -> " + fileRecords.size() + " 条记录");
+                records.addAll(fileRecords);
+            } catch (Exception e) {
+                log.warning("[家庭资产] 解析房产文件失败: " + file.getName() + " - " + e.getMessage());
             }
         }
-        if (!foundMatch) {
-            log.info("[家庭资产] 未找到包含'自然资源部'的子目录");
-        }
-        log.info("[家庭资产] 房产记录总数：" + records.size());
+        log.info("[家庭资产] 房产记录数：" + records.size());
         return records;
     }
 
     /**
      * 读取单个房产Excel的全部数据行（含共有人列，供 PropertyParser 复用）。
-     * 同一文件只物理打开一次，之后命中缓存。
+     * 同一轮分析中同一文件只物理打开一次。
      */
-    static synchronized List<PropertyRow> readPropertyRows(File file) throws Exception {
-        String key = file.getAbsolutePath();
-        long stamp = file.lastModified() * 31 + file.length();
-        CachedPropertyFile cached = PROPERTY_CACHE.get(key);
-        if (cached != null && cached.stamp == stamp) return cached.rows;
-
-        List<PropertyRow> rows = parsePropertyRows(file);
-        PROPERTY_CACHE.put(key, new CachedPropertyFile(stamp, rows));
-        return rows;
+    List<PropertyRow> readPropertyRows(File file) throws Exception {
+        return context.getOrLoad("property-rows:" + file.getAbsolutePath(),
+                () -> parsePropertyRows(file));
     }
 
     private static List<PropertyRow> parsePropertyRows(File file) throws Exception {
@@ -174,55 +152,34 @@ public class FamilyAssetParser {
     }
 
     /**
-     * 解析线索目录下所有车辆记录
+     * 解析单个车辆目录（目录名由调用方按解析器匹配规则筛出，已排除违章/违法目录）
      */
-    public static List<VehicleRecord> parseVehicles(File caseDir) {
+    public List<VehicleRecord> parseVehicleDirectory(File dir) {
         List<VehicleRecord> records = new ArrayList<>();
-        if (caseDir == null || !caseDir.isDirectory()) return records;
+        if (dir == null || !dir.isDirectory()) return records;
 
-        File[] subDirs = caseDir.listFiles(File::isDirectory);
-        if (subDirs == null) return records;
+        log.info("[家庭资产] 匹配车辆目录：" + dir.getName());
+        File[] files = dir.listFiles((d, name) -> name.endsWith(".xlsx") || name.endsWith(".xls"));
+        if (files == null) return records;
+        log.info("[家庭资产] 车辆Excel文件数量：" + files.length);
 
-        log.info("[家庭资产] 扫描车辆目录，线索目录：" + caseDir.getAbsolutePath());
-        boolean foundMatch = false;
-        for (File subDir : subDirs) {
-            // 排除「公安部机动车违章信息」「公安部交通违法」目录：同含「公安部机动车」子串，但不是车辆登记表
-            String subDirName = subDir.getName();
-            if (!subDirName.contains("公安部机动车")
-                    || subDirName.contains("违章") || subDirName.contains("违法")) continue;
-            foundMatch = true;
-            log.info("[家庭资产] 匹配车辆目录：" + subDir.getName());
-            File[] files = subDir.listFiles((dir, name) -> name.endsWith(".xlsx") || name.endsWith(".xls"));
-            if (files == null) continue;
-            log.info("[家庭资产] 车辆Excel文件数量：" + files.length);
-
-            for (File file : files) {
-                try {
-                    List<VehicleRecord> fileRecords = toVehicleRecords(readVehicleRows(file));
-                    log.info("[家庭资产] 解析车辆文件：" + file.getName() + " -> " + fileRecords.size() + " 条记录");
-                    records.addAll(fileRecords);
-                } catch (Exception e) {
-                    log.warning("[家庭资产] 解析车辆文件失败: " + file.getName() + " - " + e.getMessage());
-                }
+        for (File file : files) {
+            try {
+                List<VehicleRecord> fileRecords = toVehicleRecords(readVehicleRows(file));
+                log.info("[家庭资产] 解析车辆文件：" + file.getName() + " -> " + fileRecords.size() + " 条记录");
+                records.addAll(fileRecords);
+            } catch (Exception e) {
+                log.warning("[家庭资产] 解析车辆文件失败: " + file.getName() + " - " + e.getMessage());
             }
         }
-        if (!foundMatch) {
-            log.info("[家庭资产] 未找到包含'公安部机动车'的子目录");
-        }
-        log.info("[家庭资产] 车辆记录总数：" + records.size());
+        log.info("[家庭资产] 车辆记录数：" + records.size());
         return records;
     }
 
-    /** 读取单个车辆Excel的全部数据行；同一文件只物理打开一次，之后命中缓存 */
-    static synchronized List<VehicleRow> readVehicleRows(File file) throws Exception {
-        String key = file.getAbsolutePath();
-        long stamp = file.lastModified() * 31 + file.length();
-        CachedVehicleFile cached = VEHICLE_CACHE.get(key);
-        if (cached != null && cached.stamp == stamp) return cached.rows;
-
-        List<VehicleRow> rows = parseVehicleRows(file);
-        VEHICLE_CACHE.put(key, new CachedVehicleFile(stamp, rows));
-        return rows;
+    /** 读取单个车辆Excel的全部数据行；同一轮分析中同一文件只物理打开一次 */
+    List<VehicleRow> readVehicleRows(File file) throws Exception {
+        return context.getOrLoad("vehicle-rows:" + file.getAbsolutePath(),
+                () -> parseVehicleRows(file));
     }
 
     private static List<VehicleRow> parseVehicleRows(File file) throws Exception {
@@ -342,26 +299,6 @@ public class FamilyAssetParser {
         String address;
         String temporaryAddress;
         String vin;
-    }
-
-    private static final class CachedPropertyFile {
-        final long stamp;
-        final List<PropertyRow> rows;
-
-        CachedPropertyFile(long stamp, List<PropertyRow> rows) {
-            this.stamp = stamp;
-            this.rows = rows;
-        }
-    }
-
-    private static final class CachedVehicleFile {
-        final long stamp;
-        final List<VehicleRow> rows;
-
-        CachedVehicleFile(long stamp, List<VehicleRow> rows) {
-            this.stamp = stamp;
-            this.rows = rows;
-        }
     }
 
     private static Map<String, Integer> buildColumnIndex(Row headerRow) {

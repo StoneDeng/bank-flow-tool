@@ -1,6 +1,5 @@
 package com.bankflow.analysis;
 
-import com.bankflow.model.AnalysisResultStore;
 import com.bankflow.util.BankFlowLogger;
 import com.bankflow.util.DataFilterUtil;
 
@@ -18,25 +17,27 @@ public class RiskMapBuilder {
      * 构建汇总流水异常行风险等级Map
      * 通过行引用一致性（==）将人员局部行号映射为全局去重数据行号
      *
-     * @param resultStore 分析结果存储
+     * @param snapshots  按人只读快照（分析结果唯一读源）
+     * @param globalData 去重后的全量流水（含表头）
      * @return key=全局数据行号（0基，不含表头），value=最高风险等级
      */
-    public Map<Integer, String> buildRiskMap(AnalysisResultStore resultStore) {
+    public Map<Integer, String> buildRiskMap(
+            Map<String, com.bankflow.analysis.result.PersonAnalysis> snapshots,
+            List<List<String>> globalData) {
         Map<Integer, String> map = new HashMap<>();
-        Map<String, AnalysisResultStore.PersonAnalysis> personMap = resultStore.getPersonAnalysisMap();
-        if (personMap == null) return map;
+        if (snapshots == null) return map;
 
         // 构建全局行引用→行号的恒等映射（O(n)）
-        List<List<String>> globalData = resultStore.getDeduplicatedData();
         if (globalData == null || globalData.size() <= 1) return map;
         IdentityHashMap<List<String>, Integer> globalRowToIndex = new IdentityHashMap<>();
         for (int i = 1; i < globalData.size(); i++) {
             globalRowToIndex.put(globalData.get(i), i - 1); // 0基，不含表头
         }
 
-        for (Map.Entry<String, AnalysisResultStore.PersonAnalysis> entry : personMap.entrySet()) {
+        for (Map.Entry<String, com.bankflow.analysis.result.PersonAnalysis> entry : snapshots.entrySet()) {
             String person = entry.getKey();
-            AnalysisResultStore.PersonAnalysis pa = entry.getValue();
+            com.bankflow.analysis.result.PersonAnalysis pa = entry.getValue();
+            if (pa == null) continue;
             List<AnomalyDetector.AnomalyTransaction> txns = pa.getAnomalyTransactions();
             if (txns == null || txns.isEmpty()) continue;
 

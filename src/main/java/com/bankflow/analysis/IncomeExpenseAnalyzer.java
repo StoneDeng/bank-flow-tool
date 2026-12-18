@@ -15,7 +15,7 @@ import java.util.Set;
  * 收支分析器
  * 基于借贷标志和交易类型判断收支，提供多维度统计
  */
-public class IncomeExpenseAnalyzer implements Analyzer {
+public class IncomeExpenseAnalyzer {
 
     private static final BankFlowLogger logger = BankFlowLogger.getLogger(IncomeExpenseAnalyzer.class);
 
@@ -26,7 +26,6 @@ public class IncomeExpenseAnalyzer implements Analyzer {
         logger.info("IncomeExpenseAnalyzer 初始化完成");
     }
     
-    @Override
     public void clear() {
         incomeResult = null;
         expenseResult = null;
@@ -556,21 +555,8 @@ public class IncomeExpenseAnalyzer implements Analyzer {
         return expenseResult;
     }
 
-    @Override
-    public String getName() {
-        return "收支分析";
-    }
 
-    @Override
-    public AnalysisResult analyze(List<List<String>> data, AnalysisContext context) {
-        AnalysisResult result = new AnalysisResult("收支分析");
-        return result;
-    }
 
-    @Override
-    public List<List<String>> getExportData() {
-        return new ArrayList<>();
-    }
 
     /** 姓名比对唯一出口：与全案姓名归一化同一口径（去空白/全角空格/零宽字符） */
     private static boolean sameName(String a, String b) {

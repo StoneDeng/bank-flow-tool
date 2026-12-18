@@ -17,31 +17,13 @@ public class FundFlowService {
     private static final BankFlowLogger logger = BankFlowLogger.getLogger(FundFlowService.class);
 
     private final FundFlowAnalyzer fundFlowAnalyzer;
-    private final AnalysisResultHolder resultHolder;
 
-    public FundFlowService(FundFlowAnalyzer fundFlowAnalyzer, AnalysisResultHolder resultHolder) {
+    public FundFlowService(FundFlowAnalyzer fundFlowAnalyzer) {
         this.fundFlowAnalyzer = fundFlowAnalyzer;
-        this.resultHolder = resultHolder;
     }
 
     public FundFlowAnalyzer getFundFlowAnalyzer() {
         return fundFlowAnalyzer;
-    }
-
-    public List<FundFlowAnalyzer.FundPath> getFundPaths() {
-        return resultHolder.getFundPaths();
-    }
-
-    public int getHighRiskPathCount() {
-        return resultHolder.getHighRiskPathCount();
-    }
-
-    public int getCriticalRiskPathCount() {
-        return resultHolder.getCriticalRiskPathCount();
-    }
-
-    public int getTotalPathCount() {
-        return resultHolder.getTotalPathCount();
     }
 
     /**
@@ -107,9 +89,6 @@ public class FundFlowService {
                     path.getDownstreamTerminationReason() != null ? path.getDownstreamTerminationReason() : ""));
             index++;
         }
-
-        resultHolder.setFundFlowResult(exportData);
-        resultHolder.setFundPaths(chains);
 
         return new FundFlowResult(result.toString(), exportData, chains.size(),
                 highRiskPathCount, criticalRiskPathCount, chains);

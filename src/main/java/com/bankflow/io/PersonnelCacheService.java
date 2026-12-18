@@ -44,6 +44,14 @@ public final class PersonnelCacheService {
             .create();
     private static final Type CACHE_TYPE = new TypeToken<Map<String, CachedRecord>>() { }.getType();
 
+    /** 案件目录来源：默认委托 AnnotationService，可注入替换（测试/多案件） */
+    private static volatile CaseDirProvider caseDirProvider = AnnotationService.DEFAULT_PROVIDER;
+
+    /** 注入案件目录提供者；传 null 恢复默认实现 */
+    public static void setCaseDirProvider(CaseDirProvider provider) {
+        caseDirProvider = provider != null ? provider : AnnotationService.DEFAULT_PROVIDER;
+    }
+
     private PersonnelCacheService() {}
 
     /** 读取当前案件下指定人员的档案缓存；不存在或读取失败返回 null */
@@ -158,7 +166,7 @@ public final class PersonnelCacheService {
     // ==================== 内部实现 ====================
 
     private static Path cachePath() {
-        Path caseDir = AnnotationService.getCaseDir();
+        Path caseDir = caseDirProvider.getCaseDir();
         if (caseDir == null) return null;
         // 案件目录可能被设为单个 Excel 文件（如"银行批量查询"只选一个文件），取其所在目录
         if (!Files.isDirectory(caseDir)) {
