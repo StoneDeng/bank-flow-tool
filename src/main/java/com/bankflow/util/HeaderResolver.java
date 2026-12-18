@@ -77,6 +77,12 @@ public class HeaderResolver {
                     log("模糊映射表头：" + cellValue + " -> " + matchedTarget + " -> 列" + (i + 1));
                 }
             }
+            // 名称兜底列：只记录源列号（键不在 targetHeaders 中），名称列为空时按行取该列的值
+            if (HeaderMatcher.NAME_FALLBACK_COLUMN.equals(cellValue)
+                    && !headerMap.containsKey(HeaderMatcher.NAME_FALLBACK_COLUMN)) {
+                headerMap.put(HeaderMatcher.NAME_FALLBACK_COLUMN, i);
+                log("映射名称兜底列：" + cellValue + " -> 列" + (i + 1));
+            }
         }
 
         // 输出未找到的列警告
@@ -157,6 +163,16 @@ public class HeaderResolver {
                         }
                     }
                 }
+            }
+
+            // 名称列兜底：名称归一化后为空时，取「查询对象名称」列的原始值（同样做归一化在提取阶段完成）
+            if (HeaderMatcher.NAME_COLUMN.equals(col) && HeaderMatcher.isBlankName(cellValue)) {
+                Integer fallbackIndex = headerMap.get(HeaderMatcher.NAME_FALLBACK_COLUMN);
+                String fallbackValue = "";
+                if (fallbackIndex != null && fallbackIndex < row.getLastCellNum()) {
+                    fallbackValue = cellExtractor.getCleanValue(row.getCell(fallbackIndex));
+                }
+                cellValue = HeaderMatcher.preferName(cellValue, fallbackValue);
             }
 
             rowData.add(cellValue);

@@ -280,6 +280,11 @@ public class ExcelSheetHandlers {
                 if (matchedTarget != null && !map.containsKey(matchedTarget)) {
                     map.put(matchedTarget, i);
                 }
+                // 名称兜底列：只记录源列号（键不在 targetHeaders 中），名称列为空时按行取该列的值
+                if (HeaderMatcher.NAME_FALLBACK_COLUMN.equals(cellValue)
+                        && !map.containsKey(HeaderMatcher.NAME_FALLBACK_COLUMN)) {
+                    map.put(HeaderMatcher.NAME_FALLBACK_COLUMN, i);
+                }
             }
             return map;
         }
@@ -328,6 +333,14 @@ public class ExcelSheetHandlers {
                     }
                 }
                 
+                // 名称列兜底：名称归一化后为空时，取「查询对象名称」列的值
+                if (HeaderMatcher.NAME_COLUMN.equals(col) && HeaderMatcher.isBlankName(cellValue)) {
+                    Integer fallbackIndex = headerMap.get(HeaderMatcher.NAME_FALLBACK_COLUMN);
+                    String fallbackValue = (fallbackIndex != null && fallbackIndex < rowData.size())
+                            ? rowData.get(fallbackIndex) : "";
+                    cellValue = HeaderMatcher.preferName(cellValue, fallbackValue);
+                }
+
                 formattedRow.add(cellValue);
             }
             return formattedRow;
@@ -583,6 +596,11 @@ public class ExcelSheetHandlers {
                 if (matchedTarget != null && !map.containsKey(matchedTarget)) {
                     map.put(matchedTarget, i);
                 }
+                // 名称兜底列：名称列为空时按行取该列的值，保证筛选与名称加载口径一致
+                if (HeaderMatcher.NAME_FALLBACK_COLUMN.equals(cellValue)
+                        && !map.containsKey(HeaderMatcher.NAME_FALLBACK_COLUMN)) {
+                    map.put(HeaderMatcher.NAME_FALLBACK_COLUMN, i);
+                }
             }
             return map;
         }
@@ -599,6 +617,14 @@ public class ExcelSheetHandlers {
             for (String col : targetHeaders) {
                 Integer colIndex = headerMap.get(col);
                 String cellValue = (colIndex != null && colIndex < rowData.size()) ? rowData.get(colIndex) : "";
+
+                // 名称列兜底：名称归一化后为空时，取「查询对象名称」列的值
+                if (HeaderMatcher.NAME_COLUMN.equals(col) && HeaderMatcher.isBlankName(cellValue)) {
+                    Integer fallbackIndex = headerMap.get(HeaderMatcher.NAME_FALLBACK_COLUMN);
+                    String fallbackValue = (fallbackIndex != null && fallbackIndex < rowData.size())
+                            ? rowData.get(fallbackIndex) : "";
+                    cellValue = HeaderMatcher.preferName(cellValue, fallbackValue);
+                }
 
                 if (noScientificFields.contains(col)) {
                     String cleaned = cellValue.replace(",", "").replace(" ", "").trim();
