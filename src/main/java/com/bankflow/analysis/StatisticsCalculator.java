@@ -1,6 +1,11 @@
 package com.bankflow.analysis;
 
-import com.bankflow.model.AnalysisResultStore;
+import com.bankflow.analysis.result.AnalysisResultStore;
+import com.bankflow.analysis.result.AnomalyStats;
+import com.bankflow.analysis.result.IncomeExpenseBundle;
+import com.bankflow.analysis.result.Totals;
+import com.bankflow.model.DataSourceKey;
+import com.bankflow.model.DataSourceStatus;
 import com.bankflow.model.TransactionRecord;
 import com.bankflow.risk.concern.ConcernContext;
 import com.bankflow.risk.concern.ConcernMetrics;
@@ -20,6 +25,8 @@ import java.util.*;
 /**
  * 统计计算器
  * 负责：基础统计、异常分类统计、风险评估、收支分析、账户画像、时间维度分析
+ * 按人口径全部通过 {@link Input} 显式传入，计算结果只落在 {@link Output} 与 Store 的表格类结果上，
+ * 不再回写 Store 的 per-subject 字段（那些字段已由按人快照承载）。
  */
 public class StatisticsCalculator {
 
@@ -39,83 +46,111 @@ public class StatisticsCalculator {
     }
 
     /**
-     * 收支缺口每人只算一次并落入 store，关注规则侧只读结果，避免另起一套口径。
+     * 单人统计入参：分析期由调用方显式提供，避免回读 Store 的按人字段（那些字段在 S4 后由快照承载）。
+     */
+    public static final class Input {
+        public final String targetPerson;
+        public final List<TransactionRecord> targetRelated;
+        public final List<TransactionRecord> personAll;
+        public final int incomeTopN;
+        public final int expenseTopN;
+        public final InternalTransferAnalyzer.Result ownTransfers;
+        public final TransactionCategoryAnalyzer.Summary categorySummary;
+        public final List<AnomalyDetector.AnomalyTransaction> anomalyTransactions;
+        public final boolean anomalySucceeded;
+        public final List<com.bankflow.model.BurstPeriod> burstPeriods;
+        public final String analysisRunId;
+        /** 手工分类刷新时沿用既有总量口径；完整统计传 null 由本次流水重新汇总 */
+        public final Totals totals;
+
+        public Input(String targetPerson, List<TransactionRecord> targetRelated, List<TransactionRecord> personAll,
+                     int incomeTopN, int expenseTopN, InternalTransferAnalyzer.Result ownTransfers,
+                     TransactionCategoryAnalyzer.Summary categorySummary,
+                     List<AnomalyDetector.AnomalyTransaction> anomalyTransactions,
+                     boolean anomalySucceeded, List<com.bankflow.model.BurstPeriod> burstPeriods,
+                     String analysisRunId, Totals totals) {
+            this.targetPerson = targetPerson;
+            this.targetRelated = targetRelated;
+            this.personAll = personAll;
+            this.incomeTopN = incomeTopN;
+            this.expenseTopN = expenseTopN;
+            this.ownTransfers = ownTransfers;
+            this.categorySummary = categorySummary;
+            this.anomalyTransactions = anomalyTransactions;
+            this.anomalySucceeded = anomalySucceeded;
+            this.burstPeriods = burstPeriods;
+            this.analysisRunId = analysisRunId;
+            this.totals = totals;
+        }
+    }
+
+    /**
+     * 单人统计产出：Store 回填与按人快照共用同一份计算结果，避免两边各读一遍字段。
+     */
+    public static final class Output {
+        public final Totals totals;
+        public final AnomalyStats anomalyStats;
+        public final IncomeExpenseBundle incomeExpense;
+        public final IncomeGapAnalyzer.Result incomeGapResult;
+        public final ConcernMetrics concernMetrics;
+        public final ConcernResult concernResult;
+
+        Output(Totals totals, AnomalyStats anomalyStats, IncomeExpenseBundle incomeExpense,
+               IncomeGapAnalyzer.Result incomeGapResult, ConcernMetrics concernMetrics,
+               ConcernResult concernResult) {
+            this.totals = totals;
+            this.anomalyStats = anomalyStats;
+            this.incomeExpense = incomeExpense;
+            this.incomeGapResult = incomeGapResult;
+            this.concernMetrics = concernMetrics;
+            this.concernResult = concernResult;
+        }
+    }
+
+    /**
+     * 收支缺口每人只算一次，关注规则侧只读结果，避免另起一套口径。
      * 工资/理财对手方判定与家庭资产页共用同一分类工具。
      */
-    private void computeIncomeGapOnce(String targetPerson, List<TransactionRecord> personAll) {
+    private IncomeGapAnalyzer.Result computeIncomeGapOnce(Input in) {
         try {
             com.bankflow.util.FamilyFlowClassifier.Result classified =
-                    com.bankflow.util.FamilyFlowClassifier.classify(personAll);
+                    com.bankflow.util.FamilyFlowClassifier.classify(in.personAll);
             // 分类阶段只算了"不排除工资对手方"的配对结果；收支缺口还要按其工资集合重算规则②，
             // 复用同一份规则①配对，避免完整 analyze 再跑一遍
-            InternalTransferAnalyzer.Result gapTransfers = precomputedOwnTransfers != null
+            InternalTransferAnalyzer.Result gapTransfers = in.ownTransfers != null
                     ? InternalTransferAnalyzer.withSalaryExclusion(
-                            precomputedOwnTransfers, targetPerson, personAll, classified.salaryCpFlows.keySet())
+                            in.ownTransfers, in.targetPerson, in.personAll, classified.salaryCpFlows.keySet())
                     : null;
-            IncomeGapAnalyzer.Result gap = IncomeGapAnalyzer.analyze(
-                    targetPerson, personAll,
+            return IncomeGapAnalyzer.analyze(
+                    in.targetPerson, in.personAll,
                     classified.salaryCpFlows, classified.investCpFlows,
                     resultStore.getTaxIncomeRecords(),
                     resultStore.getPropertyRecords(),
                     resultStore.getVehicleRecords(),
-                    resultStore.getCategorySummary(),
+                    in.categorySummary,
                     gapTransfers);
-            resultStore.setIncomeGapResult(gap);
         } catch (Exception e) {
             log.warn("收支缺口计算失败，收入相关关注点按无法判断处理：" + e.getMessage());
-            resultStore.setIncomeGapResult(null);
+            return null;
         }
     }
 
     /**
-     * 执行统计计算与关注点装配（强类型记录入口，优先使用）。
+     * 完整统计：收支总量 → 收支明细/画像/集中度 → 收支缺口 → 异常统计与关注点。
      */
-    public void calculateFromRecords(List<TransactionRecord> allRecords, String targetPerson,
-                                     int incomeTopN, int expenseTopN) {
-        if (allRecords == null || allRecords.isEmpty()) {
-            return;
+    public Output calculate(Input in) {
+        this.precomputedOwnTransfers = in.ownTransfers;
+        if (in.targetRelated == null || in.targetRelated.isEmpty() || in.personAll == null) {
+            return null;
         }
-        List<TransactionRecord> targetRelated = DataFilterUtil.filterTargetRelatedRecords(allRecords, targetPerson);
-        List<TransactionRecord> personAll = DataFilterUtil.filterRecordsByName(allRecords, targetPerson);
-        calculateFromPreFilteredRecords(targetPerson, targetRelated, personAll, incomeTopN, expenseTopN);
-    }
-
-    /**
-     * 消费预过滤好的 records：targetRelated（自转账只保留"出"腿）+ personAll（保留自转账双腿）。
-     * 用于 FullAnalysisTask 批量预过滤后直接调用，省掉每人扫一遍全量。
-     */
-    public void calculateFromPreFilteredRecords(String targetPerson,
-                                                List<TransactionRecord> targetRelated,
-                                                List<TransactionRecord> personAll,
-                                                int incomeTopN, int expenseTopN) {
-        calculateFromPreFilteredRecords(targetPerson, targetRelated, personAll,
-                incomeTopN, expenseTopN, null);
-    }
-
-    /**
-     * @param ownTransfers 分类阶段已算好的本人内部划转结果；传入后收支缺口不再重算
-     */
-    public void calculateFromPreFilteredRecords(String targetPerson,
-                                                List<TransactionRecord> targetRelated,
-                                                List<TransactionRecord> personAll,
-                                                int incomeTopN, int expenseTopN,
-                                                InternalTransferAnalyzer.Result ownTransfers) {
-        this.precomputedOwnTransfers = ownTransfers;
-        if (targetRelated == null || targetRelated.isEmpty() || personAll == null) {
-            return;
-        }
-
-        // 供关注规则取主体与本人流水：房产按本人套数统计、结论按本人流水计算
-        resultStore.setTargetPerson(targetPerson);
-        resultStore.setSubjectTransactions(personAll);
 
         BigDecimal totalIncome = BigDecimal.ZERO;
         BigDecimal totalExpense = BigDecimal.ZERO;
         BigDecimal totalAmount = BigDecimal.ZERO;
-        int transactionCount = personAll.size();
+        int transactionCount = in.personAll.size();
 
         // 单一数据源、单次遍历统计人员收支
-        for (TransactionRecord record : personAll) {
+        for (TransactionRecord record : in.personAll) {
             if (record == null) continue;
             BigDecimal amount = record.amount != null ? record.amount.abs() : BigDecimal.ZERO;
             totalAmount = totalAmount.add(amount);
@@ -126,51 +161,55 @@ public class StatisticsCalculator {
                 totalExpense = totalExpense.add(amount);
             }
         }
-
-        resultStore.setTotalIncome(totalIncome);
-        resultStore.setTotalExpense(totalExpense);
-        resultStore.setTotalTransactionAmount(totalAmount);
-        resultStore.setTotalTransactionCount(transactionCount);
-        log.info("[StatisticsCalculator] " + targetPerson + " 总收入=" + totalIncome + " 总支出=" + totalExpense + " 交易笔数=" + transactionCount);
+        log.info("[StatisticsCalculator] " + in.targetPerson + " 总收入=" + totalIncome
+                + " 总支出=" + totalExpense + " 交易笔数=" + transactionCount);
+        // 原始口径总交易额保持原样：始终写本次汇总值，不随人还原
         resultStore.setOriginalTotalTransactionAmount(totalAmount);
-        resultStore.setOriginalTotalTransactionCount(transactionCount);
+        Totals totals = new Totals(totalIncome, totalExpense, totalAmount, transactionCount,
+                totalAmount, transactionCount);
 
-        // 先算画像/分类/集中度并写入 store，再算收支缺口和关注点，避免读取空值或上一人的数据
-        calculateAccountProfileAndTimeDimension(targetPerson, personAll, incomeTopN, expenseTopN, targetRelated);
-        computeIncomeGapOnce(targetPerson, personAll);
-        calculateAnomalyStatisticsAndConcerns(targetPerson, personAll);
+        // 先算画像/分类/集中度，再算收支缺口和关注点，避免读取空值或上一人的数据
+        IncomeExpenseBundle bundle = calculateAccountProfileAndTimeDimension(
+                in.targetPerson, in.personAll, in.incomeTopN, in.expenseTopN, in.targetRelated,
+                in.categorySummary);
+        IncomeGapAnalyzer.Result gap = computeIncomeGapOnce(in);
+        ConcernOutcome outcome = calculateAnomalyStatisticsAndConcerns(in, totals, gap,
+                bundle == null ? null : bundle.concentration);
+        return new Output(totals, outcome.stats, bundle, gap, outcome.metrics, outcome.result);
     }
 
     /**
      * 手工分类调整后就地刷新：分类变化只影响集中度、收支缺口与关注点；
      * 收支明细 / 账户画像 / 时间维度与分类无关，保留已有结果，避免重复构建。
-     * 与完整统计复用同一批私有实现，口径不变。
      */
-    public void recalculateClassificationDependent(String targetPerson,
-                                                   List<TransactionRecord> personAll,
-                                                   InternalTransferAnalyzer.Result ownTransfers) {
-        this.precomputedOwnTransfers = ownTransfers;
-        if (personAll == null || personAll.isEmpty()) return;
-        resultStore.setTargetPerson(targetPerson);
-        resultStore.setSubjectTransactions(personAll);
+    public Output recalculate(Input in) {
+        this.precomputedOwnTransfers = in.ownTransfers;
+        if (in.personAll == null || in.personAll.isEmpty()) return null;
 
         AccountProfileService.SubjectConcentration concentration =
-                analysisEngine.getAccountProfileService().calculateSubjectConcentration(
-                        resultStore.getCategorySummary());
-        resultStore.setConcentrationRate(concentration.top3Rate * 100);
-        resultStore.setTop1CounterpartyRate(concentration.top1Rate * 100);
+                analysisEngine.getAccountProfileService().calculateSubjectConcentration(in.categorySummary);
         resultStore.setSubjectConcentration(concentration);
 
-        computeIncomeGapOnce(targetPerson, personAll);
-        calculateAnomalyStatisticsAndConcerns(targetPerson, personAll);
+        IncomeGapAnalyzer.Result gap = computeIncomeGapOnce(in);
+        ConcernOutcome outcome = calculateAnomalyStatisticsAndConcerns(in, in.totals, gap, concentration);
+        return new Output(in.totals, outcome.stats, null, gap, outcome.metrics, outcome.result);
+    }
+
+    /** 异常统计 + 关注点装配的产出 */
+    private static final class ConcernOutcome {
+        AnomalyStats stats;
+        ConcernMetrics metrics;
+        ConcernResult result;
     }
 
     /** 异常分类统计 + 关注点结果（两种入口共用） */
-    private void calculateAnomalyStatisticsAndConcerns(String targetPerson, List<TransactionRecord> personAll) {
+    private ConcernOutcome calculateAnomalyStatisticsAndConcerns(Input in, Totals totals,
+                                                                 IncomeGapAnalyzer.Result gap,
+                                                                 AccountProfileService.SubjectConcentration concentration) {
         Map<String, Integer> anomalyTypeCountMap = new LinkedHashMap<>();
 
         // 统一消费强类型异常交易，避免再解析二维导出表造成重复统计
-        List<AnomalyDetector.AnomalyTransaction> anomalyTransactions = resultStore.getAnomalyTransactions();
+        List<AnomalyDetector.AnomalyTransaction> anomalyTransactions = in.anomalyTransactions;
         if (anomalyTransactions == null) {
             anomalyTransactions = new ArrayList<>();
         }
@@ -206,82 +245,95 @@ public class StatisticsCalculator {
                 highRiskCount++;
             }
         }
-        resultStore.setAnomalyTypeCountMap(anomalyTypeCountMap);
-
-        int largeAmountCount = anomalyTypeCountMap.getOrDefault("大额交易", 0);
-        int splittingCount = anomalyTypeCountMap.getOrDefault("拆分交易", 0);
-        int unusualTimeCount = anomalyTypeCountMap.getOrDefault("非常规时间交易", 0);
-        int cashAnomalyCount = anomalyTypeCountMap.getOrDefault("现金交易", 0);
-        int frequentCount = anomalyTypeCountMap.getOrDefault("高频交易", 0);
-
-        resultStore.setLargeAmountCount(largeAmountCount);
-        resultStore.setSplittingCount(splittingCount);
-        resultStore.setUnusualTimeCount(unusualTimeCount);
-        resultStore.setCashAnomalyCount(cashAnomalyCount);
-        resultStore.setFrequentCount(frequentCount);
-
-        resultStore.setLargeAmountTotal(largeAmountTotal);
-        resultStore.setCashAnomalyTotal(cashAnomalyTotal);
-        resultStore.setWithdrawAnomalyTotal(withdrawAnomalyTotal);
-        resultStore.setHighRiskTransactionCount(highRiskCount);
 
         List<FundFlowAnalyzer.FundPath> fundPaths = analysisEngine.getFundPaths();
         int circularPathCount = (int) fundPaths.stream().filter(FundFlowAnalyzer.FundPath::isCircular).count();
-        resultStore.setCircularPathCount(circularPathCount);
-        resultStore.setFundPaths(fundPaths);
 
         int highRiskPathCount = (int) fundPaths.stream()
                 .filter(fp -> fp.getRiskLevel() == com.bankflow.risk.RiskLevel.HIGH).count();
         int criticalRiskPathCount = (int) fundPaths.stream()
                 .filter(fp -> fp.getRiskLevel() == com.bankflow.risk.RiskLevel.CRITICAL).count();
+        // 路径计数属于案件级展示口径，仍写 Store；其余按人字段只进快照
         resultStore.setHighRiskPathCount(highRiskPathCount);
         resultStore.setCriticalRiskPathCount(criticalRiskPathCount);
         resultStore.setTotalPathCount(fundPaths.size());
-        // 只有检测成功才算“已采集”；失败必须保持 false，异常类关注点据此走 UNKNOWN
-        resultStore.setAnomalyAnalysisComplete(resultStore.isAnomalyAnalysisSucceeded());
 
-        ConcernMetrics metrics = ConcernMetricsAssembler.assemble(resultStore, personAll);
-        ConcernContext context = new ConcernContext(targetPerson,
+        ConcernMetrics metrics = ConcernMetricsAssembler.assemble(buildConcernInput(in, totals, gap, concentration));
+        ConcernContext context = new ConcernContext(in.targetPerson,
                 metrics.coverageStartYear == null ? 0 : metrics.coverageStartYear,
                 metrics.coverageEndYear == null ? 0 : metrics.coverageEndYear,
                 metrics.dataSourceStatuses, metrics.analysisRunId,
                 metrics.rulesetVersion, metrics.metricSchemaVersion);
         ConcernResult concernResult = new ConcernRuleEngine(DefaultConcernRules.defaults()).evaluate(metrics, context);
-        resultStore.setConcernMetrics(metrics);
-        resultStore.setConcernResult(concernResult);
-        resultStore.setAnalysisRunId(metrics.analysisRunId);
-        resultStore.setRulesetVersion(metrics.rulesetVersion);
-        resultStore.setMetricSchemaVersion(metrics.metricSchemaVersion);
-        log.info("[StatisticsCalculator] " + targetPerson + " 关注点：重点=" + concernResult.getKeyCount()
+        log.info("[StatisticsCalculator] " + in.targetPerson + " 关注点：重点=" + concernResult.getKeyCount()
                 + " 建议=" + concernResult.getSuggestedCount() + " 无法判断=" + concernResult.getUnknownCount());
+
+        ConcernOutcome outcome = new ConcernOutcome();
+        outcome.stats = new AnomalyStats(anomalyTypeCountMap, highRiskCount, largeAmountTotal,
+                cashAnomalyTotal, withdrawAnomalyTotal, circularPathCount,
+                highRiskPathCount, criticalRiskPathCount, fundPaths.size());
+        outcome.metrics = metrics;
+        outcome.result = concernResult;
+        return outcome;
     }
 
-    /** 收支明细 / 账户画像 / 时间维度（两种入口共用） */
-    private void calculateAccountProfileAndTimeDimension(String targetPerson, List<TransactionRecord> personAll,
-                                                         int incomeTopN, int expenseTopN,
-                                                         List<TransactionRecord> targetRelated) {
-        analysisEngine.analyzeIncomeExpense(targetRelated, targetPerson);
-        resultStore.setExpenseMap(analysisEngine.getExpenseMapForChart(expenseTopN, targetPerson));
-        resultStore.setIncomeStatsMap(analysisEngine.getIncomeStatsMap());
-        resultStore.setExpenseStatsMap(analysisEngine.getExpenseStatsMap());
+    /** 关注点装配入参：房产/车辆口径只在对应数据源可判定时才取数 */
+    private ConcernInput buildConcernInput(Input in, Totals totals, IncomeGapAnalyzer.Result gap,
+                                           AccountProfileService.SubjectConcentration concentration) {
+        DataSourceStatus propertySource = resultStore.getDataSourceStatusMap().get(DataSourceKey.PROPERTY);
+        DataSourceStatus vehicleSource = resultStore.getDataSourceStatusMap().get(DataSourceKey.VEHICLE);
+        boolean propertyReady = propertySource != null && propertySource.isJudgable();
+        boolean vehicleReady = vehicleSource != null && vehicleSource.isJudgable();
 
-        // 账户画像分析（保留自转账进/出双腿）
+        return ConcernInput.builder()
+                .subject(in.targetPerson)
+                .analysisRunId(in.analysisRunId)
+                .dataSourceStatuses(resultStore.getDataSourceStatusMap())
+                .originalTotalTransactionCount(totals == null ? 0 : totals.originalTransactionCount)
+                .totals(totals == null ? BigDecimal.ZERO : totals.totalIncome,
+                        totals == null ? BigDecimal.ZERO : totals.totalExpense)
+                .incomeGap(gap)
+                .categorySummary(in.categorySummary)
+                .subjectConcentration(concentration)
+                .propertyAssets(propertyReady ? resultStore.getPropertyUnitCount(in.targetPerson) : 0,
+                        propertyReady ? resultStore.getRegisteredAssetValue(in.targetPerson) : BigDecimal.ZERO)
+                .vehicleAssets(vehicleReady ? resultStore.getVehicleUnitCount(in.targetPerson) : 0,
+                        vehicleReady && resultStore.isVehicleDedupComplete(in.targetPerson))
+                .anomaly(in.anomalySucceeded, in.anomalyTransactions)
+                .burstPeriods(in.burstPeriods)
+                .personRecords(in.personAll)
+                .build();
+    }
+
+    /** 收支明细 / 账户画像 / 时间维度（完整统计入口） */
+    private IncomeExpenseBundle calculateAccountProfileAndTimeDimension(String targetPerson, List<TransactionRecord> personAll,
+                                                                        int incomeTopN, int expenseTopN,
+                                                                        List<TransactionRecord> targetRelated,
+                                                                        TransactionCategoryAnalyzer.Summary categorySummary) {
+        analysisEngine.analyzeIncomeExpense(targetRelated, targetPerson);
+        Map<String, BigDecimal> expenseMap = analysisEngine.getExpenseMapForChart(expenseTopN, targetPerson);
+        Map<String, com.bankflow.model.IncomeExpenseResult.CounterpartyStats> incomeStatsMap =
+                analysisEngine.getIncomeStatsMap();
+        Map<String, com.bankflow.model.IncomeExpenseResult.CounterpartyStats> expenseStatsMap =
+                analysisEngine.getExpenseStatsMap();
+
+        // 账户画像分析（保留自转账进/出双腿）；表格类结果仍写 Store，供页签直接读取
         List<List<String>> accountProfileSheet = analysisEngine.getAccountProfileService()
                 .analyzeFromRecords(targetPerson, personAll);
         resultStore.setAccountProfileCombinedSheet(accountProfileSheet);
         resultStore.setAccountProfileSheet(accountProfileSheet);
         log.info("账户画像分析完成，共 " + Math.max(0, accountProfileSheet.size() - 6) + " 个账户");
 
-        // 主体口径集中度：一次算好写入 store，关注规则只读结果；取数只读分类落库的对手方汇总
+        // 主体口径集中度：一次算好，关注规则与快照共用
         AccountProfileService.SubjectConcentration concentration =
-                analysisEngine.getAccountProfileService().calculateSubjectConcentration(
-                        resultStore.getCategorySummary());
-        resultStore.setConcentrationRate(concentration.top3Rate * 100);
-        resultStore.setTop1CounterpartyRate(concentration.top1Rate * 100);
+                analysisEngine.getAccountProfileService().calculateSubjectConcentration(categorySummary);
         resultStore.setSubjectConcentration(concentration);
 
         // 时间维度分析（保留自转账进/出双腿）
         resultStore.setTimeDimensionSheet(generateTimeDimensionSheetFromRecords(targetPerson, personAll));
+
+        return new IncomeExpenseBundle(expenseMap, incomeStatsMap, expenseStatsMap,
+                accountProfileSheet, concentration);
     }
 
     /** 时间维度分析（强类型记录版本，与 generateTimeDimensionSheet 口径一致） */

@@ -5,7 +5,7 @@ import com.bankflow.analysis.AnomalyDetector.AnomalyTransaction;
 import com.bankflow.analysis.FundFlowAnalyzer.FundPath;
 import com.bankflow.analysis.RelationshipAnalyzer.Relationship;
 import com.bankflow.analysis.StatisticsCalculator;
-import com.bankflow.model.AnalysisResultStore;
+import com.bankflow.analysis.result.AnalysisResultStore;
 import com.bankflow.model.TransactionRecord;
 import com.bankflow.ui.AnalysisView;
 import com.bankflow.ui.SummaryFlowPanel;
@@ -118,7 +118,8 @@ public class FullAnalysisTask {
 
         // 4. 预计算异常行风险等级Map
         view.updateProgress(96, "构建异常风险标注...");
-        Map<Integer, String> anomalyRiskMap = ctx.riskMapBuilder.buildRiskMap(resultStore);
+        Map<Integer, String> anomalyRiskMap = ctx.riskMapBuilder.buildRiskMap(
+                resultStore.getPersonSnapshots(), resultStore.getDeduplicatedData());
 
         AnalysisOutcome outcome = new AnalysisOutcome();
         outcome.finalData = finalData;
@@ -343,7 +344,9 @@ public class FullAnalysisTask {
         }
 
         // 串行收集结果并做统计后处理
-        Map<String, AnalysisResultStore.PersonAnalysis> personMap = new LinkedHashMap<>();
+        Map<String, com.bankflow.analysis.result.PersonAnalysis> snapshotMap = new LinkedHashMap<>();
+        // 运行号语义保持原样：第一个成功人员生成后，全员复用同一个分析运行号
+        String analysisRunId = null;
         for (int i = 0; i < futures.size(); i++) {
             if (ctx.isCancelled()) {
                 pool.shutdownNow();
@@ -362,104 +365,88 @@ public class FullAnalysisTask {
                     continue;
                 }
 
-                AnalysisResultStore.PersonAnalysis pa = new AnalysisResultStore.PersonAnalysis();
                 FundFlowService.FundFlowResult ffResult = taskResult.fundFlowResult;
                 RelationshipService.RelationshipResult relResult = taskResult.relationshipResult;
                 AnomalyDetectionService.AnomalyResult anomalyResult = taskResult.anomalyResult;
 
-                pa.setFundFlowResult(ffResult.getExportData());
-                pa.setFundPaths(ffResult.getFundPaths());
-                pa.setRelationshipResult(relResult.getExportData());
-                pa.setRelationships(relResult.getRelationships());
                 // 交易类型统计：大类汇总 + 对手方性质在分析层算好，界面只读（家庭往来并入资金往来大类）；
                 // 同时逐笔归年/归月，收支缺口新口径（消费类 / 理财类）直接取这份结果。
                 // 传入本人互转结果，把「对划 / 同名本人划转」与「空对手方」区分开：前者明示剔除，后者落对手方缺失
                 List<TransactionRecord> personAll = personAllRecords.get(person);
-                // 留存本主体流水：手工分类调整后就地刷新直接复用，不再扫全量流水
-                pa.setSubjectRecords(personAll);
                 InternalTransferAnalyzer.Result ownTransfers =
                         InternalTransferAnalyzer.analyze(person, personAll);
-                pa.setCategorySummary(com.bankflow.analysis.TransactionCategoryAnalyzer.analyze(
-                        relResult.getRelationships(), collectFamilyCounterparties(person, resultStore),
-                        personAll, person, ownTransfers, manualCategorySubs));
+                com.bankflow.analysis.TransactionCategoryAnalyzer.Summary personCategory =
+                        com.bankflow.analysis.TransactionCategoryAnalyzer.analyze(
+                                relResult.getRelationships(), collectFamilyCounterparties(person, resultStore),
+                                personAll, person, ownTransfers, manualCategorySubs);
 
                 List<List<String>> personAnomalyExport = anomalyResult.getExportData();
                 List<AnomalyTransaction> personAnomalyTxns = anomalyResult.getAnomalyTransactions();
-                pa.setAnomalyResult(personAnomalyExport);
-                pa.setAnomalyTransactions(personAnomalyTxns);
-                pa.setAnomalyIndicesGlobal(taskResult.anomalyIndicesGlobal);
                 if (anomalyResult.getTotalCount() > 0) {
                     view.appendLog("  " + person + " 异常交易: " + anomalyResult.getTotalCount() + " 条\n");
                 }
 
-                // 设置到store以便StatisticsCalculator使用
-                resultStore.setAnomalyResult(personAnomalyExport);
-                // 异常检测成功标志必须落库：失败时异常类关注点走 UNKNOWN，不能当成“已采集但无异常”
-                resultStore.setAnomalyAnalysisSucceeded(anomalyResult.isSuccess());
                 if (!anomalyResult.isSuccess()) {
                     view.appendLog("  " + person + " 异常检测失败，异常类关注点按无法判断处理: " + anomalyResult.getErrorMessage() + "\n");
                     log.warning(person + " 异常检测失败: " + anomalyResult.getErrorMessage());
                 }
-                // 爆发期在此一次性计算并落库，关注点装配与规则层只读，禁止重跑
-                resultStore.setBurstPeriods(FundBurstAnalyzer.analyze(personAll));
-                // 分类结果必须先于收支缺口落库：缺口新口径直接读 store 的 categorySummary
-                resultStore.setCategorySummary(pa.getCategorySummary());
-                // 拆分等异常的分组明细必须先于关注点装配写入，否则只能拿到组数、拿不到组内笔数
-                resultStore.setAnomalyTransactions(new ArrayList<>(personAnomalyTxns));
-                resultStore.setFundPaths(ffResult.getFundPaths());
+                // 爆发期在此一次性计算，随快照下发，关注点装配与规则层只读，禁止重跑
+                List<com.bankflow.model.BurstPeriod> burstPeriods = FundBurstAnalyzer.analyze(personAll);
                 if (analysisEngine != null) {
                     analysisEngine.getResultHolder().setFundPaths(ffResult.getFundPaths());
                 }
 
-                // 统计计算 + 风险关注点（统一消费强类型交易记录）
-                // 用预过滤好的 records，替代内部再扫一遍全量
+                // 统计计算 + 风险关注点：按人口径全部显式传入，不再回写 Store 的 per-subject 字段
                 StatisticsCalculator statisticsCalculator = new StatisticsCalculator(resultStore, analysisEngine);
-                statisticsCalculator.calculateFromPreFilteredRecords(
-                        person,
-                        personTargetRecords.get(person),
-                        personAllRecords.get(person),
-                        10, 10,
-                        ownTransfers);
+                StatisticsCalculator.Output stats = statisticsCalculator.calculate(
+                        new StatisticsCalculator.Input(
+                                person,
+                                personTargetRecords.get(person),
+                                personAll,
+                                10, 10,
+                                ownTransfers,
+                                personCategory,
+                                personAnomalyTxns,
+                                anomalyResult.isSuccess(),
+                                burstPeriods,
+                                analysisRunId,
+                                null));
+                if (stats == null) {
+                    continue;
+                }
+                // analysisRunId 语义保持原样：第一人生成后复用同一个运行号
+                analysisRunId = stats.concernMetrics.analysisRunId;
 
                 // 收支缺口每人一份随人员缓存，切换主体时随 loadPersonAnalysis 还原
-                com.bankflow.analysis.IncomeGapAnalyzer.Result personGap = resultStore.getIncomeGapResult();
+                com.bankflow.analysis.IncomeGapAnalyzer.Result personGap = stats.incomeGapResult;
+                com.bankflow.analysis.IncomeGapAnalyzer.Result snapshotGap = null;
                 if (personGap != null && personGap.person != null
                         && DataFilterUtil.normalizePersonName(person)
                                 .equals(DataFilterUtil.normalizePersonName(personGap.person))) {
-                    pa.setIncomeGapResult(personGap);
+                    snapshotGap = personGap;
                 }
 
-                // 保存统计结果
-                pa.setTotalIncome(resultStore.getTotalIncome());
-                pa.setTotalExpense(resultStore.getTotalExpense());
-                pa.setTotalTransactionAmount(resultStore.getTotalTransactionAmount());
-                pa.setTotalTransactionCount(resultStore.getTotalTransactionCount());
-                pa.setAnomalyTypeCountMap(new LinkedHashMap<>(resultStore.getAnomalyTypeCountMap()));
-                pa.setHighRiskTransactionCount(resultStore.getHighRiskTransactionCount());
-                pa.setLargeAmountTotal(resultStore.getLargeAmountTotal());
-                pa.setCashAnomalyTotal(resultStore.getCashAnomalyTotal());
-                pa.setWithdrawAnomalyTotal(resultStore.getWithdrawAnomalyTotal());
-                pa.setConcernMetrics(resultStore.getConcernMetrics());
-                pa.setConcernResult(resultStore.getConcernResult());
-                pa.setAnalysisRunId(resultStore.getAnalysisRunId());
-                pa.setRulesetVersion(resultStore.getRulesetVersion());
-                pa.setMetricSchemaVersion(resultStore.getMetricSchemaVersion());
-                pa.setOriginalTotalTransactionCount(resultStore.getOriginalTotalTransactionCount());
-                pa.setRelatedAccountCount(resultStore.getRelatedAccountCount());
-                pa.setConcentrationRate(resultStore.getConcentrationRate());
-                pa.setTop1CounterpartyRate(resultStore.getTop1CounterpartyRate());
-                pa.setCircularPathCount(resultStore.getCircularPathCount());
-                pa.setIncomeStatsMap(new LinkedHashMap<>(resultStore.getIncomeStatsMap()));
-                pa.setExpenseStatsMap(new LinkedHashMap<>(resultStore.getExpenseStatsMap()));
-                pa.setExpenseMap(new LinkedHashMap<>(resultStore.getExpenseMap()));
-                pa.setAccountProfileDataList(resultStore.getAccountProfileDataList());
-                pa.setFundPaths(ffResult.getFundPaths() != null ? new ArrayList<>(ffResult.getFundPaths()) : new ArrayList<>());
-                pa.setRelationships(relResult.getRelationships() != null ? new ArrayList<>(relResult.getRelationships()) : new ArrayList<>());
-                pa.setAnomalyTransactions(new ArrayList<>(personAnomalyTxns));
-                pa.setAnomalyAnalysisSucceeded(resultStore.isAnomalyAnalysisSucceeded());
-                pa.setBurstPeriods(resultStore.getBurstPeriods());
-
-                personMap.put(person, pa);
+                // 统计产出直接构建只读快照（S4 起为唯一读源）
+                snapshotMap.put(person, new com.bankflow.analysis.result.PersonSnapshotBuilder()
+                        .fundFlow(ffResult.getExportData(), ffResult.getFundPaths())
+                        .relationship(relResult.getExportData(), relResult.getRelationships(), personCategory)
+                        .subjectRecords(personAll)
+                        .totals(stats.totals)
+                        .anomalyStats(stats.anomalyStats)
+                        .incomeExpenseBundle(stats.incomeExpense)
+                        .anomaly(personAnomalyExport, personAnomalyTxns, taskResult.anomalyIndicesGlobal,
+                                stats.anomalyStats.typeCountMap, anomalyResult.isSuccess(), burstPeriods)
+                        .concern(stats.concernMetrics, stats.concernResult,
+                                stats.concernMetrics.analysisRunId,
+                                stats.concernMetrics.rulesetVersion,
+                                stats.concernMetrics.metricSchemaVersion)
+                        .metrics(0,
+                                stats.incomeExpense.concentration.top3Rate * 100,
+                                stats.incomeExpense.concentration.top1Rate * 100,
+                                stats.anomalyStats.circularPathCount)
+                        .accountProfile(resultStore.getAccountProfileDataList())
+                        .incomeGap(snapshotGap)
+                        .build());
             } catch (Exception e) {
                 view.appendLog("  " + person + " 结果收集失败: " + e.getMessage() + "\n");
                 log.warning(person + " 结果收集失败: " + e.getMessage());
@@ -480,8 +467,17 @@ public class FullAnalysisTask {
         } catch (InterruptedException ignored) {}
         pool = null; // 放弃引用，让已 shutdown 的线程池可以被 GC
 
-        resultStore.setPersonAnalysisMap(personMap);
-        view.appendLog("所有人员分析完成，共 " + personMap.size() + " 人\n");
+        resultStore.setPersonSnapshots(snapshotMap);
+        // 分析结束后 Store 的“当前主体”停在最后完成的那个主体：与分析期口径一致，
+        // 也避免界面在用户点击前读到空口径
+        if (!snapshotMap.isEmpty()) {
+            String lastPerson = null;
+            for (String key : snapshotMap.keySet()) lastPerson = key;
+            if (lastPerson != null) {
+                resultStore.loadPersonAnalysis(lastPerson);
+            }
+        }
+        view.appendLog("所有人员分析完成，共 " + snapshotMap.size() + " 人\n");
     }
 
     /**

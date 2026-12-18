@@ -1,14 +1,21 @@
-package com.bankflow.model;
+package com.bankflow.analysis.result;
 
 import com.bankflow.analysis.AnomalyDetector.AnomalyTransaction;
 import com.bankflow.analysis.CollisionAnalyzer.CollisionResult;
 import com.bankflow.analysis.FundFlowAnalyzer.FundPath;
 import com.bankflow.analysis.RelationshipAnalyzer.Relationship;
 import com.bankflow.model.BankAccountInfo;
+import com.bankflow.model.CompanyAffiliation;
+import com.bankflow.model.CompanyRegistration;
 import com.bankflow.model.CounterpartyRelation;
+import com.bankflow.model.DataSourceKey;
+import com.bankflow.model.DataSourceStatus;
+import com.bankflow.model.IncomeExpenseResult;
 import com.bankflow.model.PersonInfo;
 import com.bankflow.model.PropertyRecord;
 import com.bankflow.model.RelationshipInfo;
+import com.bankflow.model.TaxIncomeRecord;
+import com.bankflow.model.TransactionRecord;
 import com.bankflow.analysis.AddressAnalyzer.AddressCollisionResult;
 import com.bankflow.analysis.AddressAnalyzer.AddressInconsistency;
 import com.bankflow.model.VehicleRecord;
@@ -47,42 +54,29 @@ public class AnalysisResultStore {
     
     private String targetPerson;
     private String analysisTime;
-    
-    private BigDecimal totalIncome = BigDecimal.ZERO;
-    private BigDecimal totalExpense = BigDecimal.ZERO;
-    private BigDecimal totalTransactionAmount = BigDecimal.ZERO;
-    private int totalTransactionCount = 0;
-    
+
+    /**
+     * 当前主体只读快照：单人视图口径（收支、异常、关注点、资金流向等）全部从这里读，
+     * Store 不再保存 per-subject 可变字段，切换主体只换这一份引用。
+     */
+    private com.bankflow.analysis.result.PersonAnalysis currentSnapshot;
+
+    /** 原始口径总交易额（两处语义保持原样：不随人还原） */
     private BigDecimal originalTotalTransactionAmount = BigDecimal.ZERO;
-    private int originalTotalTransactionCount = 0;
-    
-    private Map<String, BigDecimal> expenseMap = new LinkedHashMap<>();
-    private Map<String, IncomeExpenseResult.CounterpartyStats> incomeStatsMap = new LinkedHashMap<>();
-    private Map<String, IncomeExpenseResult.CounterpartyStats> expenseStatsMap = new LinkedHashMap<>();
+
+    /** 对手方金额汇总（案件级只读数据） */
     private Map<String, BigDecimal> counterpartyAmountMap = new LinkedHashMap<>();
-    
-    private List<List<String>> fundFlowResult;
-    private List<List<String>> relationshipResult;
-    private List<List<String>> anomalyResult;
+
+    /** 单人分析产出的表格类结果：未纳入按人快照，随最近一次分析写入，切人后不还原 */
     private List<List<String>> incomeSourceSheet;
     private List<List<String>> expenseSheet;
     private List<List<String>> accountProfileSheet; // 账户画像分析Sheet（保留兼容）
     private Map<String, List<List<String>>> accountProfileMap = new LinkedHashMap<>(); // 按账户分组的画像数据（保留兼容）
     private List<List<String>> accountProfileCombinedSheet; // 整合的账户画像Sheet（新）
-    private List<Map<String, Object>> accountProfileDataList; // 当前人员的账户画像数据列表
     private List<List<String>> timeDimensionSheet; // 时间维度分析Sheet
     private List<List<String>> incomeExpenseCombinedSheet; // 合并的收支分析Sheet
-    
-    private List<FundPath> fundPaths = new ArrayList<>();
-    private List<Relationship> relationships = new ArrayList<>();
-    /** 当前人员的交易类型大类汇总（分析层算好，界面只读） */
-    private com.bankflow.analysis.TransactionCategoryAnalyzer.Summary categorySummary;
-    private List<AnomalyTransaction> anomalyTransactions = new ArrayList<>();
-    private boolean anomalyAnalysisComplete;
-    /** 异常检测是否成功（失败时异常类关注点必须按 UNKNOWN 处理，不能当作空结果） */
-    private boolean anomalyAnalysisSucceeded;
-    /** 爆发期（分析阶段一次性计算并落库，关注点装配与规则层只读） */
-    private List<com.bankflow.model.BurstPeriod> burstPeriods;
+
+    /** 主体集中度对象（界面只读，随最近一次分析写入） */
     private com.bankflow.analysis.AccountProfileService.SubjectConcentration subjectConcentration;
     private List<RelationshipInfo> multiSourceRelationships = new ArrayList<>();  // 多源数据关系（同车违章等）
     private List<PersonInfo> allPersons = new ArrayList<>();  // 全量目标人员（多源数据汇总）
@@ -92,13 +86,11 @@ public class AnalysisResultStore {
     private List<VehicleRecord> vehicleRecords = new ArrayList<>();    // 车辆记录
     private List<TaxIncomeRecord> taxIncomeRecords = new ArrayList<>(); // 个税收入记录
     private Map<String, CompanyRegistration> companyRegistrationMap = new LinkedHashMap<>(); // 企业登记信息
-    private List<TransactionRecord> subjectTransactions = new ArrayList<>(); // 当前主体的本方流水
     private Map<String, List<CompanyAffiliation>> affiliationByPerson = new LinkedHashMap<>(); // 按人分组的任职/关联企业
     private Map<String, List<CompanyAffiliation>> affiliationByCompany = new LinkedHashMap<>(); // 按企业分组的任职关系
     private List<CompanyAffiliation> parsedAffiliations = new ArrayList<>(); // 解析出的任职关系
     private Map<String, List<CompanyAffiliation>> shareholderByCompany = new LinkedHashMap<>(); // 按企业分组的股东关系
     private List<CompanyAffiliation> parsedCompanyShareholders = new ArrayList<>(); // 解析出的企业股东关系
-    private boolean currentSubjectOrganization; // 当前主体是否为企业/组织
     private Map<String, List<TransactionRecord>> subjectTransactionIndex; // nameClean → 本方流水（懒构建索引）
     private List<TransactionRecord> subjectIndexSource; // 索引对应的数据源，用于判断是否需要重建
     private List<AddressCollisionResult> addressCollisions = new ArrayList<>();  // 地址碰撞结果
@@ -107,43 +99,10 @@ public class AnalysisResultStore {
     private List<com.bankflow.analysis.PlateCollisionAnalyzer.PlateEntry> plateEntries = new ArrayList<>();  // 车牌关联明细
     private Map<String, List<BankAccountInfo>> bankAccountInfoMap = new LinkedHashMap<>();  // 银行账户信息（按姓名分组）
     private Map<DataSourceKey, DataSourceStatus> dataSourceStatusMap = new LinkedHashMap<>();  // 各多源数据源采集状态（已采集/未采集/解析失败）
-    
-    private Map<String, Integer> anomalyTypeCountMap = new LinkedHashMap<>();
-    
-    private ConcernMetrics concernMetrics;
-    private ConcernResult concernResult;
-    private String analysisRunId;
-    private String rulesetVersion;
-    private String metricSchemaVersion;
-    /** 收支缺口分析结果（关注规则只读，由分析流程统一计算一次后落入此处） */
-    private com.bankflow.analysis.IncomeGapAnalyzer.Result incomeGapResult;
-    /** 保险支出（全期毛额，随收支缺口结果一并落库，界面只读） */
-    private BigDecimal insuranceExpense = BigDecimal.ZERO;
-    /** 保险流入（全期毛额：理赔/退保到账，随收支缺口结果一并落库） */
-    private BigDecimal insuranceInflow = BigDecimal.ZERO;
-    /** 保险净投入 = 保险支出 − 保险流入（分析层算好，界面不再现做减法） */
-    private BigDecimal insuranceNet = BigDecimal.ZERO;
-    
+
     private int highRiskPathCount = 0;
     private int criticalRiskPathCount = 0;
     private int totalPathCount = 0;
-    private int circularPathCount = 0;
-    
-    private int highRiskTransactionCount = 0;
-    private int largeAmountCount = 0;
-    private int cashAnomalyCount = 0;
-    private int splittingCount = 0;
-    private int unusualTimeCount = 0;
-    private int frequentCount = 0;
-    
-    private BigDecimal largeAmountTotal = BigDecimal.ZERO;
-    private BigDecimal cashAnomalyTotal = BigDecimal.ZERO;
-    private BigDecimal withdrawAnomalyTotal = BigDecimal.ZERO;
-    
-    private int relatedAccountCount = 0;
-    private double concentrationRate = 0.0;
-    /** 单一对手方最高占比（百分数 0-100），与 concentrationRate 同一主体口径 */
-    private double top1CounterpartyRate = 0.0;
     
     // ======== 按人缓存的分析结果（用于点击切换） ========
     public static class PersonAnalysis {
@@ -299,6 +258,11 @@ public class AnalysisResultStore {
     }
     
     private Map<String, PersonAnalysis> personAnalysisMap = new LinkedHashMap<>();
+    /**
+     * 按人只读快照（S2 起与 personAnalysisMap 双写）。
+     * 类名为 analysis.result 包下的不可变 PersonAnalysis，与上面的嵌套可变类同名，此处必须写全限定名。
+     */
+    private Map<String, com.bankflow.analysis.result.PersonAnalysis> personSnapshots = new LinkedHashMap<>();
     
     public synchronized void clear() {
         originalData = null;
@@ -309,77 +273,35 @@ public class AnalysisResultStore {
         selectedNames = null;
         targetPerson = null;
         analysisTime = null;
-        totalIncome = BigDecimal.ZERO;
-        totalExpense = BigDecimal.ZERO;
-        incomeGapResult = null;
-        insuranceExpense = BigDecimal.ZERO;
-        insuranceInflow = BigDecimal.ZERO;
-        insuranceNet = BigDecimal.ZERO;
-        totalTransactionAmount = BigDecimal.ZERO;
-        totalTransactionCount = 0;
+        currentSnapshot = null;
+        currentSubjectOrganizationOverride = null;
         originalTotalTransactionAmount = BigDecimal.ZERO;
-        originalTotalTransactionCount = 0;
-        expenseMap.clear();
-        incomeStatsMap.clear();
-        expenseStatsMap.clear();
         counterpartyAmountMap.clear();
-        fundFlowResult = null;
-        relationshipResult = null;
-        anomalyResult = null;
-        categorySummary = null;
         dataSourceStatusMap.clear();
         incomeSourceSheet = null;
         expenseSheet = null;
         accountProfileSheet = null;
         accountProfileMap.clear();
         accountProfileCombinedSheet = null;
-        accountProfileDataList = null;
         timeDimensionSheet = null;
         incomeExpenseCombinedSheet = null;
-        fundPaths.clear();
-        relationships.clear();
-        anomalyTransactions.clear();
-        anomalyAnalysisComplete = false;
-        anomalyAnalysisSucceeded = false;
-        burstPeriods = null;
         subjectConcentration = null;
         multiSourceRelationships.clear();
         allPersons.clear();
         counterpartyRelations.clear();
         collisionResult = null;
-        anomalyTypeCountMap.clear();
-        concernMetrics = null;
-        concernResult = null;
-        analysisRunId = null;
-        rulesetVersion = null;
-        metricSchemaVersion = null;
         highRiskPathCount = 0;
         criticalRiskPathCount = 0;
         totalPathCount = 0;
-        circularPathCount = 0;
-        highRiskTransactionCount = 0;
-        largeAmountCount = 0;
-        cashAnomalyCount = 0;
-        splittingCount = 0;
-        unusualTimeCount = 0;
-        frequentCount = 0;
-        largeAmountTotal = BigDecimal.ZERO;
-        cashAnomalyTotal = BigDecimal.ZERO;
-        withdrawAnomalyTotal = BigDecimal.ZERO;
-        relatedAccountCount = 0;
-        concentrationRate = 0.0;
-        top1CounterpartyRate = 0.0;
         propertyRecords.clear();
         vehicleRecords.clear();
         taxIncomeRecords.clear();
         companyRegistrationMap.clear();
-        subjectTransactions.clear();
         affiliationByPerson.clear();
         affiliationByCompany.clear();
         parsedAffiliations.clear();
         shareholderByCompany.clear();
         parsedCompanyShareholders.clear();
-        currentSubjectOrganization = false;
         subjectTransactionIndex = null;
         subjectIndexSource = null;
         addressCollisions.clear();
@@ -388,6 +310,7 @@ public class AnalysisResultStore {
         plateEntries.clear();
         bankAccountInfoMap.clear();
         personAnalysisMap.clear();
+        personSnapshots.clear();
     }
     
     public synchronized List<List<String>> getOriginalData() {
@@ -455,9 +378,9 @@ public class AnalysisResultStore {
         this.targetPerson = targetPerson;
     }
 
-    /** 当前主体的本方流水：供风险评估生成结论、按主体统计房产套数 */
-    public synchronized void setSubjectTransactions(List<TransactionRecord> subjectTransactions) {
-        this.subjectTransactions = subjectTransactions != null ? subjectTransactions : new ArrayList<>();
+    /** 当前主体快照（可能为 null：尚未加载任何主体） */
+    private com.bankflow.analysis.result.PersonAnalysis snap() {
+        return currentSnapshot;
     }
     
     public synchronized String getAnalysisTime() {
@@ -469,35 +392,23 @@ public class AnalysisResultStore {
     }
     
     public synchronized BigDecimal getTotalIncome() {
-        return totalIncome;
-    }
-    
-    public synchronized void setTotalIncome(BigDecimal totalIncome) {
-        this.totalIncome = totalIncome;
+        com.bankflow.analysis.result.PersonAnalysis s = snap();
+        return s == null || s.getTotalIncome() == null ? BigDecimal.ZERO : s.getTotalIncome();
     }
     
     public synchronized BigDecimal getTotalExpense() {
-        return totalExpense;
-    }
-    
-    public synchronized void setTotalExpense(BigDecimal totalExpense) {
-        this.totalExpense = totalExpense;
+        com.bankflow.analysis.result.PersonAnalysis s = snap();
+        return s == null || s.getTotalExpense() == null ? BigDecimal.ZERO : s.getTotalExpense();
     }
     
     public synchronized BigDecimal getTotalTransactionAmount() {
-        return totalTransactionAmount;
-    }
-    
-    public synchronized void setTotalTransactionAmount(BigDecimal totalTransactionAmount) {
-        this.totalTransactionAmount = totalTransactionAmount;
+        com.bankflow.analysis.result.PersonAnalysis s = snap();
+        return s == null || s.getTotalTransactionAmount() == null ? BigDecimal.ZERO : s.getTotalTransactionAmount();
     }
     
     public synchronized int getTotalTransactionCount() {
-        return totalTransactionCount;
-    }
-    
-    public synchronized void setTotalTransactionCount(int totalTransactionCount) {
-        this.totalTransactionCount = totalTransactionCount;
+        com.bankflow.analysis.result.PersonAnalysis s = snap();
+        return s == null ? 0 : s.getTotalTransactionCount();
     }
     
     public synchronized BigDecimal getOriginalTotalTransactionAmount() {
@@ -509,35 +420,26 @@ public class AnalysisResultStore {
     }
     
     public synchronized int getOriginalTotalTransactionCount() {
-        return originalTotalTransactionCount;
-    }
-    
-    public synchronized void setOriginalTotalTransactionCount(int originalTotalTransactionCount) {
-        this.originalTotalTransactionCount = originalTotalTransactionCount;
+        com.bankflow.analysis.result.PersonAnalysis s = snap();
+        return s == null ? 0 : s.getOriginalTotalTransactionCount();
     }
     
     public synchronized Map<String, BigDecimal> getExpenseMap() {
-        return expenseMap;
-    }
-    
-    public synchronized void setExpenseMap(Map<String, BigDecimal> expenseMap) {
-        this.expenseMap = expenseMap;
+        com.bankflow.analysis.result.PersonAnalysis s = snap();
+        return s == null || s.getExpenseMap() == null
+                ? new LinkedHashMap<>() : new LinkedHashMap<>(s.getExpenseMap());
     }
     
     public synchronized Map<String, IncomeExpenseResult.CounterpartyStats> getIncomeStatsMap() {
-        return incomeStatsMap;
-    }
-    
-    public synchronized void setIncomeStatsMap(Map<String, IncomeExpenseResult.CounterpartyStats> incomeStatsMap) {
-        this.incomeStatsMap = incomeStatsMap;
+        com.bankflow.analysis.result.PersonAnalysis s = snap();
+        return s == null || s.getIncomeStatsMap() == null
+                ? new LinkedHashMap<>() : new LinkedHashMap<>(s.getIncomeStatsMap());
     }
     
     public synchronized Map<String, IncomeExpenseResult.CounterpartyStats> getExpenseStatsMap() {
-        return expenseStatsMap;
-    }
-    
-    public synchronized void setExpenseStatsMap(Map<String, IncomeExpenseResult.CounterpartyStats> expenseStatsMap) {
-        this.expenseStatsMap = expenseStatsMap;
+        com.bankflow.analysis.result.PersonAnalysis s = snap();
+        return s == null || s.getExpenseStatsMap() == null
+                ? new LinkedHashMap<>() : new LinkedHashMap<>(s.getExpenseStatsMap());
     }
     
     public synchronized Map<String, BigDecimal> getCounterpartyAmountMap() {
@@ -549,27 +451,18 @@ public class AnalysisResultStore {
     }
     
     public synchronized List<List<String>> getFundFlowResult() {
-        return fundFlowResult;
-    }
-    
-    public synchronized void setFundFlowResult(List<List<String>> fundFlowResult) {
-        this.fundFlowResult = fundFlowResult;
+        com.bankflow.analysis.result.PersonAnalysis s = snap();
+        return s == null ? null : s.getFundFlowResult();
     }
     
     public synchronized List<List<String>> getRelationshipResult() {
-        return relationshipResult;
-    }
-    
-    public synchronized void setRelationshipResult(List<List<String>> relationshipResult) {
-        this.relationshipResult = relationshipResult;
+        com.bankflow.analysis.result.PersonAnalysis s = snap();
+        return s == null ? null : s.getRelationshipResult();
     }
     
     public synchronized List<List<String>> getAnomalyResult() {
-        return anomalyResult;
-    }
-    
-    public synchronized void setAnomalyResult(List<List<String>> anomalyResult) {
-        this.anomalyResult = anomalyResult;
+        com.bankflow.analysis.result.PersonAnalysis s = snap();
+        return s == null ? null : s.getAnomalyResult();
     }
     
     public synchronized List<List<String>> getIncomeSourceSheet() {
@@ -610,16 +503,24 @@ public class AnalysisResultStore {
     
     public synchronized void setAccountProfileCombinedSheet(List<List<String>> accountProfileCombinedSheet) {
         this.accountProfileCombinedSheet = accountProfileCombinedSheet;
-        this.accountProfileDataList = null; // 清除缓存，下次getAccountProfileDataList()会重新计算
+        this.accountProfileDataCache = null; // 清除缓存，下次 getAccountProfileDataList() 重新计算
     }
     
+    /** 账户画像数据解析缓存：仅服务当前账户画像表，换表即失效 */
+    private List<Map<String, Object>> accountProfileDataCache;
+
     public synchronized List<Map<String, Object>> getAccountProfileDataList() {
-        if (accountProfileDataList != null) {
-            return accountProfileDataList;
+        com.bankflow.analysis.result.PersonAnalysis s = snap();
+        if (s != null) {
+            return s.getAccountProfileDataList() == null
+                    ? new ArrayList<>() : new ArrayList<>(s.getAccountProfileDataList());
         }
-        accountProfileDataList = new ArrayList<>();
+        if (accountProfileDataCache != null) {
+            return accountProfileDataCache;
+        }
+        accountProfileDataCache = new ArrayList<>();
         if (accountProfileCombinedSheet == null || accountProfileCombinedSheet.size() <= 5) {
-            return accountProfileDataList;
+            return accountProfileDataCache;
         }
         
         List<String> headers = null;
@@ -635,7 +536,7 @@ public class AnalysisResultStore {
         }
         
         if (headers == null) {
-            return accountProfileDataList;
+            return accountProfileDataCache;
         }
         
         for (int i = headerIndex + 1; i < accountProfileCombinedSheet.size(); i++) {
@@ -670,14 +571,10 @@ public class AnalysisResultStore {
                         map.put(headers.get(j), value);
                     }
                 }
-                accountProfileDataList.add(map);
+                accountProfileDataCache.add(map);
             }
         }
-        return accountProfileDataList;
-    }
-    
-    public synchronized void setAccountProfileDataList(List<Map<String, Object>> accountProfileDataList) {
-        this.accountProfileDataList = accountProfileDataList;
+        return accountProfileDataCache;
     }
     
     public synchronized List<List<String>> getTimeDimensionSheet() {
@@ -697,29 +594,21 @@ public class AnalysisResultStore {
     }
     
     public synchronized List<FundPath> getFundPaths() {
-        return fundPaths;
-    }
-    
-    public synchronized void setFundPaths(List<FundPath> fundPaths) {
-        this.fundPaths = fundPaths;
+        com.bankflow.analysis.result.PersonAnalysis s = snap();
+        return s == null || s.getFundPaths() == null ? new ArrayList<>() : new ArrayList<>(s.getFundPaths());
     }
     
     public synchronized List<Relationship> getRelationships() {
-        return relationships;
-    }
-    
-    public synchronized void setRelationships(List<Relationship> relationships) {
-        this.relationships = relationships;
+        com.bankflow.analysis.result.PersonAnalysis s = snap();
+        return s == null || s.getRelationships() == null
+                ? new ArrayList<>() : new ArrayList<>(s.getRelationships());
     }
 
     public synchronized com.bankflow.analysis.TransactionCategoryAnalyzer.Summary getCategorySummary() {
-        return categorySummary;
+        com.bankflow.analysis.result.PersonAnalysis s = snap();
+        return s == null ? null : s.getCategorySummary();
     }
 
-    public synchronized void setCategorySummary(com.bankflow.analysis.TransactionCategoryAnalyzer.Summary categorySummary) {
-        this.categorySummary = categorySummary;
-    }
-    
     public synchronized List<RelationshipInfo> getMultiSourceRelationships() {
         return multiSourceRelationships;
     }
@@ -863,17 +752,22 @@ public class AnalysisResultStore {
         this.companyRegistrationMap = companyRegistrationMap != null ? companyRegistrationMap : new LinkedHashMap<>();
     }
     
-    /** 当前主体的本方流水（由 loadPersonAnalysis 按主体过滤得到） */
+    /** 当前主体是否为企业/组织：UI 右键纠正优先，未纠正时按姓名启发式判定 */
+    private Boolean currentSubjectOrganizationOverride;
+
+    /** 当前主体的本方流水：按主体姓名走 nameClean 索引过滤（与切换主体时口径一致） */
     public synchronized List<TransactionRecord> getSubjectTransactions() {
-        return subjectTransactions;
+        return filterTransactionsBySubject(targetPerson);
     }
     
     public synchronized boolean isCurrentSubjectOrganization() {
-        return currentSubjectOrganization;
+        return currentSubjectOrganizationOverride != null
+                ? currentSubjectOrganizationOverride
+                : EntityClassifier.isOrganization(targetPerson);
     }
-    
+
     public synchronized void setCurrentSubjectOrganization(boolean currentSubjectOrganization) {
-        this.currentSubjectOrganization = currentSubjectOrganization;
+        this.currentSubjectOrganizationOverride = currentSubjectOrganization;
     }
     
     public synchronized Map<String, List<CompanyAffiliation>> getAffiliationByPerson() {
@@ -972,59 +866,43 @@ public class AnalysisResultStore {
     }
     
     public synchronized List<AnomalyTransaction> getAnomalyTransactions() {
-        return anomalyTransactions;
-    }
-    
-    public synchronized void setAnomalyTransactions(List<AnomalyTransaction> anomalyTransactions) {
-        this.anomalyTransactions = anomalyTransactions;
+        com.bankflow.analysis.result.PersonAnalysis s = snap();
+        return s == null || s.getAnomalyTransactions() == null
+                ? new ArrayList<>() : new ArrayList<>(s.getAnomalyTransactions());
     }
     
     public synchronized Map<String, Integer> getAnomalyTypeCountMap() {
-        return anomalyTypeCountMap;
-    }
-    
-    public synchronized void setAnomalyTypeCountMap(Map<String, Integer> anomalyTypeCountMap) {
-        this.anomalyTypeCountMap = anomalyTypeCountMap;
+        com.bankflow.analysis.result.PersonAnalysis s = snap();
+        return s == null || s.getAnomalyTypeCountMap() == null
+                ? new LinkedHashMap<>() : new LinkedHashMap<>(s.getAnomalyTypeCountMap());
     }
     
     public synchronized com.bankflow.analysis.IncomeGapAnalyzer.Result getIncomeGapResult() {
-        return incomeGapResult;
+        com.bankflow.analysis.result.PersonAnalysis s = snap();
+        return s == null ? null : s.getIncomeGapResult();
     }
 
-    public synchronized void setIncomeGapResult(com.bankflow.analysis.IncomeGapAnalyzer.Result incomeGapResult) {
-        this.incomeGapResult = incomeGapResult;
-        syncInsuranceTotals();
-    }
-
-    /**
-     * 保险三个数随收支缺口结果同步：支出/流入取分析层全期合计，净投入在此一次相减。
-     * 分析落库与人员切换都走这一处，保证界面拿到的永远是同一套数。
-     */
-    private void syncInsuranceTotals() {
-        if (incomeGapResult == null) {
-            insuranceExpense = BigDecimal.ZERO;
-            insuranceInflow = BigDecimal.ZERO;
-            insuranceNet = BigDecimal.ZERO;
-            return;
-        }
-        insuranceExpense = incomeGapResult.totalInsuranceBuy();
-        insuranceInflow = incomeGapResult.totalInsuranceRedeem();
-        insuranceNet = insuranceExpense.subtract(insuranceInflow);
+    /** 收支缺口（当前主体） */
+    private com.bankflow.analysis.IncomeGapAnalyzer.Result currentGap() {
+        com.bankflow.analysis.result.PersonAnalysis s = snap();
+        return s == null ? null : s.getIncomeGapResult();
     }
 
     /** 保险支出（全期毛额） */
     public synchronized BigDecimal getInsuranceExpense() {
-        return insuranceExpense;
+        com.bankflow.analysis.IncomeGapAnalyzer.Result gap = currentGap();
+        return gap == null ? BigDecimal.ZERO : gap.totalInsuranceBuy();
     }
 
     /** 保险流入（全期毛额：理赔/退保到账） */
     public synchronized BigDecimal getInsuranceInflow() {
-        return insuranceInflow;
+        com.bankflow.analysis.IncomeGapAnalyzer.Result gap = currentGap();
+        return gap == null ? BigDecimal.ZERO : gap.totalInsuranceRedeem();
     }
 
     /** 保险净投入 = 保险支出 − 保险流入 */
     public synchronized BigDecimal getInsuranceNet() {
-        return insuranceNet;
+        return getInsuranceExpense().subtract(getInsuranceInflow());
     }
     
     public synchronized int getHighRiskPathCount() {
@@ -1052,116 +930,76 @@ public class AnalysisResultStore {
     }
     
     public synchronized int getCircularPathCount() {
-        return circularPathCount;
-    }
-    
-    public synchronized void setCircularPathCount(int circularPathCount) {
-        this.circularPathCount = circularPathCount;
+        com.bankflow.analysis.result.PersonAnalysis s = snap();
+        return s == null ? 0 : s.getCircularPathCount();
     }
     
     public synchronized int getHighRiskTransactionCount() {
-        return highRiskTransactionCount;
-    }
-    
-    public synchronized void setHighRiskTransactionCount(int highRiskTransactionCount) {
-        this.highRiskTransactionCount = highRiskTransactionCount;
+        com.bankflow.analysis.result.PersonAnalysis s = snap();
+        return s == null ? 0 : s.getHighRiskTransactionCount();
     }
     
     public synchronized int getLargeAmountCount() {
-        return largeAmountCount;
-    }
-    
-    public synchronized void setLargeAmountCount(int largeAmountCount) {
-        this.largeAmountCount = largeAmountCount;
+        return getAnomalyTypeCountMap().getOrDefault("大额交易", 0);
     }
     
     public synchronized int getCashAnomalyCount() {
-        return cashAnomalyCount;
-    }
-    
-    public synchronized void setCashAnomalyCount(int cashAnomalyCount) {
-        this.cashAnomalyCount = cashAnomalyCount;
+        return getAnomalyTypeCountMap().getOrDefault("现金交易", 0);
     }
     
     public synchronized int getSplittingCount() {
-        return splittingCount;
-    }
-    
-    public synchronized void setSplittingCount(int splittingCount) {
-        this.splittingCount = splittingCount;
+        return getAnomalyTypeCountMap().getOrDefault("拆分交易", 0);
     }
     
     public synchronized int getUnusualTimeCount() {
-        return unusualTimeCount;
-    }
-    
-    public synchronized void setUnusualTimeCount(int unusualTimeCount) {
-        this.unusualTimeCount = unusualTimeCount;
+        return getAnomalyTypeCountMap().getOrDefault("非常规时间交易", 0);
     }
     
     public synchronized int getFrequentCount() {
-        return frequentCount;
-    }
-    
-    public synchronized void setFrequentCount(int frequentCount) {
-        this.frequentCount = frequentCount;
+        return getAnomalyTypeCountMap().getOrDefault("高频交易", 0);
     }
     
     public synchronized BigDecimal getLargeAmountTotal() {
-        return largeAmountTotal;
-    }
-    
-    public synchronized void setLargeAmountTotal(BigDecimal largeAmountTotal) {
-        this.largeAmountTotal = largeAmountTotal;
+        com.bankflow.analysis.result.PersonAnalysis s = snap();
+        return s == null || s.getLargeAmountTotal() == null ? BigDecimal.ZERO : s.getLargeAmountTotal();
     }
     
     public synchronized BigDecimal getCashAnomalyTotal() {
-        return cashAnomalyTotal;
-    }
-    
-    public synchronized void setCashAnomalyTotal(BigDecimal cashAnomalyTotal) {
-        this.cashAnomalyTotal = cashAnomalyTotal;
+        com.bankflow.analysis.result.PersonAnalysis s = snap();
+        return s == null || s.getCashAnomalyTotal() == null ? BigDecimal.ZERO : s.getCashAnomalyTotal();
     }
     
     public synchronized BigDecimal getWithdrawAnomalyTotal() {
-        return withdrawAnomalyTotal;
-    }
-    
-    public synchronized void setWithdrawAnomalyTotal(BigDecimal withdrawAnomalyTotal) {
-        this.withdrawAnomalyTotal = withdrawAnomalyTotal;
+        com.bankflow.analysis.result.PersonAnalysis s = snap();
+        return s == null || s.getWithdrawAnomalyTotal() == null ? BigDecimal.ZERO : s.getWithdrawAnomalyTotal();
     }
     
     public synchronized int getRelatedAccountCount() {
-        return relatedAccountCount;
-    }
-    
-    public synchronized void setRelatedAccountCount(int relatedAccountCount) {
-        this.relatedAccountCount = relatedAccountCount;
+        com.bankflow.analysis.result.PersonAnalysis s = snap();
+        return s == null ? 0 : s.getRelatedAccountCount();
     }
     
     public synchronized double getConcentrationRate() {
-        return concentrationRate;
-    }
-    
-    public synchronized void setConcentrationRate(double concentrationRate) {
-        this.concentrationRate = concentrationRate;
+        com.bankflow.analysis.result.PersonAnalysis s = snap();
+        return s == null ? 0.0 : s.getConcentrationRate();
     }
 
     public synchronized double getTop1CounterpartyRate() {
-        return top1CounterpartyRate;
+        com.bankflow.analysis.result.PersonAnalysis s = snap();
+        return s == null ? 0.0 : s.getTop1CounterpartyRate();
     }
 
-    public synchronized void setTop1CounterpartyRate(double top1CounterpartyRate) {
-        this.top1CounterpartyRate = top1CounterpartyRate;
+    public synchronized boolean isAnomalyAnalysisComplete() {
+        com.bankflow.analysis.result.PersonAnalysis s = snap();
+        return s != null && s.isAnomalyAnalysisSucceeded();
     }
-
-    public synchronized boolean isAnomalyAnalysisComplete() { return anomalyAnalysisComplete; }
-    public synchronized void setAnomalyAnalysisComplete(boolean complete) { this.anomalyAnalysisComplete = complete; }
-    public synchronized boolean isAnomalyAnalysisSucceeded() { return anomalyAnalysisSucceeded; }
-    public synchronized void setAnomalyAnalysisSucceeded(boolean succeeded) { this.anomalyAnalysisSucceeded = succeeded; }
-    public synchronized List<com.bankflow.model.BurstPeriod> getBurstPeriods() { return burstPeriods; }
-    public synchronized void setBurstPeriods(List<com.bankflow.model.BurstPeriod> burstPeriods) {
-        this.burstPeriods = burstPeriods == null ? null : new ArrayList<>(burstPeriods);
+    public synchronized boolean isAnomalyAnalysisSucceeded() {
+        com.bankflow.analysis.result.PersonAnalysis s = snap();
+        return s != null && s.isAnomalyAnalysisSucceeded();
+    }
+    public synchronized List<com.bankflow.model.BurstPeriod> getBurstPeriods() {
+        com.bankflow.analysis.result.PersonAnalysis s = snap();
+        return s == null || s.getBurstPeriods() == null ? null : new ArrayList<>(s.getBurstPeriods());
     }
     public synchronized com.bankflow.analysis.AccountProfileService.SubjectConcentration getSubjectConcentration() {
         return subjectConcentration;
@@ -1171,16 +1009,35 @@ public class AnalysisResultStore {
         this.subjectConcentration = concentration;
     }
 
-    public synchronized ConcernMetrics getConcernMetrics() { return concernMetrics; }
-    public synchronized void setConcernMetrics(ConcernMetrics concernMetrics) { this.concernMetrics = concernMetrics; }
-    public synchronized ConcernResult getConcernResult() { return concernResult; }
-    public synchronized void setConcernResult(ConcernResult concernResult) { this.concernResult = concernResult; }
-    public synchronized String getAnalysisRunId() { return analysisRunId; }
-    public synchronized void setAnalysisRunId(String analysisRunId) { this.analysisRunId = analysisRunId; }
-    public synchronized String getRulesetVersion() { return rulesetVersion; }
-    public synchronized void setRulesetVersion(String rulesetVersion) { this.rulesetVersion = rulesetVersion; }
-    public synchronized String getMetricSchemaVersion() { return metricSchemaVersion; }
-    public synchronized void setMetricSchemaVersion(String metricSchemaVersion) { this.metricSchemaVersion = metricSchemaVersion; }
+    public synchronized ConcernMetrics getConcernMetrics() {
+        com.bankflow.analysis.result.PersonAnalysis s = snap();
+        return s == null ? null : s.getConcernMetrics();
+    }
+
+    public synchronized ConcernResult getConcernResult() {
+        com.bankflow.analysis.result.PersonAnalysis s = snap();
+        ConcernResult result = s == null ? null : s.getConcernResult();
+        // 版本校验：规则集/指标口径与当前不一致时，旧关注点不可复用，界面展示“未评估”
+        if (result != null && !isConcernVersionCurrent(result)) {
+            return null;
+        }
+        return result;
+    }
+
+    public synchronized String getAnalysisRunId() {
+        com.bankflow.analysis.result.PersonAnalysis s = snap();
+        return s == null ? null : s.getAnalysisRunId();
+    }
+
+    public synchronized String getRulesetVersion() {
+        com.bankflow.analysis.result.PersonAnalysis s = snap();
+        return s == null ? null : s.getRulesetVersion();
+    }
+
+    public synchronized String getMetricSchemaVersion() {
+        com.bankflow.analysis.result.PersonAnalysis s = snap();
+        return s == null ? null : s.getMetricSchemaVersion();
+    }
     
     public synchronized Map<String, PersonAnalysis> getPersonAnalysisMap() {
         return personAnalysisMap;
@@ -1188,6 +1045,26 @@ public class AnalysisResultStore {
     
     public synchronized void setPersonAnalysisMap(Map<String, PersonAnalysis> personAnalysisMap) {
         this.personAnalysisMap = personAnalysisMap;
+    }
+
+    /** 按人只读快照（S4 起为唯一读源） */
+    public synchronized Map<String, com.bankflow.analysis.result.PersonAnalysis> getPersonSnapshots() {
+        return personSnapshots;
+    }
+
+    public synchronized void setPersonSnapshots(
+            Map<String, com.bankflow.analysis.result.PersonAnalysis> personSnapshots) {
+        this.personSnapshots = personSnapshots;
+    }
+
+    /** 替换某个人的快照（手工分类刷新后按人更新，当前主体同步生效） */
+    public synchronized void putPersonSnapshot(String personName,
+                                               com.bankflow.analysis.result.PersonAnalysis snapshot) {
+        if (personName == null || snapshot == null) return;
+        personSnapshots.put(personName, snapshot);
+        if (personName.equals(targetPerson)) {
+            currentSnapshot = snapshot;
+        }
     }
     
     /**
@@ -1201,65 +1078,15 @@ public class AnalysisResultStore {
     }
 
     /**
-     * 加载指定人员的分析结果到当前store
+     * 加载指定人员的分析结果到当前store：只切换快照引用，其余口径全部由快照派生
      */
     public synchronized void loadPersonAnalysis(String personName) {
-        PersonAnalysis pa = personAnalysisMap.get(personName);
+        com.bankflow.analysis.result.PersonAnalysis pa = personSnapshots.get(personName);
         if (pa == null) return;
-        
         this.targetPerson = personName;
-        this.fundFlowResult = pa.getFundFlowResult();
-        this.fundPaths = pa.getFundPaths() != null ? new ArrayList<>(pa.getFundPaths()) : new ArrayList<>();
-        this.relationshipResult = pa.getRelationshipResult();
-        this.relationships = pa.getRelationships() != null ? new ArrayList<>(pa.getRelationships()) : new ArrayList<>();
-        this.categorySummary = pa.getCategorySummary();
-        this.anomalyResult = pa.getAnomalyResult();
-        this.anomalyTransactions = pa.getAnomalyTransactions() != null ? new ArrayList<>(pa.getAnomalyTransactions()) : new ArrayList<>();
-        this.anomalyTypeCountMap = pa.getAnomalyTypeCountMap();
-        this.anomalyAnalysisSucceeded = pa.isAnomalyAnalysisSucceeded();
-        this.burstPeriods = pa.getBurstPeriods() != null ? new ArrayList<>(pa.getBurstPeriods()) : null;
-        this.highRiskTransactionCount = pa.getHighRiskTransactionCount();
-        this.largeAmountTotal = pa.getLargeAmountTotal();
-        this.cashAnomalyTotal = pa.getCashAnomalyTotal();
-        this.withdrawAnomalyTotal = pa.getWithdrawAnomalyTotal();
-        this.totalIncome = pa.getTotalIncome();
-        this.totalExpense = pa.getTotalExpense();
-        // 收支缺口随人员还原：否则切换主体后仍沿用上一人的结果，概览卡片小字会读错
-        setIncomeGapResult(pa.getIncomeGapResult());
-        this.totalTransactionAmount = pa.getTotalTransactionAmount();
-        this.totalTransactionCount = pa.getTotalTransactionCount();
-        this.originalTotalTransactionCount = pa.getOriginalTotalTransactionCount();
-        this.incomeStatsMap = pa.getIncomeStatsMap() != null ? new LinkedHashMap<>(pa.getIncomeStatsMap()) : new LinkedHashMap<>();
-        this.expenseStatsMap = pa.getExpenseStatsMap() != null ? new LinkedHashMap<>(pa.getExpenseStatsMap()) : new LinkedHashMap<>();
-        this.expenseMap = pa.getExpenseMap() != null ? new LinkedHashMap<>(pa.getExpenseMap()) : new LinkedHashMap<>();
-        this.anomalyTypeCountMap = pa.getAnomalyTypeCountMap() != null ? new LinkedHashMap<>(pa.getAnomalyTypeCountMap()) : new LinkedHashMap<>();
-        this.concernMetrics = pa.getConcernMetrics();
-        this.concernResult = pa.getConcernResult();
-        // 版本校验：规则集/指标口径与当前不一致时，旧关注点不可复用，清空后界面展示“未评估”
-        if (this.concernResult != null && !isConcernVersionCurrent(this.concernResult)) {
-            this.concernResult = null;
-        }
-        this.analysisRunId = pa.getAnalysisRunId();
-        this.rulesetVersion = pa.getRulesetVersion();
-        this.metricSchemaVersion = pa.getMetricSchemaVersion();
-        // 只反映异常检测真实成功，失败时保持 false，异常类关注点按 UNKNOWN 处理
-        this.anomalyAnalysisComplete = pa.isAnomalyAnalysisSucceeded();
-        this.relatedAccountCount = pa.getRelatedAccountCount();
-        this.concentrationRate = pa.getConcentrationRate();
-        this.top1CounterpartyRate = pa.getTop1CounterpartyRate();
-        this.circularPathCount = pa.getCircularPathCount();
-        this.accountProfileDataList = pa.getAccountProfileDataList() != null 
-            ? new ArrayList<>(pa.getAccountProfileDataList()) 
-            : new ArrayList<>();
-        // 从anomalyTypeCountMap重新提取细分类别计数（PersonAnalysis未单独保存这些字段）
-        this.largeAmountCount = this.anomalyTypeCountMap.getOrDefault("大额交易", 0);
-        this.splittingCount = this.anomalyTypeCountMap.getOrDefault("拆分交易", 0);
-        this.unusualTimeCount = this.anomalyTypeCountMap.getOrDefault("非常规时间交易", 0);
-        this.cashAnomalyCount = this.anomalyTypeCountMap.getOrDefault("现金交易", 0);
-        this.frequentCount = this.anomalyTypeCountMap.getOrDefault("高频交易", 0);
-        // 当前主体的本方流水与主体类型
-        this.subjectTransactions = filterTransactionsBySubject(personName);
-        this.currentSubjectOrganization = EntityClassifier.isOrganization(personName);
+        this.currentSnapshot = pa;
+        // 切人后主体类型重新按姓名判定，UI 上一名的右键纠正不延续
+        this.currentSubjectOrganizationOverride = null;
     }
     
     /**
@@ -1304,15 +1131,15 @@ public class AnalysisResultStore {
     }
     
     public synchronized BigDecimal getNetFlow() {
-        return totalIncome.subtract(totalExpense);
+        return getTotalIncome().subtract(getTotalExpense());
     }
     
     public synchronized int getTotalAnomalyCount() {
-        return anomalyTypeCountMap.values().stream().mapToInt(Integer::intValue).sum();
+        return getAnomalyTypeCountMap().values().stream().mapToInt(Integer::intValue).sum();
     }
     
     public synchronized int getRelationshipCount() {
-        return relationships.size();
+        return getRelationships().size();
     }
     
 }

@@ -4,7 +4,7 @@ import com.bankflow.io.DataLoaderService;
 import com.bankflow.io.DataPreprocessingPipeline;
 import com.bankflow.io.ExcelReaderImpl;
 import com.bankflow.io.ExcelWriterImpl;
-import com.bankflow.model.AnalysisResultStore;
+import com.bankflow.analysis.result.AnalysisResultStore;
 import com.bankflow.ui.AnalysisController;
 import com.bankflow.ui.AnalysisView;
 import com.bankflow.util.DataDeduplicator;

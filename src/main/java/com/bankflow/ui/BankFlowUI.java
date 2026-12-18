@@ -1,5 +1,5 @@
 package com.bankflow.ui;
-import com.bankflow.model.AnalysisResultStore;
+import com.bankflow.analysis.result.AnalysisResultStore;
 import com.bankflow.config.ConfigUtils;
 import com.bankflow.util.BankFlowLogger;
 import com.bankflow.ui.visualization.VisualizationPanel;
@@ -1355,9 +1355,9 @@ public class BankFlowUI extends JFrame implements AnalysisView {
             // 各分析主体留存的分类结果：家庭资产页非主体成员工资直接读本人这份（不重跑分类）
             java.util.Map<String, com.bankflow.analysis.TransactionCategoryAnalyzer.Summary> personSummaries =
                     new java.util.LinkedHashMap<>();
-            java.util.Map<String, AnalysisResultStore.PersonAnalysis> personAnalysisMap = store.getPersonAnalysisMap();
-            if (personAnalysisMap != null) {
-                for (java.util.Map.Entry<String, AnalysisResultStore.PersonAnalysis> e : personAnalysisMap.entrySet()) {
+            java.util.Map<String, com.bankflow.analysis.result.PersonAnalysis> personSnapshots = store.getPersonSnapshots();
+            if (personSnapshots != null) {
+                for (java.util.Map.Entry<String, com.bankflow.analysis.result.PersonAnalysis> e : personSnapshots.entrySet()) {
                     if (e.getValue() != null && e.getValue().getCategorySummary() != null) {
                         personSummaries.put(e.getKey(), e.getValue().getCategorySummary());
                     }

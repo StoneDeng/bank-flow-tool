@@ -1,6 +1,6 @@
 package com.bankflow.analysis;
 
-import com.bankflow.model.AnalysisResultStore;
+import com.bankflow.analysis.result.AnalysisResultStore;
 import com.bankflow.model.TaxIncomeRecord;
 import com.bankflow.model.TransactionRecord;
 import com.bankflow.util.DataFilterUtil;

@@ -5,7 +5,7 @@ import com.bankflow.io.multisource.BusinessRegistrationParser;
 import com.bankflow.io.multisource.CaseScanIndex;
 import com.bankflow.io.multisource.CaseScanner;
 import com.bankflow.io.multisource.CounterpartyExtractor;
-import com.bankflow.model.AnalysisResultStore;
+import com.bankflow.analysis.result.AnalysisResultStore;
 import com.bankflow.model.BankAccountInfo;
 import com.bankflow.model.CompanyAffiliation;
 import com.bankflow.model.CompanyRegistration;

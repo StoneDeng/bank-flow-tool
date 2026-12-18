@@ -3,7 +3,7 @@ package com.bankflow.io;
 import com.bankflow.analysis.BankFlowAnalyzer;
 import com.bankflow.config.ExportConfig;
 import com.bankflow.config.StyleManager;
-import com.bankflow.model.AnalysisResultStore;
+import com.bankflow.analysis.result.AnalysisResultStore;
 import com.bankflow.util.BankFlowLogger;
 import org.apache.poi.ss.usermodel.*;
 import org.apache.poi.ss.util.CellRangeAddress;

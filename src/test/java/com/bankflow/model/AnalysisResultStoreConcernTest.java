@@ -1,5 +1,6 @@
 package com.bankflow.model;
 
+import com.bankflow.analysis.result.AnalysisResultStore;
 import com.bankflow.risk.concern.ConcernResult;
 import org.junit.jupiter.api.Test;
 
@@ -41,14 +42,14 @@ class AnalysisResultStoreConcernTest {
     void personSwitchRestoresConcernResultAndVersions() {
         AnalysisResultStore store = new AnalysisResultStore();
         ConcernResult result = new ConcernResult("张三", null, "run-1", "concern-v1", "metrics-v6", null);
-        AnalysisResultStore.PersonAnalysis cached = new AnalysisResultStore.PersonAnalysis();
-        cached.setConcernResult(result);
-        cached.setAnalysisRunId("run-1");
-        cached.setRulesetVersion("concern-v1");
-        cached.setMetricSchemaVersion("metrics-v6");
-        cached.setOriginalTotalTransactionCount(123);
-        cached.setAnomalyAnalysisSucceeded(true);
-        store.getPersonAnalysisMap().put("张三", cached);
+        store.putPersonSnapshot("张三", new com.bankflow.analysis.result.PersonSnapshotBuilder()
+                .totals(new com.bankflow.analysis.result.Totals(
+                        java.math.BigDecimal.ZERO, java.math.BigDecimal.ZERO, java.math.BigDecimal.ZERO,
+                        0, java.math.BigDecimal.ZERO, 123))
+                .anomaly(null, java.util.Collections.emptyList(), false,
+                        java.util.Collections.emptyMap(), true, null)
+                .concern(null, result, "run-1", "concern-v1", "metrics-v6")
+                .build());
 
         store.loadPersonAnalysis("张三");
 
@@ -65,11 +66,9 @@ class AnalysisResultStoreConcernTest {
         AnalysisResultStore store = new AnalysisResultStore();
         // ruleset 未变、指标口径旧：仍必须失效，避免旧关注点继续渲染
         ConcernResult stale = new ConcernResult("张三", null, "run-1", "concern-v1", "metrics-v4", null);
-        AnalysisResultStore.PersonAnalysis cached = new AnalysisResultStore.PersonAnalysis();
-        cached.setConcernResult(stale);
-        cached.setRulesetVersion("concern-v1");
-        cached.setMetricSchemaVersion("metrics-v4");
-        store.getPersonAnalysisMap().put("张三", cached);
+        store.putPersonSnapshot("张三", new com.bankflow.analysis.result.PersonSnapshotBuilder()
+                .concern(null, stale, "run-1", "concern-v1", "metrics-v4")
+                .build());
 
         store.loadPersonAnalysis("张三");
 
@@ -80,11 +79,9 @@ class AnalysisResultStoreConcernTest {
     void personSwitchDropsConcernResultWhenVersionIsStale() {
         AnalysisResultStore store = new AnalysisResultStore();
         ConcernResult stale = new ConcernResult("张三", null, "run-1", "concern-v0", "metrics-v1", null);
-        AnalysisResultStore.PersonAnalysis cached = new AnalysisResultStore.PersonAnalysis();
-        cached.setConcernResult(stale);
-        cached.setRulesetVersion("concern-v0");
-        cached.setMetricSchemaVersion("metrics-v1");
-        store.getPersonAnalysisMap().put("张三", cached);
+        store.putPersonSnapshot("张三", new com.bankflow.analysis.result.PersonSnapshotBuilder()
+                .concern(null, stale, "run-1", "concern-v0", "metrics-v1")
+                .build());
 
         store.loadPersonAnalysis("张三");
 

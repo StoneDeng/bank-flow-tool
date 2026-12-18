@@ -1,6 +1,5 @@
 package com.bankflow.analysis;
 
-import com.bankflow.model.AnalysisResultStore;
 import com.bankflow.model.TransactionRecord;
 import com.bankflow.risk.concern.ConcernMetrics;
 import com.bankflow.risk.concern.MetricStatus;
@@ -18,22 +17,22 @@ class ConcernMetricsAssemblerTest {
 
     @Test
     void assemblesCashNightAndCrossGroupDeduplicatedSplittingMetrics() {
-        AnalysisResultStore store = new AnalysisResultStore();
-        store.setTargetPerson("张三");
-        store.setOriginalTotalTransactionCount(10);
-        store.setTotalIncome(new BigDecimal("1000000"));
-        store.setTotalExpense(new BigDecimal("800000"));
-        store.setAnomalyAnalysisComplete(true);
-        store.setAnomalyTransactions(Arrays.asList(
-                anomaly("现金交易", "100", "进", 1, Collections.emptyList()),
-                anomaly("现金交易", "200", "出", 2, Collections.emptyList()),
-                anomaly("非常规时间交易", "300", "进", 3, Collections.emptyList()),
-                anomaly("拆分交易", "400", "出", 1, Arrays.asList(1, 2)),
-                anomaly("拆分交易", "500", "出", 2, Arrays.asList(2, 3)),
-                anomaly("拆分交易", "600", "出", 4, Collections.singletonList(4))));
+        ConcernInput input = ConcernInput.builder()
+                .subject("张三")
+                .originalTotalTransactionCount(10)
+                .totals(new BigDecimal("1000000"), new BigDecimal("800000"))
+                .anomaly(true, Arrays.asList(
+                        anomaly("现金交易", "100", "进", 1, Collections.emptyList()),
+                        anomaly("现金交易", "200", "出", 2, Collections.emptyList()),
+                        anomaly("非常规时间交易", "300", "进", 3, Collections.emptyList()),
+                        anomaly("拆分交易", "400", "出", 1, Arrays.asList(1, 2)),
+                        anomaly("拆分交易", "500", "出", 2, Arrays.asList(2, 3)),
+                        anomaly("拆分交易", "600", "出", 4, Collections.singletonList(4))))
+                .personRecords(Arrays.asList(
+                        record(1, "李四"), record(2, "王五"), record(3, "赵六"), record(4, "张三")))
+                .build();
 
-        ConcernMetrics metrics = ConcernMetricsAssembler.assemble(store, Arrays.asList(
-                record(1, "李四"), record(2, "王五"), record(3, "赵六"), record(4, "张三")));
+        ConcernMetrics metrics = ConcernMetricsAssembler.assemble(input);
 
         assertEquals(new BigDecimal("100"), metrics.cashDepositTotal);
         assertEquals(new BigDecimal("200"), metrics.cashWithdrawTotal);
@@ -50,14 +49,14 @@ class ConcernMetricsAssemblerTest {
 
     @Test
     void splittingWithoutSourceRowsIsUnknownInsteadOfZeroDensity() {
-        AnalysisResultStore store = new AnalysisResultStore();
-        store.setTargetPerson("张三");
-        store.setOriginalTotalTransactionCount(10);
-        store.setAnomalyAnalysisComplete(true);
-        store.setAnomalyTransactions(Collections.singletonList(
-                anomaly("拆分交易", "400", "出", -1, Collections.singletonList(-1))));
+        ConcernInput input = ConcernInput.builder()
+                .subject("张三")
+                .originalTotalTransactionCount(10)
+                .anomaly(true, Collections.singletonList(
+                        anomaly("拆分交易", "400", "出", -1, Collections.singletonList(-1))))
+                .build();
 
-        ConcernMetrics metrics = ConcernMetricsAssembler.assemble(store, Collections.emptyList());
+        ConcernMetrics metrics = ConcernMetricsAssembler.assemble(input);
 
         assertEquals(MetricStatus.MISSING, metrics.splittingStatus);
         assertNull(metrics.splittingDensity);
@@ -65,12 +64,13 @@ class ConcernMetricsAssemblerTest {
 
     @Test
     void collectedEmptyAnomalyResultsAreNotMissing() {
-        AnalysisResultStore store = new AnalysisResultStore();
-        store.setTargetPerson("张三");
-        store.setOriginalTotalTransactionCount(10);
-        store.setAnomalyAnalysisComplete(true);
+        ConcernInput input = ConcernInput.builder()
+                .subject("张三")
+                .originalTotalTransactionCount(10)
+                .anomaly(true, Collections.<AnomalyDetector.AnomalyTransaction>emptyList())
+                .build();
 
-        ConcernMetrics metrics = ConcernMetricsAssembler.assemble(store, Collections.emptyList());
+        ConcernMetrics metrics = ConcernMetricsAssembler.assemble(input);
 
         assertEquals(MetricStatus.COLLECTED_EMPTY, metrics.cashStatus);
         assertEquals(MetricStatus.COLLECTED_EMPTY, metrics.nightStatus);
@@ -79,11 +79,12 @@ class ConcernMetricsAssemblerTest {
 
     @Test
     void missingIncomeGapDoesNotFallbackTaxIncomeToZero() {
-        AnalysisResultStore store = new AnalysisResultStore();
-        store.setTargetPerson("张三");
-        store.setIncomeGapResult(null);
+        ConcernInput input = ConcernInput.builder()
+                .subject("张三")
+                .incomeGap(null)
+                .build();
 
-        ConcernMetrics metrics = ConcernMetricsAssembler.assemble(store, Collections.emptyList());
+        ConcernMetrics metrics = ConcernMetricsAssembler.assemble(input);
 
         assertNull(metrics.periodTaxIncome);
         assertEquals(MetricStatus.MISSING, metrics.incomeStatus);
@@ -91,15 +92,14 @@ class ConcernMetricsAssemblerTest {
 
     @Test
     void failedAnomalyDetectionKeepsAnomalyMetricsMissing() {
-        AnalysisResultStore store = new AnalysisResultStore();
-        store.setTargetPerson("张三");
-        store.setOriginalTotalTransactionCount(10);
-        store.setAnomalyAnalysisSucceeded(false);
-        store.setAnomalyAnalysisComplete(false);
-        store.setAnomalyTransactions(Collections.singletonList(
-                anomaly("现金交易", "100", "进", 1, Collections.emptyList())));
+        ConcernInput input = ConcernInput.builder()
+                .subject("张三")
+                .originalTotalTransactionCount(10)
+                .anomaly(false, Collections.singletonList(
+                        anomaly("现金交易", "100", "进", 1, Collections.emptyList())))
+                .build();
 
-        ConcernMetrics metrics = ConcernMetricsAssembler.assemble(store, Collections.emptyList());
+        ConcernMetrics metrics = ConcernMetricsAssembler.assemble(input);
 
         assertEquals(MetricStatus.MISSING, metrics.cashStatus);
         assertEquals(MetricStatus.MISSING, metrics.nightStatus);
@@ -108,36 +108,34 @@ class ConcernMetricsAssemblerTest {
 
     @Test
     void burstMetricsOnlyReadPrecomputedStoreResult() {
-        AnalysisResultStore store = new AnalysisResultStore();
-        store.setTargetPerson("张三");
-
-        ConcernMetrics missing = ConcernMetricsAssembler.assemble(store, Collections.emptyList());
+        ConcernMetrics missing = ConcernMetricsAssembler.assemble(
+                ConcernInput.builder().subject("张三").build());
         assertEquals(MetricStatus.MISSING, missing.burstStatus);
 
-        store.setBurstPeriods(Collections.emptyList());
-        ConcernMetrics empty = ConcernMetricsAssembler.assemble(store, Collections.emptyList());
+        ConcernMetrics empty = ConcernMetricsAssembler.assemble(
+                ConcernInput.builder().subject("张三").burstPeriods(Collections.emptyList()).build());
         assertEquals(MetricStatus.COLLECTED_EMPTY, empty.burstStatus);
 
         com.bankflow.model.BurstPeriod period =
                 new com.bankflow.model.BurstPeriod(java.time.LocalDate.of(2024, 1, 1),
                         java.time.LocalDate.of(2024, 1, 3));
-        store.setBurstPeriods(Collections.singletonList(period));
-        ConcernMetrics available = ConcernMetricsAssembler.assemble(store, Collections.emptyList());
+        ConcernMetrics available = ConcernMetricsAssembler.assemble(
+                ConcernInput.builder().subject("张三").burstPeriods(Collections.singletonList(period)).build());
         assertEquals(MetricStatus.AVAILABLE, available.burstStatus);
         assertEquals(1, available.burstPeriods.size());
     }
 
     @Test
     void nightAmountSplitsInflowAndOutflow() {
-        AnalysisResultStore store = new AnalysisResultStore();
-        store.setTargetPerson("张三");
-        store.setOriginalTotalTransactionCount(10);
-        store.setAnomalyAnalysisComplete(true);
-        store.setAnomalyTransactions(Arrays.asList(
-                anomaly("非常规时间交易", "300", "进", 1, Collections.emptyList()),
-                anomaly("非常规时间交易", "200", "出", 2, Collections.emptyList())));
+        ConcernInput input = ConcernInput.builder()
+                .subject("张三")
+                .originalTotalTransactionCount(10)
+                .anomaly(true, Arrays.asList(
+                        anomaly("非常规时间交易", "300", "进", 1, Collections.emptyList()),
+                        anomaly("非常规时间交易", "200", "出", 2, Collections.emptyList())))
+                .build();
 
-        ConcernMetrics metrics = ConcernMetricsAssembler.assemble(store, Collections.emptyList());
+        ConcernMetrics metrics = ConcernMetricsAssembler.assemble(input);
 
         assertEquals(new BigDecimal("300"), metrics.nightInflowAmount);
         assertEquals(new BigDecimal("200"), metrics.nightOutflowAmount);
