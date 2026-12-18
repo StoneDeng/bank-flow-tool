@@ -1,5 +1,6 @@
 package com.bankflow.ui.visualization;
 
+import com.bankflow.analysis.query.OverviewNarrative;
 import org.junit.jupiter.api.Test;
 
 import java.math.BigDecimal;
@@ -26,7 +27,7 @@ class DestinationLadderIdentityTest {
         BigDecimal insurance = new BigDecimal("9794098.90");
         BigDecimal loan = new BigDecimal("1946383.11");
 
-        List<OverviewTab.LadderRow> rows = OverviewTab.buildDestinationLadderRows(
+        List<OverviewNarrative.LadderRow> rows = OverviewNarrative.buildDestinationLadderRows(
                 net, wealth, trust, securities, insurance, loan);
 
         assertEquals("总流出", rows.get(0).action);
@@ -65,17 +66,17 @@ class DestinationLadderIdentityTest {
                 new BigDecimal("32421543.64"),  // 待核实 3,242.15
                 new BigDecimal("12413107.95"),  // 消费类 1,241.31
                 new BigDecimal("392312"));      // 收入类转出 39.23
-        String noTail = OverviewTab.compositionTailNote("付给外人",
+        String noTail = OverviewNarrative.compositionTailNote("付给外人",
                 new BigDecimal("95653400"), parts);
         assertEquals("", noTail, "四行显示值正好 9,565.34 时不应出现尾差说明");
 
-        String note = OverviewTab.compositionTailNote("付给外人",
+        String note = OverviewNarrative.compositionTailNote("付给外人",
                 new BigDecimal("95653500"), parts);
         assertTrue(note.contains("9,565.34"), "四行显示值相加应为 9,565.34，实际：" + note);
         assertTrue(note.contains("0.01"), "应如实标注 0.01 万元尾差，实际：" + note);
     }
 
-    private BigDecimal parse(OverviewTab.LadderRow row) {
+    private BigDecimal parse(OverviewNarrative.LadderRow row) {
         String amount = row.amount.replace(" 万元", "").replace(",", "").trim();
         return new BigDecimal(amount);
     }

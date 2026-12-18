@@ -3,6 +3,7 @@ package com.bankflow.ui.visualization;
 import com.bankflow.analysis.FundBurstAnalyzer;
 import com.bankflow.analysis.FundFlowAnalyzer;
 import com.bankflow.analysis.FundFlowAnalyzer.FundPath;
+import com.bankflow.analysis.query.FundFlowQueryService;
 import com.bankflow.config.AppConfig;
 import com.bankflow.model.BurstPeriod;
 import com.bankflow.model.TransactionRecord;
@@ -14,7 +15,6 @@ import javax.swing.table.AbstractTableModel;
 import javax.swing.table.DefaultTableCellRenderer;
 import java.awt.*;
 import java.math.BigDecimal;
-import java.time.LocalDateTime;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Locale;
@@ -59,6 +59,9 @@ public class FundBurstPanel extends JPanel {
     private final PeriodTableModel periodModel = new PeriodTableModel();
     private final JTable periodTable = new JTable(periodModel);
     private final FundFlowTrackingPanel flowPanel = new FundFlowTrackingPanel(true);
+
+    /** 资金链路查询（分析逻辑在 analysis.query，页签只做后台调度与展示） */
+    private final FundFlowQueryService fundFlowQueryService = new FundFlowQueryService();
 
     // 资金链路：全量流水用于跨主体追踪，按企业主体异步计算
     private List<FundPath> allPaths = new ArrayList<>();
@@ -286,30 +289,13 @@ public class FundBurstPanel extends JPanel {
         BurstPeriod period = periodModel.getRow(row);
         List<FundPath> matched = new ArrayList<>();
         for (FundPath path : allPaths) {
-            if (anchoredInEvent(path, period)) matched.add(path);
+            if (fundFlowQueryService.anchoredIn(path, period,
+                    flowSubject != null ? flowSubject : subjectName)) matched.add(path);
         }
         matched.sort((a, b) -> Double.compare(b.getPathScore(), a.getPathScore()));
         flowPanel.update(matched, flowSubject != null ? flowSubject : subjectName);
         detailTitleLabel.setText("所选区间 · 上下游资金链路"
                 + (flowComputing ? "（链路计算中…）" : "（" + matched.size() + " 条）"));
-    }
-
-    /** 判断链路锚点（目标企业的进账步）是否落在爆发期区间内 */
-    private boolean anchoredInEvent(FundPath path, BurstPeriod period) {
-        if (path == null || path.getSteps() == null || period == null) return false;
-        String subject = flowSubject != null ? flowSubject : subjectName;
-        if (subject == null) return false;
-        LocalDateTime start = period.getStart().atStartOfDay();
-        LocalDateTime end = period.getEnd().atTime(23, 59, 59);
-        for (FundFlowAnalyzer.Transaction t : path.getSteps()) {
-            if (t == null || t.time == null) continue;
-            boolean inflow = t.debitCredit != null && t.debitCredit.contains("进");
-            if (inflow && sameName(t.name, subject)
-                    && !t.time.isBefore(start) && !t.time.isAfter(end)) {
-                return true;
-            }
-        }
-        return false;
     }
 
     private void startFlowAnalysis(final String subject) {
@@ -325,29 +311,8 @@ public class FundBurstPanel extends JPanel {
         SwingWorker<List<FundPath>, Void> worker = new SwingWorker<List<FundPath>, Void>() {
             @Override
             protected List<FundPath> doInBackground() {
-                // 空对手方无法定位，计入链路只会产生大量伪断链，先剔除
-                List<TransactionRecord> usable = new ArrayList<>(source.size());
-                for (TransactionRecord r : source) {
-                    if (r == null) continue;
-                    String cp = r.getCounterparty();
-                    if (cp == null || cp.trim().isEmpty()) continue;
-                    usable.add(r);
-                }
-                FundFlowAnalyzer analyzer = new FundFlowAnalyzer();
-                analyzer.setTrackWindowDays(FLOW_WINDOW_DAYS);
-                List<FundPath> raw = analyzer.analyzeFullChainFromRecords(
-                        usable, subject, FLOW_DEPTH, FLOW_ANCHOR);
-                List<FundPath> kept = new ArrayList<>();
-                if (raw != null) {
-                    for (FundPath p : raw) {
-                        int steps = p.getSteps() == null ? 0 : p.getSteps().size();
-                        // 1 步是无链路的孤立锚点；超长链多为资金池反复堆叠
-                        if (steps < 2 || steps > FLOW_MAX_STEPS) continue;
-                        kept.add(p);
-                    }
-                }
-                kept.sort((a, b) -> Double.compare(b.getPathScore(), a.getPathScore()));
-                return kept;
+                return fundFlowQueryService.trackFullChain(
+                        source, subject, FLOW_DEPTH, FLOW_ANCHOR, FLOW_WINDOW_DAYS, FLOW_MAX_STEPS);
             }
 
             @Override
@@ -386,15 +351,6 @@ public class FundBurstPanel extends JPanel {
         }
         if (flowWorker != null && !flowWorker.isDone()) flowWorker.cancel(true);
         flowWorker = null;
-    }
-
-    private static boolean sameName(String a, String b) {
-        if (a == null || b == null) return false;
-        return normalizeName(a).equals(normalizeName(b));
-    }
-
-    private static String normalizeName(String s) {
-        return s.replace('\u3000', ' ').replaceAll("\\s+", "").trim();
     }
 
     /**

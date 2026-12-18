@@ -327,54 +327,19 @@ public class FullAnalysisTask {
         // 命中记录直接使用手工子类，后续汇总/结余/导出都消费同一份分类结果
         Map<String, String> manualCategorySubs = com.bankflow.io.CategoryOverrideStore.loadSubMap();
 
-        // 每个线程复用一个资金流向分析器：交易索引按数据引用缓存，全量数据只构建一次
-        final ThreadLocal<FundFlowAnalyzer> ffAnalyzerTL = ThreadLocal.withInitial(() -> {
-            FundFlowAnalyzer analyzer = new FundFlowAnalyzer();
-            analyzer.init(headers);
-            return analyzer;
-        });
+        // 每人分析批量单元：线程内复用资金流向分析器索引，资金流向 → 关联关系 → 异常检测顺序不变
+        final com.bankflow.analysis.batch.PersonAnalysisBatch personBatch =
+                new com.bankflow.analysis.batch.PersonAnalysisBatch(
+                        headers, depth, fundFlowAnchorThreshold,
+                        largeAmountThreshold, cashTransactionThreshold,
+                        splittingTimeThreshold, splittingAmountThreshold, frequentTransactionThreshold);
 
         view.updateProgress(62, "并行计算 " + totalPersons + " 个人员的分析结果...");
 
-        List<Future<PersonTaskResult>> futures = new ArrayList<>();
+        List<Future<com.bankflow.analysis.batch.PersonAnalysisBatch.Result>> futures = new ArrayList<>();
         for (String person : personList) {
             final List<TransactionRecord> preTargetRecords = personTargetRecords.get(person);
-            futures.add(pool.submit(() -> {
-                AnalysisResultHolder dummyHolder = new AnalysisResultHolder();
-                FundFlowService ffService = new FundFlowService(ffAnalyzerTL.get(), dummyHolder);
-
-                RelationshipAnalyzer relAnalyzer = new RelationshipAnalyzer();
-                relAnalyzer.init(headers);
-                RelationshipService relService = new RelationshipService(relAnalyzer, dummyHolder);
-
-                AnomalyDetector anomalyDetector = new AnomalyDetector();
-                anomalyDetector.init(headers);
-                AnomalyDetectionService anomalyService = new AnomalyDetectionService(anomalyDetector, dummyHolder);
-
-                PersonTaskResult result = new PersonTaskResult(person);
-                try {
-                    // FundFlowService 拿全量 allRecords，ThreadLocal 缓存 transactionMap，同线程只构建一次
-                    FundFlowService.FundFlowResult ffResult =
-                            ffService.analyzeFromRecords(allRecords, person, depth, fundFlowAnchorThreshold);
-                    result.fundFlowResult = ffResult;
-
-                    RelationshipService.RelationshipResult relResult =
-                            relService.analyzeFromPreFilteredRecords(preTargetRecords, person);
-                    result.relationshipResult = relResult;
-
-                    AnomalyDetectionService.AnomalyResult anomalyResult =
-                            anomalyService.analyzeFromPreFilteredRecords(
-                                    preTargetRecords, person, largeAmountThreshold, cashTransactionThreshold,
-                                    splittingTimeThreshold, splittingAmountThreshold, frequentTransactionThreshold
-                            );
-                    result.anomalyIndicesGlobal = true;
-                    result.anomalyResult = anomalyResult;
-                } catch (Exception e) {
-                    result.error = e;
-                    log.warning(person + " 并行分析失败: " + e.getMessage());
-                }
-                return result;
-            }));
+            futures.add(pool.submit(() -> personBatch.analyze(person, allRecords, preTargetRecords)));
         }
 
         // 串行收集结果并做统计后处理
@@ -389,9 +354,9 @@ public class FullAnalysisTask {
             view.updateProgress(progress, "收集 " + person + " 的分析结果 (" + (i + 1) + "/" + totalPersons + ")");
 
             try {
-                Future<PersonTaskResult> future = futures.get(i);
+                Future<com.bankflow.analysis.batch.PersonAnalysisBatch.Result> future = futures.get(i);
                 futures.set(i, null); // 及时释放已完成任务的结果引用，避免全部人员结果同时滞留内存
-                PersonTaskResult taskResult = future.get();
+                com.bankflow.analysis.batch.PersonAnalysisBatch.Result taskResult = future.get();
                 if (taskResult.error != null) {
                     view.appendLog("  " + person + " 分析失败: " + taskResult.error.getMessage() + "\n");
                     continue;
@@ -543,20 +508,5 @@ public class FullAnalysisTask {
             }
         }
         return names;
-    }
-
-    /** 人员并行分析任务的结果容器 */
-    private static class PersonTaskResult {
-        final String personName;
-        FundFlowService.FundFlowResult fundFlowResult;
-        RelationshipService.RelationshipResult relationshipResult;
-        AnomalyDetectionService.AnomalyResult anomalyResult;
-        /** 异常行号是否为全局行号（基于 TransactionRecord 检测时为 true） */
-        boolean anomalyIndicesGlobal = false;
-        Exception error;
-
-        PersonTaskResult(String personName) {
-            this.personName = personName;
-        }
     }
 }
