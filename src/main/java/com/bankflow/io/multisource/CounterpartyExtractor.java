@@ -36,12 +36,13 @@ public class CounterpartyExtractor {
 
     /** 银行/平台关键词：这些主体不作为“人员”进入关联人列表。 */
     private static final String[] BANK_PLATFORM_KEYWORDS = {
-            "信用社", "支付宝", "财付通", "微信", "银联", "交易所"
+            "银行", "信用社", "支付宝", "财付通", "微信", "银联", "交易所"
     };
 
     /** 短占位噪音：必须整名命中，避免“无锡”等正常名称被“无”误伤。 */
     private static final Set<String> EXACT_NOISE_NAMES = new HashSet<>(Arrays.asList(
-            "无", "其他", "未知", "不详", "待清算账户", "现金", "摘要", "备注", "商户", "系统"
+            "无", "其他", "未知", "不详", "待清算账户", "现金", "摘要", "备注", "商户", "系统",
+            "转账", "消费"
     ));
 
     /** 历史沿用的机构/平台噪音词，保持原有过滤口径。 */
