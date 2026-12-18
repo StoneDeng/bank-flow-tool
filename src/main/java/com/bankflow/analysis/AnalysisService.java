@@ -21,7 +21,9 @@ import java.util.function.BiConsumer;
  * - RelationshipService    : 关联人分析
  * - AnomalyDetectionService: 异常交易检测
  * - AccountProfileService  : 账户画像
- * - AnalysisResultHolder   : 统一结果缓存
+ *
+ * 表格类结果缓存直接由本类持有，不再经过独立的结果缓存类：
+ * 分析期按人结果由各服务的返回值（Result）传递，避免共享缓存被多人并行分析互相覆盖。
  */
 public class AnalysisService implements BankFlowAnalyzer {
 
@@ -35,8 +37,9 @@ public class AnalysisService implements BankFlowAnalyzer {
     private final RelationshipAnalyzer relationshipAnalyzer;
     private final IncomeExpenseAnalyzer incomeExpenseAnalyzer;
 
-    // ======== 结果缓存 ========
-    private final AnalysisResultHolder resultHolder;
+    // ======== 表格类结果缓存 ========
+    private Map<String, com.bankflow.model.IncomeExpenseResult.CounterpartyStats> incomeStatsMap;
+    private Map<String, com.bankflow.model.IncomeExpenseResult.CounterpartyStats> expenseStatsMap;
 
     // ======== 子服务 ========
     private final FundFlowService fundFlowService;
@@ -53,7 +56,6 @@ public class AnalysisService implements BankFlowAnalyzer {
         this.fundFlowAnalyzer = new FundFlowAnalyzer();
         this.relationshipAnalyzer = new RelationshipAnalyzer();
         this.incomeExpenseAnalyzer = new IncomeExpenseAnalyzer();
-        this.resultHolder = new AnalysisResultHolder();
 
         // 注册策略分析器
         registerAnalyzer(fundFlowAnalyzer);
@@ -63,9 +65,9 @@ public class AnalysisService implements BankFlowAnalyzer {
         registerAnalyzer(incomeExpenseAnalyzer);
 
         // 初始化子服务
-        this.fundFlowService = new FundFlowService(fundFlowAnalyzer, resultHolder);
-        this.relationshipService = new RelationshipService(relationshipAnalyzer, resultHolder);
-        this.anomalyDetectionService = new AnomalyDetectionService(anomalyDetector, resultHolder);
+        this.fundFlowService = new FundFlowService(fundFlowAnalyzer);
+        this.relationshipService = new RelationshipService(relationshipAnalyzer);
+        this.anomalyDetectionService = new AnomalyDetectionService(anomalyDetector);
         this.accountProfileService = new AccountProfileService();
 
         logger.info("AnalysisService 初始化完成");
@@ -138,10 +140,6 @@ public class AnalysisService implements BankFlowAnalyzer {
         return accountProfileService;
     }
 
-    public AnalysisResultHolder getResultHolder() {
-        return resultHolder;
-    }
-
     // ======== 初始化 / 清理 ========
 
     /**
@@ -155,7 +153,8 @@ public class AnalysisService implements BankFlowAnalyzer {
     }
 
     public void clearResults() {
-        resultHolder.clear();
+        incomeStatsMap = null;
+        expenseStatsMap = null;
 
         if (fundFlowAnalyzer != null) fundFlowAnalyzer.clear();
         if (relationshipAnalyzer != null) relationshipAnalyzer.clear();
@@ -210,77 +209,12 @@ public class AnalysisService implements BankFlowAnalyzer {
         return basicAnalyzer.getDepositWithdrawalAnalysis();
     }
 
-    @Override
-    public void setFundFlowResult(List<List<String>> fundFlowResult) {
-        resultHolder.setFundFlowResult(fundFlowResult);
-    }
-
-    @Override
-    public List<List<String>> getFundFlowResult() {
-        return resultHolder.getFundFlowResult();
-    }
-
-    public List<FundFlowAnalyzer.FundPath> getFundPaths() {
-        return resultHolder.getFundPaths();
-    }
-
-    public int getHighRiskPathCount() {
-        return resultHolder.getHighRiskPathCount();
-    }
-
-    public int getCriticalRiskPathCount() {
-        return resultHolder.getCriticalRiskPathCount();
-    }
-
-    public int getTotalPathCount() {
-        return resultHolder.getTotalPathCount();
-    }
-
-    @Override
-    public void setRelationshipResult(List<List<String>> relationshipResult) {
-        resultHolder.setRelationshipResult(relationshipResult);
-    }
-
-    @Override
-    public List<List<String>> getRelationshipResult() {
-        return resultHolder.getRelationshipResult();
-    }
-
-    @Override
-    public void setAnomalyResult(List<List<String>> anomalyResult) {
-        resultHolder.setAnomalyResult(anomalyResult);
-    }
-
-    @Override
-    public List<List<String>> getAnomalyResult() {
-        return resultHolder.getAnomalyResult();
-    }
-
-    @Override
-    public List<List<String>> getIncomeSourceSheet() {
-        return resultHolder.getIncomeSourceSheet();
-    }
-
-    @Override
-    public List<List<String>> getExpenseSheet() {
-        return resultHolder.getExpenseSheet();
-    }
-
-    @Override
-    public List<List<String>> getIncomeExpenseCombinedSheet() {
-        return resultHolder.getIncomeExpenseCombinedSheet();
-    }
-
     // ======== 收支分析（薄代理） ========
 
     public void analyzeIncomeExpense(List<TransactionRecord> records, String targetName) {
         incomeExpenseAnalyzer.analyze(records);
-        resultHolder.setExpenseMap(incomeExpenseAnalyzer.getExpenseMapForChart(10, targetName));
-        resultHolder.setIncomeSourceSheet(incomeExpenseAnalyzer.getIncomeSourceSheet());
-        resultHolder.setExpenseSheet(incomeExpenseAnalyzer.getExpenseSheet());
-        resultHolder.setIncomeExpenseCombinedSheet(incomeExpenseAnalyzer.getCombinedIncomeExpenseSheet());
-        resultHolder.setIncomeStatsMap(incomeExpenseAnalyzer.getTopNIncomeSourcesWithStats(10, targetName));
-        resultHolder.setExpenseStatsMap(incomeExpenseAnalyzer.getTopNExpenseDestinationsWithStats(10, targetName));
+        incomeStatsMap = incomeExpenseAnalyzer.getTopNIncomeSourcesWithStats(10, targetName);
+        expenseStatsMap = incomeExpenseAnalyzer.getTopNExpenseDestinationsWithStats(10, targetName);
     }
 
     public Map<String, BigDecimal> getExpenseMapForChart(int topN, String targetName) {
@@ -288,11 +222,11 @@ public class AnalysisService implements BankFlowAnalyzer {
     }
 
     public Map<String, com.bankflow.model.IncomeExpenseResult.CounterpartyStats> getIncomeStatsMap() {
-        return resultHolder.getIncomeStatsMap();
+        return incomeStatsMap;
     }
 
     public Map<String, com.bankflow.model.IncomeExpenseResult.CounterpartyStats> getExpenseStatsMap() {
-        return resultHolder.getExpenseStatsMap();
+        return expenseStatsMap;
     }
 
     /**

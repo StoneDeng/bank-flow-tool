@@ -17,9 +17,6 @@ import com.bankflow.util.DataFilterUtil;
 import com.bankflow.util.TransactionClassifier;
 
 import java.math.BigDecimal;
-import java.time.LocalDateTime;
-import java.time.format.DateTimeFormatter;
-import java.time.temporal.ChronoUnit;
 import java.util.*;
 
 /**
@@ -31,9 +28,6 @@ import java.util.*;
 public class StatisticsCalculator {
 
     private static final BankFlowLogger log = BankFlowLogger.getLogger(StatisticsCalculator.class);
-
-    // 预编译年月格式器（避免逐行重复创建 DateTimeFormatter）
-    private static final DateTimeFormatter YEAR_MONTH_FORMATTER = DateTimeFormatter.ofPattern("yyyy-MM");
 
     private final AnalysisResultStore resultStore;
     private final AnalysisService analysisEngine;
@@ -59,6 +53,8 @@ public class StatisticsCalculator {
         public final List<AnomalyDetector.AnomalyTransaction> anomalyTransactions;
         public final boolean anomalySucceeded;
         public final List<com.bankflow.model.BurstPeriod> burstPeriods;
+        /** 本人员工资金链路：异常统计与关注点直接消费，不再回读共享缓存 */
+        public final List<FundFlowAnalyzer.FundPath> fundPaths;
         public final String analysisRunId;
         /** 手工分类刷新时沿用既有总量口径；完整统计传 null 由本次流水重新汇总 */
         public final Totals totals;
@@ -68,6 +64,7 @@ public class StatisticsCalculator {
                      TransactionCategoryAnalyzer.Summary categorySummary,
                      List<AnomalyDetector.AnomalyTransaction> anomalyTransactions,
                      boolean anomalySucceeded, List<com.bankflow.model.BurstPeriod> burstPeriods,
+                     List<FundFlowAnalyzer.FundPath> fundPaths,
                      String analysisRunId, Totals totals) {
             this.targetPerson = targetPerson;
             this.targetRelated = targetRelated;
@@ -79,6 +76,7 @@ public class StatisticsCalculator {
             this.anomalyTransactions = anomalyTransactions;
             this.anomalySucceeded = anomalySucceeded;
             this.burstPeriods = burstPeriods;
+            this.fundPaths = fundPaths;
             this.analysisRunId = analysisRunId;
             this.totals = totals;
         }
@@ -246,7 +244,8 @@ public class StatisticsCalculator {
             }
         }
 
-        List<FundFlowAnalyzer.FundPath> fundPaths = analysisEngine.getFundPaths();
+        List<FundFlowAnalyzer.FundPath> fundPaths = in.fundPaths != null
+                ? in.fundPaths : new ArrayList<>();
         int circularPathCount = (int) fundPaths.stream().filter(FundFlowAnalyzer.FundPath::isCircular).count();
 
         int highRiskPathCount = (int) fundPaths.stream()
@@ -321,7 +320,6 @@ public class StatisticsCalculator {
         List<List<String>> accountProfileSheet = analysisEngine.getAccountProfileService()
                 .analyzeFromRecords(targetPerson, personAll);
         resultStore.setAccountProfileCombinedSheet(accountProfileSheet);
-        resultStore.setAccountProfileSheet(accountProfileSheet);
         log.info("账户画像分析完成，共 " + Math.max(0, accountProfileSheet.size() - 6) + " 个账户");
 
         // 主体口径集中度：一次算好，关注规则与快照共用
@@ -329,86 +327,9 @@ public class StatisticsCalculator {
                 analysisEngine.getAccountProfileService().calculateSubjectConcentration(categorySummary);
         resultStore.setSubjectConcentration(concentration);
 
-        // 时间维度分析（保留自转账进/出双腿）
-        resultStore.setTimeDimensionSheet(generateTimeDimensionSheetFromRecords(targetPerson, personAll));
-
         return new IncomeExpenseBundle(expenseMap, incomeStatsMap, expenseStatsMap,
                 accountProfileSheet, concentration);
     }
 
-    /** 时间维度分析（强类型记录版本，与 generateTimeDimensionSheet 口径一致） */
-    private List<List<String>> generateTimeDimensionSheetFromRecords(String targetPerson,
-                                                                     List<TransactionRecord> personRecords) {
-        List<List<String>> timeSheet = new ArrayList<>();
-        timeSheet.add(Arrays.asList("时间维度分析"));
-        timeSheet.add(Arrays.asList(""));
-        timeSheet.add(Arrays.asList("目标人员：" + targetPerson));
-        timeSheet.add(Arrays.asList(""));
-
-        if (personRecords == null || personRecords.isEmpty()) {
-            timeSheet.add(Arrays.asList("无有效数据"));
-            return timeSheet;
-        }
-
-        Map<String, Integer> monthCountMap = new LinkedHashMap<>();
-        Map<Integer, Integer> hourCountMap = new LinkedHashMap<>();
-        Map<Integer, Integer> weekdayCountMap = new LinkedHashMap<>();
-        LocalDateTime firstTime = null;
-        LocalDateTime lastTime = null;
-
-        for (TransactionRecord record : personRecords) {
-            if (record == null || record.time == null) continue;
-            LocalDateTime time = record.time;
-            if (firstTime == null || time.isBefore(firstTime)) firstTime = time;
-            if (lastTime == null || time.isAfter(lastTime)) lastTime = time;
-
-            monthCountMap.merge(time.format(YEAR_MONTH_FORMATTER), 1, Integer::sum);
-            hourCountMap.merge(time.getHour(), 1, Integer::sum);
-            weekdayCountMap.merge(time.getDayOfWeek().getValue(), 1, Integer::sum);
-        }
-
-        timeSheet.add(Arrays.asList("【时间模式分析】"));
-        timeSheet.add(Arrays.asList(""));
-
-        if (firstTime != null && lastTime != null) {
-            timeSheet.add(Arrays.asList("交易时间范围",
-                firstTime.format(DateTimeFormatter.ofPattern("yyyy-MM-dd")) + " ~ " +
-                lastTime.format(DateTimeFormatter.ofPattern("yyyy-MM-dd"))));
-            long days = ChronoUnit.DAYS.between(firstTime, lastTime);
-            timeSheet.add(Arrays.asList("时间跨度", days + "天"));
-        }
-        timeSheet.add(Arrays.asList(""));
-
-        timeSheet.add(Arrays.asList("【交易月份分布】"));
-        for (Map.Entry<String, Integer> entry : monthCountMap.entrySet()) {
-            timeSheet.add(Arrays.asList(entry.getKey(), entry.getValue() + "笔"));
-        }
-        timeSheet.add(Arrays.asList(""));
-
-        timeSheet.add(Arrays.asList("【工作日/周末对比】"));
-        String[] weekdays = {"周一", "周二", "周三", "周四", "周五", "周六", "周日"};
-        int weekdayTotal = 0;
-        int weekendTotal = 0;
-        for (int d = 1; d <= 7; d++) {
-            Integer count = weekdayCountMap.get(d);
-            if (count != null) {
-                timeSheet.add(Arrays.asList(weekdays[d - 1], count + "笔"));
-                if (d <= 5) weekdayTotal += count;
-                else weekendTotal += count;
-            }
-        }
-        timeSheet.add(Arrays.asList(""));
-        timeSheet.add(Arrays.asList("工作日合计", weekdayTotal + "笔"));
-        timeSheet.add(Arrays.asList("周末合计", weekendTotal + "笔"));
-        timeSheet.add(Arrays.asList(""));
-
-        timeSheet.add(Arrays.asList("【小时分布】"));
-        for (Map.Entry<Integer, Integer> entry : hourCountMap.entrySet()) {
-            String hourRange = String.format("%02d:00-%02d:00", entry.getKey(), entry.getKey() + 1);
-            timeSheet.add(Arrays.asList(hourRange, entry.getValue() + "笔"));
-        }
-
-        return timeSheet;
-    }
 
 }

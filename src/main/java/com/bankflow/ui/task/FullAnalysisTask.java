@@ -392,9 +392,6 @@ public class FullAnalysisTask {
                 }
                 // 爆发期在此一次性计算，随快照下发，关注点装配与规则层只读，禁止重跑
                 List<com.bankflow.model.BurstPeriod> burstPeriods = FundBurstAnalyzer.analyze(personAll);
-                if (analysisEngine != null) {
-                    analysisEngine.getResultHolder().setFundPaths(ffResult.getFundPaths());
-                }
 
                 // 统计计算 + 风险关注点：按人口径全部显式传入，不再回写 Store 的 per-subject 字段
                 StatisticsCalculator statisticsCalculator = new StatisticsCalculator(resultStore, analysisEngine);
@@ -409,6 +406,7 @@ public class FullAnalysisTask {
                                 personAnomalyTxns,
                                 anomalyResult.isSuccess(),
                                 burstPeriods,
+                                ffResult.getFundPaths(),
                                 analysisRunId,
                                 null));
                 if (stats == null) {

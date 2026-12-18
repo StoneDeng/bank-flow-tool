@@ -1,6 +1,5 @@
 package com.bankflow.analysis.batch;
 
-import com.bankflow.analysis.AnalysisResultHolder;
 import com.bankflow.analysis.AnomalyDetectionService;
 import com.bankflow.analysis.AnomalyDetector;
 import com.bankflow.analysis.FundFlowAnalyzer;
@@ -64,16 +63,15 @@ public class PersonAnalysisBatch {
      */
     public Result analyze(String person, List<TransactionRecord> allRecords,
                           List<TransactionRecord> preTargetRecords) {
-        AnalysisResultHolder dummyHolder = new AnalysisResultHolder();
-        FundFlowService ffService = new FundFlowService(fundFlowAnalyzer.get(), dummyHolder);
+        FundFlowService ffService = new FundFlowService(fundFlowAnalyzer.get());
 
         RelationshipAnalyzer relAnalyzer = new RelationshipAnalyzer();
         relAnalyzer.init(headers);
-        RelationshipService relService = new RelationshipService(relAnalyzer, dummyHolder);
+        RelationshipService relService = new RelationshipService(relAnalyzer);
 
         AnomalyDetector anomalyDetector = new AnomalyDetector();
         anomalyDetector.init(headers);
-        AnomalyDetectionService anomalyService = new AnomalyDetectionService(anomalyDetector, dummyHolder);
+        AnomalyDetectionService anomalyService = new AnomalyDetectionService(anomalyDetector);
 
         Result result = new Result(person);
         try {

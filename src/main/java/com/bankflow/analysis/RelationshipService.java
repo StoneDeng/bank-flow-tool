@@ -16,11 +16,9 @@ public class RelationshipService {
     private static final BankFlowLogger logger = BankFlowLogger.getLogger(RelationshipService.class);
 
     private final RelationshipAnalyzer relationshipAnalyzer;
-    private final AnalysisResultHolder resultHolder;
 
-    public RelationshipService(RelationshipAnalyzer relationshipAnalyzer, AnalysisResultHolder resultHolder) {
+    public RelationshipService(RelationshipAnalyzer relationshipAnalyzer) {
         this.relationshipAnalyzer = relationshipAnalyzer;
-        this.resultHolder = resultHolder;
     }
 
     /**
@@ -90,8 +88,6 @@ public class RelationshipService {
                     suspicionLevel));
             index++;
         }
-
-        resultHolder.setRelationshipResult(exportData);
 
         return new RelationshipResult(result.toString(), exportData, relList.size(), relList);
     }

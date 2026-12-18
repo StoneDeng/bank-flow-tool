@@ -476,12 +476,12 @@ public class BankFlowUI extends JFrame implements AnalysisView {
             logSubjectSwitch(name, seq, clickT0, "skip.noController");
             return;
         }
-        if (analysisController.getResultStore().getPersonAnalysisMap().isEmpty()) {
+        if (analysisController.getResultStore().getPersonSnapshots().isEmpty()) {
             logSubjectSwitch(name, seq, clickT0, "skip.noResults");
             return;
         }
         // 无分析结果的主体不切换：否则会沿用上一个主体的数据，界面张冠李戴
-        if (!analysisController.getResultStore().getPersonAnalysisMap().containsKey(name)) {
+        if (!analysisController.getResultStore().getPersonSnapshots().containsKey(name)) {
             logSubjectSwitch(name, seq, clickT0, "skip.notSubject");
             JOptionPane.showMessageDialog(this,
                     "「" + name + "」不在本案银行流水的本方账户持有人中，无分析数据可查看。",
@@ -511,7 +511,7 @@ public class BankFlowUI extends JFrame implements AnalysisView {
     private void logSubjectSwitch(String name, long seq, long clickT0, String outcome) {
         long ms = (System.nanoTime() - clickT0) / 1_000_000;
         int personCount = analysisController != null
-                ? analysisController.getResultStore().getPersonAnalysisMap().size() : 0;
+                ? analysisController.getResultStore().getPersonSnapshots().size() : 0;
         log.info("[TIMING] click.subject=" + ms + "ms seq=" + seq + " first=" + (seq == 1)
                 + " outcome=" + outcome + " personResults=" + personCount + " name=" + name);
     }

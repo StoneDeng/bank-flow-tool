@@ -69,7 +69,8 @@ public class AnalysisController {
         this.resultStore = new AnalysisResultStore();
         this.dataDeduplicator = new DataDeduplicator();
         this.riskMapBuilder = new RiskMapBuilder();
-        this.multiSourceService = new MultiSourceIntegrationService(resultStore);
+        this.multiSourceService = new MultiSourceIntegrationService(
+                resultStore.getCaseData(), resultStore.getGlobalResults());
         this.dataLoaderService = new DataLoaderService();
         this.excelReader.setFilePostProcessor(dataLoaderService::backfillEmptyNames);
         this.taskContext = new TaskContext(this, view, resultStore, dataLoaderService,
@@ -593,9 +594,6 @@ public class AnalysisController {
         if (analysisEngine != null) {
             InternalTransferAnalyzer.Result ownTransfers =
                     InternalTransferAnalyzer.analyze(person, personAll);
-            if (analysisEngine.getResultHolder() != null) {
-                analysisEngine.getResultHolder().setFundPaths(pa.getFundPaths());
-            }
             StatisticsCalculator calculator = new StatisticsCalculator(resultStore, analysisEngine);
             com.bankflow.analysis.result.Totals previousTotals = new com.bankflow.analysis.result.Totals(
                     pa.getTotalIncome(), pa.getTotalExpense(), pa.getTotalTransactionAmount(),
@@ -604,7 +602,7 @@ public class AnalysisController {
             StatisticsCalculator.Output out = calculator.recalculate(new StatisticsCalculator.Input(
                     person, personAll, personAll, 10, 10, ownTransfers, summary,
                     pa.getAnomalyTransactions(), pa.isAnomalyAnalysisSucceeded(), pa.getBurstPeriods(),
-                    pa.getAnalysisRunId(), previousTotals));
+                    pa.getFundPaths(), pa.getAnalysisRunId(), previousTotals));
             if (out != null) {
                 // 按人替换 Map 值：分类刷新后的统计口径整体换入新快照，其他字段沿用原值
                 com.bankflow.analysis.AccountProfileService.SubjectConcentration concentration =

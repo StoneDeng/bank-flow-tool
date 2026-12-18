@@ -67,7 +67,8 @@ class MultiSourceStatusTest {
         writeTaxWorkbook(taxDir.resolve("张三_110101199001011234_案件_个人所得税.xlsx"));
 
         AnalysisResultStore store = new AnalysisResultStore();
-        MultiSourceIntegrationService service = new MultiSourceIntegrationService(store);
+        MultiSourceIntegrationService service = new MultiSourceIntegrationService(
+                store.getCaseData(), store.getGlobalResults());
         service.setCaseDirs(Collections.singletonList(tmp.toFile()));
 
         service.scanMultiSourceRelationships(NOOP);
@@ -106,7 +107,8 @@ class MultiSourceStatusTest {
         Files.createDirectories(tmp.resolve("自然资源部全国总库（定向查询）"));
 
         AnalysisResultStore store = new AnalysisResultStore();
-        MultiSourceIntegrationService service = new MultiSourceIntegrationService(store);
+        MultiSourceIntegrationService service = new MultiSourceIntegrationService(
+                store.getCaseData(), store.getGlobalResults());
         service.setCaseDirs(Collections.singletonList(tmp.toFile()));
 
         service.scanMultiSourceRelationships(NOOP);

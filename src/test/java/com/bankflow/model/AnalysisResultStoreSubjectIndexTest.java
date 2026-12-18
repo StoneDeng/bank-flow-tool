@@ -21,17 +21,19 @@ class AnalysisResultStoreSubjectIndexTest {
 
         store.prebuildSubjectTransactionIndex();
 
-        Field indexField = AnalysisResultStore.class.getDeclaredField("subjectTransactionIndex");
+        Field indexField = com.bankflow.analysis.result.GlobalAnalysisResults.class
+                .getDeclaredField("subjectTransactionIndex");
         indexField.setAccessible(true);
-        Field sourceField = AnalysisResultStore.class.getDeclaredField("subjectIndexSource");
+        Field sourceField = com.bankflow.analysis.result.GlobalAnalysisResults.class
+                .getDeclaredField("subjectIndexSource");
         sourceField.setAccessible(true);
-        assertNotNull(indexField.get(store));
-        assertSame(records, sourceField.get(store));
+        assertNotNull(indexField.get(store.getGlobalResults()));
+        assertSame(records, sourceField.get(store.getGlobalResults()));
 
         store.setDeduplicatedTransactions(Arrays.asList(record("王五")));
 
-        assertNull(indexField.get(store));
-        assertNull(sourceField.get(store));
+        assertNull(indexField.get(store.getGlobalResults()));
+        assertNull(sourceField.get(store.getGlobalResults()));
     }
 
     private static TransactionRecord record(String name) {

@@ -5,7 +5,7 @@ import com.bankflow.io.multisource.BusinessRegistrationParser;
 import com.bankflow.io.multisource.CaseScanIndex;
 import com.bankflow.io.multisource.CaseScanner;
 import com.bankflow.io.multisource.CounterpartyExtractor;
-import com.bankflow.analysis.result.AnalysisResultStore;
+import com.bankflow.analysis.result.GlobalAnalysisResults;
 import com.bankflow.model.BankAccountInfo;
 import com.bankflow.model.CompanyAffiliation;
 import com.bankflow.model.CompanyRegistration;
@@ -36,7 +36,10 @@ public class MultiSourceIntegrationService {
         void onLog(String message);
     }
 
-    private final AnalysisResultStore resultStore;
+    /** 案件输入写入端：多源采集记录与采集状态直接写入案件数据容器 */
+    private final com.bankflow.model.CaseData caseData;
+    /** 分析产出写入端：跨主体碰撞/地址/车牌结果直接写入全局分析结果容器 */
+    private final GlobalAnalysisResults globalResults;
     private List<File> caseDirs;
 
     /** 本轮分析的目录扫描索引（setCaseDirs 时重置） */
@@ -48,8 +51,13 @@ public class MultiSourceIntegrationService {
      */
     private List<PersonInfo> pendingCombinedPersons;
 
-    public MultiSourceIntegrationService(AnalysisResultStore resultStore) {
-        this.resultStore = resultStore;
+    /**
+     * 显式 sink 构造：多源扫描只写入这两个容器，不依赖整个 Store 门面。
+     */
+    public MultiSourceIntegrationService(com.bankflow.model.CaseData caseData,
+                                         GlobalAnalysisResults globalResults) {
+        this.caseData = caseData;
+        this.globalResults = globalResults;
     }
 
     public void setCaseDirs(List<File> caseDirs) {
@@ -102,7 +110,7 @@ public class MultiSourceIntegrationService {
                 mergeDataSourceStatuses(part.sourceStatuses);
             }
             pendingCombinedPersons = persons;
-            resultStore.setMultiSourceRelationships(relationships);
+            caseData.setMultiSourceRelationships(relationships);
 
             if (!relationships.isEmpty()) {
                 listener.onLog("多源关系扫描完成：发现 " + relationships.size() + " 条关系\n");
@@ -129,7 +137,7 @@ public class MultiSourceIntegrationService {
 
         try {
             Map<String, PersonInfo> personMap = new LinkedHashMap<>();
-            Set<String> bankFlowNames = resultStore.getUniqueNames();
+            Set<String> bankFlowNames = caseData.getUniqueNames();
             if (bankFlowNames != null) {
                 for (String name : bankFlowNames) {
                     PersonInfo p = new PersonInfo(name);
@@ -181,7 +189,7 @@ public class MultiSourceIntegrationService {
             }
 
             List<PersonInfo> allPersons = new ArrayList<>(personMap.values());
-            resultStore.setAllPersons(allPersons);
+            caseData.setAllPersons(allPersons);
             listener.onLog("全量目标人员列表生成完成\n");
         } catch (Exception e) {
             listener.onLog("全量人物列表生成失败：" + e.getMessage() + "\n");
@@ -205,8 +213,8 @@ public class MultiSourceIntegrationService {
             CounterpartyExtractor extractor = new CounterpartyExtractor();
             // 本方主体名单直接放行，避免匿名化主体名（如“1号”）被名字校验误杀
             Map<String, List<CounterpartyRelation>> relations =
-                    extractor.extract(data, headers, resultStore.getUniqueNames());
-            resultStore.setCounterpartyRelations(relations);
+                    extractor.extract(data, headers, caseData.getUniqueNames());
+            caseData.setCounterpartyRelations(relations);
 
             int totalRelations = relations.values().stream().mapToInt(List::size).sum();
             listener.onLog("交易对方提取完成：" + relations.size() + " 个账户持有人，共 " + totalRelations + " 个关联人\n");
@@ -221,7 +229,7 @@ public class MultiSourceIntegrationService {
      * 采用反向映射：先建全局索引（关联人姓名→出现位置），再拿多源关系去匹配
      */
     public void mergeMultiSourceRelationsToCounterparties(ProgressListener listener) {
-        List<RelationshipInfo> multiSourceRels = resultStore.getMultiSourceRelationships();
+        List<RelationshipInfo> multiSourceRels = caseData.getMultiSourceRelationships();
         if (multiSourceRels == null || multiSourceRels.isEmpty()) {
             listener.onLog("多源关系为空，跳过合并\n");
             return;
@@ -229,10 +237,10 @@ public class MultiSourceIntegrationService {
 
         listener.onLog("开始合并多源关系，共 " + multiSourceRels.size() + " 条\n");
 
-        Map<String, List<CounterpartyRelation>> counterpartyRels = resultStore.getCounterpartyRelations();
+        Map<String, List<CounterpartyRelation>> counterpartyRels = caseData.getCounterpartyRelations();
         if (counterpartyRels == null) {
             counterpartyRels = new LinkedHashMap<>();
-            resultStore.setCounterpartyRelations(counterpartyRels);
+            caseData.setCounterpartyRelations(counterpartyRels);
         }
 
         listener.onLog("当前关联人列表账户持有人: " + counterpartyRels.keySet() + "\n");
@@ -407,7 +415,7 @@ public class MultiSourceIntegrationService {
      * 执行跨主体碰撞分析
      */
     public void performCollisionAnalysis(ProgressListener listener) {
-        Map<String, List<CounterpartyRelation>> counterpartyRels = resultStore.getCounterpartyRelations();
+        Map<String, List<CounterpartyRelation>> counterpartyRels = caseData.getCounterpartyRelations();
         if (counterpartyRels == null || counterpartyRels.size() < 2) {
             listener.onLog("交集分析：分析主体不足2个，跳过\n");
             return;
@@ -419,7 +427,7 @@ public class MultiSourceIntegrationService {
         try {
             CollisionAnalyzer analyzer = new CollisionAnalyzer();
             CollisionAnalyzer.CollisionResult result = analyzer.analyze(counterpartyRels);
-            resultStore.setCollisionResult(result);
+            globalResults.setCollisionResult(result);
 
             int pointCount = result.getCollisionPoints().size();
             int chainCount = result.getChains().size();
@@ -480,21 +488,21 @@ public class MultiSourceIntegrationService {
                     taxIncomes.addAll(taxParser.parseIncomeRecords(match.getDirectory()));
                 }
             }
-            resultStore.setPropertyRecords(properties);
-            int uniquePropertyUnits = resultStore.getUniquePropertyUnitCount();
+            caseData.setPropertyRecords(properties);
+            int uniquePropertyUnits = caseData.getUniquePropertyUnitCount();
             listener.onLog("  房产记录：" + properties.size() + " 条（按权利人+单元去重后 " + uniquePropertyUnits + " 套）\n");
             for (PropertyRecord p : properties) {
                 listener.onLog("    " + p.getOwnerName() + " - " + p.getLocation() +
                     (p.getTransactionAmount() != null ? " (" + p.getTransactionAmount() + "元)" : "") + "\n");
             }
 
-            resultStore.setVehicleRecords(vehicles);
+            caseData.setVehicleRecords(vehicles);
             listener.onLog("  车辆记录：" + vehicles.size() + " 条\n");
             for (VehicleRecord v : vehicles) {
                 listener.onLog("    " + v.getOwnerName() + " - " + v.getBrand() + " " + v.getPlateNumber() +
                     " (" + v.getStatus() + ")\n");
             }
-            resultStore.setTaxIncomeRecords(taxIncomes);
+            caseData.setTaxIncomeRecords(taxIncomes);
             listener.onLog("  个税申报月度收入：" + taxIncomes.size() + " 条\n");
             // 采集状态只由 CaseScanIndex 单次扫描产出，这里不再二次写入，避免文件数/记录数重复累加
             listener.onLog("家庭资产数据解析完成\n");
@@ -515,10 +523,10 @@ public class MultiSourceIntegrationService {
     /** 写入/合并单个数据源状态 */
     private void putDataSourceStatus(DataSourceStatus incoming) {
         if (incoming == null) return;
-        Map<DataSourceKey, DataSourceStatus> target = resultStore.getDataSourceStatusMap();
+        Map<DataSourceKey, DataSourceStatus> target = caseData.getDataSourceStatusMap();
         if (target == null) {
             target = new LinkedHashMap<>();
-            resultStore.setDataSourceStatusMap(target);
+            caseData.setDataSourceStatusMap(target);
         }
         DataSourceStatus existing = target.get(incoming.getKey());
         if (existing == null) {
@@ -558,7 +566,7 @@ public class MultiSourceIntegrationService {
             }
 
             if (!allBankAccounts.isEmpty()) {
-                resultStore.setBankAccountInfoMap(allBankAccounts);
+                caseData.setBankAccountInfoMap(allBankAccounts);
                 int totalAccounts = allBankAccounts.values().stream().mapToInt(List::size).sum();
                 listener.onLog("  银行账户信息：" + allBankAccounts.size() + " 人，共 " + totalAccounts + " 个账户\n");
                 for (Map.Entry<String, List<BankAccountInfo>> entry : allBankAccounts.entrySet()) {
@@ -600,7 +608,7 @@ public class MultiSourceIntegrationService {
                 }
             }
 
-            resultStore.setParsedAffiliations(new ArrayList<>(merged.values()));
+            caseData.setParsedAffiliations(new ArrayList<>(merged.values()));
             listener.onLog("  人企任职关系：" + merged.size() + " 条\n");
 
             // 法人股东（企业持股企业）
@@ -614,7 +622,7 @@ public class MultiSourceIntegrationService {
                     }
                 }
             }
-            resultStore.setParsedCompanyShareholders(new ArrayList<>(corpShareholders.values()));
+            caseData.setParsedCompanyShareholders(new ArrayList<>(corpShareholders.values()));
             if (!corpShareholders.isEmpty()) {
                 listener.onLog("  法人股东关系：" + corpShareholders.size() + " 条\n");
             }
@@ -657,7 +665,7 @@ public class MultiSourceIntegrationService {
                 }
             }
 
-            resultStore.setCompanyRegistrationMap(merged);
+            caseData.setCompanyRegistrationMap(merged);
             if (!merged.isEmpty()) {
                 listener.onLog("  企业登记信息：" + merged.size() + " 家\n");
                 for (CompanyRegistration reg : merged.values()) {
@@ -688,7 +696,7 @@ public class MultiSourceIntegrationService {
         listener.onProgress(60, "地址交集分析...");
         listener.onLog("开始地址交集分析...\n");
         try {
-            List<PersonInfo> allPersons = resultStore.getAllPersons();
+            List<PersonInfo> allPersons = caseData.getAllPersons();
             Map<String, PersonInfo> allPersonsMap = new LinkedHashMap<>();
             if (allPersons != null) {
                 for (PersonInfo p : allPersons) {
@@ -696,8 +704,8 @@ public class MultiSourceIntegrationService {
                 }
             }
 
-            List<PropertyRecord> properties = resultStore.getPropertyRecords();
-            List<VehicleRecord> vehicles = resultStore.getVehicleRecords();
+            List<PropertyRecord> properties = caseData.getPropertyRecords();
+            List<VehicleRecord> vehicles = caseData.getVehicleRecords();
 
             AddressAnalyzer analyzer = new AddressAnalyzer();
 
@@ -709,7 +717,7 @@ public class MultiSourceIntegrationService {
             // 1.1 企业注册地址（市场监管统一社会信用代码定向查询）汇入地址池：
             // 多家关联企业注册在同一地址是空壳/关联识别的关键证据
             int companyAddrCount = 0;
-            Map<String, CompanyRegistration> companyRegs = resultStore.getCompanyRegistrationMap();
+            Map<String, CompanyRegistration> companyRegs = caseData.getCompanyRegistrationMap();
             if (companyRegs != null && !companyRegs.isEmpty()) {
                 allEntries = new ArrayList<>(allEntries);
                 for (CompanyRegistration reg : companyRegs.values()) {
@@ -727,7 +735,7 @@ public class MultiSourceIntegrationService {
             listener.onProgress(61, "地址交集分析：分组比对（共" + allEntries.size() + "条地址）...");
             AddressAnalyzer.AddressCollisionAnalysisResult collisionResult =
                     analyzer.analyzeCollisionEntries(allEntries);
-            resultStore.setAddressCollisions(collisionResult.collisions);
+            globalResults.setAddressCollisions(collisionResult.collisions);
             listener.onLog("  地址交集：发现 " + collisionResult.collisions.size() + " 处共用地址\n");
             for (AddressAnalyzer.AddressCollisionResult c : collisionResult.collisions) {
                 listener.onLog("    " + c.displayAddress + " → " + String.join("、", c.personNames) + "\n");
@@ -736,7 +744,7 @@ public class MultiSourceIntegrationService {
             // 2. 地址一致性校验
             List<AddressAnalyzer.AddressInconsistency> inconsistencies =
                     analyzer.checkAddressConsistency(allPersonsMap, properties);
-            resultStore.setAddressInconsistencies(inconsistencies);
+            globalResults.setAddressInconsistencies(inconsistencies);
             if (!inconsistencies.isEmpty()) {
                 listener.onLog("  地址不一致：" + inconsistencies.size() + " 人\n");
                 for (AddressAnalyzer.AddressInconsistency inc : inconsistencies) {
@@ -746,10 +754,10 @@ public class MultiSourceIntegrationService {
 
             // 3. 将"同住址"关系合并到多源关系
             if (collisionResult.relationships != null && !collisionResult.relationships.isEmpty()) {
-                List<RelationshipInfo> existingRels = resultStore.getMultiSourceRelationships();
+                List<RelationshipInfo> existingRels = caseData.getMultiSourceRelationships();
                 if (existingRels == null) {
                     existingRels = new ArrayList<>();
-                    resultStore.setMultiSourceRelationships(existingRels);
+                    caseData.setMultiSourceRelationships(existingRels);
                 }
                 existingRels.addAll(collisionResult.relationships);
                 listener.onLog("  已将 " + collisionResult.relationships.size() + " 条同住址关系合并到多源关系\n");
@@ -773,7 +781,7 @@ public class MultiSourceIntegrationService {
             List<PlateCollisionAnalyzer.PlateEntry> entries = new ArrayList<>();
 
             // 1. 车辆登记（公安部机动车）：所有人 + 号牌
-            List<VehicleRecord> vehicles = resultStore.getVehicleRecords();
+            List<VehicleRecord> vehicles = caseData.getVehicleRecords();
             if (vehicles != null) {
                 for (VehicleRecord v : vehicles) {
                     PlateCollisionAnalyzer.PlateEntry vehicleEntry = new PlateCollisionAnalyzer.PlateEntry(
@@ -786,7 +794,7 @@ public class MultiSourceIntegrationService {
 
             // 2. 同车违章：一条关系同时关联主体与同车人，两边都记到同一个车牌上
             int sameCarRows = 0;
-            List<RelationshipInfo> relations = resultStore.getMultiSourceRelationships();
+            List<RelationshipInfo> relations = caseData.getMultiSourceRelationships();
             if (relations != null) {
                 for (RelationshipInfo rel : relations) {
                     if (rel.getRelationshipType() == null || !rel.getRelationshipType().contains("同车违章")) continue;
@@ -834,8 +842,8 @@ public class MultiSourceIntegrationService {
 
             PlateCollisionAnalyzer.PlateCollisionAnalysisResult result =
                     new PlateCollisionAnalyzer().analyze(entries);
-            resultStore.setPlateEntries(result.entries);
-            resultStore.setPlateCollisions(result.collisions);
+            globalResults.setPlateEntries(result.entries);
+            globalResults.setPlateCollisions(result.collisions);
 
             listener.onLog("  车牌关联：车辆登记 " + (vehicles != null ? vehicles.size() : 0)
                     + " 条、同车违章 " + sameCarRows + " 条、机动车违章 " + violationRows + " 条\n");
