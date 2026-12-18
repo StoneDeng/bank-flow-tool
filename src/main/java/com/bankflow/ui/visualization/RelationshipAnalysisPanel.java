@@ -830,8 +830,8 @@ public class RelationshipAnalysisPanel extends JPanel {
     }
 
     /**
-     * 对手方缺失行的逐笔调整弹窗：没有对手方聚合口径，先列出该行流水供选一笔，
-     * 再按「大类 → 子类」选择，只覆盖选中的那一笔。
+     * 对手方缺失行的逐笔调整弹窗：没有对手方聚合口径，先列出该行流水供选一笔或多笔
+     * （Ctrl 点选 / Shift 连选），再按「大类 → 子类」选择，一次覆盖所选的全部流水。
      * 视觉复用 UIComponents 的标题/表格/按钮与 UIConstants 令牌，不新造颜色字体。
      */
     private void showMissingPartyAdjustDialog(List<TransactionCategoryAnalyzer.PeriodRecord> records) {
@@ -844,8 +844,8 @@ public class RelationshipAnalysisPanel extends JPanel {
         JPanel head = new JPanel(new BorderLayout(0, UIConstants.SPACING_XS));
         head.setOpaque(false);
         head.add(UIComponents.sectionHeader("调整对手方缺失流水"), BorderLayout.NORTH);
-        JLabel tip = new JLabel("<html>对手方缺失没有对手方聚合口径：先选要调整的那一笔，再选大类 → 子类，"
-                + "只覆盖选中的这一笔；大类随子类自动确定。</html>");
+        JLabel tip = new JLabel("<html>对手方缺失没有对手方聚合口径：先在逐笔列表选一笔或多笔（Ctrl 点选 / Shift 连选），"
+                + "再选大类 → 子类，一次覆盖所选的流水；大类随子类自动确定。</html>");
         tip.setFont(SMALL_FONT);
         tip.setForeground(UIConstants.TEXT_SECONDARY);
         head.add(tip, BorderLayout.CENTER);
@@ -873,7 +873,8 @@ public class RelationshipAnalysisPanel extends JPanel {
         for (int i = 0; i < widths.length; i++) {
             table.getColumnModel().getColumn(i).setPreferredWidth(widths[i]);
         }
-        table.setSelectionMode(ListSelectionModel.SINGLE_SELECTION);
+        // 与 Swing 表格默认交互一致：多选区间选择，支持 Ctrl 点选 / Shift 连选
+        table.setSelectionMode(ListSelectionModel.MULTIPLE_INTERVAL_SELECTION);
         if (table.getRowCount() > 0) table.setRowSelectionInterval(0, 0);
         JScrollPane scroll = UIComponents.cardTable(table);
         scroll.setPreferredSize(new Dimension(620, 230));
@@ -911,9 +912,9 @@ public class RelationshipAnalysisPanel extends JPanel {
         cancel.addActionListener(e -> closeDialogOf(root));
         JButton ok = UIComponents.primaryButton("确定");
         ok.addActionListener(e -> {
-            int row = table.getSelectedRow();
-            if (row < 0) {
-                UIComponents.showInfo(root, "请选择要调整的那一笔流水。", "调整分类");
+            int[] rows = table.getSelectedRows();
+            if (rows == null || rows.length == 0) {
+                UIComponents.showInfo(root, "请至少选择一笔要调整的流水。", "调整分类");
                 return;
             }
             String major = (String) majorCombo.getSelectedItem();
@@ -926,8 +927,13 @@ public class RelationshipAnalysisPanel extends JPanel {
                 UIComponents.showInfo(root, "请选择子类。", "调整分类");
                 return;
             }
+            List<TransactionCategoryAnalyzer.PeriodRecord> picked = new ArrayList<>(rows.length);
+            for (int row : rows) {
+                if (row >= 0 && row < records.size()) picked.add(records.get(row));
+            }
+            if (picked.isEmpty()) return;
             closeDialogOf(root);
-            applyManualCategory(java.util.Collections.singletonList(records.get(row)), sub);
+            applyManualCategory(picked, sub);
         });
         buttons.add(cancel);
         buttons.add(ok);

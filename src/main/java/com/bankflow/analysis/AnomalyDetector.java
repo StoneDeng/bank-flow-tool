@@ -222,12 +222,18 @@ public class AnomalyDetector implements Analyzer {
         // "存入"单独精确匹配（避免"转账存入"等被CONTAINS误命中）
         boolean exactDepositMatch = tradeSummary != null && "存入".equals(tradeSummary.trim());
         if (transferTradeType) {
-            // 交易类型写「转账」时，只认摘要里的现金专属字样（现金/现钞/ATM/自助/柜台/存现/取现/卡存卡取），
-            // 不用整张存现词表，避免「转账存款」这类普通转账被误判成现金
+            // 交易类型写「转账」时，只认摘要里的现金专属字样（现金/现钞/ATM/自助存取设备/柜台/存现/取现/卡存卡取），
+            // 不用整张存现词表，避免「转账存款」这类普通转账被误判成现金。
+            // 「自助」只认指向现金设备的完整短语，不能用裸词：否则「无卡自助消费」「自助缴费」「自助充值」
+            // 这类消费语义会被误判成现金存取。
             boolean cashSpecific = tradeSummary != null && (
                     tradeSummary.contains("现金") || tradeSummary.contains("现钞")
                             || tradeSummary.contains("ATM") || tradeSummary.contains("ＡＴＭ")
-                            || tradeSummary.contains("自助") || tradeSummary.contains("柜台")
+                            || tradeSummary.contains("自助存款") || tradeSummary.contains("自助取款")
+                            || tradeSummary.contains("自助设备") || tradeSummary.contains("自助柜员机")
+                            || tradeSummary.contains("自助终端存款") || tradeSummary.contains("自助存入")
+                            || tradeSummary.contains("自助取出")
+                            || tradeSummary.contains("柜台")
                             || tradeSummary.contains("柜面") || tradeSummary.contains("存现")
                             || tradeSummary.contains("取现") || tradeSummary.contains("取款")
                             || tradeSummary.contains("卡存") || tradeSummary.contains("卡取")
