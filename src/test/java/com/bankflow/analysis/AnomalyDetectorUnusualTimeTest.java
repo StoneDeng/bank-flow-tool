@@ -1,5 +1,6 @@
 package com.bankflow.analysis;
 
+import com.bankflow.config.ConfigUtils;
 import com.bankflow.model.TransactionRecord;
 import org.junit.jupiter.api.Test;
 
@@ -53,6 +54,75 @@ class AnomalyDetectorUnusualTimeTest {
     void salaryAndWealthAreNotExcluded() {
         assertEquals(1, unusualTimeCount(record("工资代发", "张三", "某公司")));
         assertEquals(1, unusualTimeCount(record("基金申购", "张三", "某基金公司")));
+    }
+
+    // ==================== 时间窗口边界（22:00 ~ 次日 06:00） ====================
+
+    @Test
+    void windowStartsAt2200Inclusive() {
+        assertEquals(0, unusualTimeCountAt(LocalDateTime.of(2025, 3, 1, 21, 59, 59)),
+                "21:59:59 不在窗口内");
+        assertEquals(1, unusualTimeCountAt(LocalDateTime.of(2025, 3, 1, 22, 0, 0)),
+                "22:00:00 是窗口左端点，应命中");
+    }
+
+    @Test
+    void windowEndsAt0600Exclusive() {
+        assertEquals(1, unusualTimeCountAt(LocalDateTime.of(2025, 3, 1, 5, 59, 59)),
+                "05:59:59 仍在窗口内");
+        assertEquals(0, unusualTimeCountAt(LocalDateTime.of(2025, 3, 1, 6, 0, 0)),
+                "06:00:00 已出窗口");
+    }
+
+    @Test
+    void midnightZeroTimestampIsTreatedAsUnknownTime() {
+        assertEquals(0, unusualTimeCountAt(LocalDateTime.of(2025, 3, 1, 0, 0, 0)),
+                "00:00:00 视为缺失时间，是常见补零值，不应报异常");
+        assertEquals(1, unusualTimeCountAt(LocalDateTime.of(2025, 3, 1, 0, 0, 1)),
+                "00:00:01 是真实时间，应命中窗口");
+    }
+
+    @Test
+    void cashTransactionIsExcludedFromUnusualTime() {
+        // 现金存取另有专门检测，避免同一笔重复计入两类异常
+        assertEquals(0, unusualTimeCountAt(LocalDateTime.of(2025, 3, 1, 23, 0, 0), "ATM取现"));
+    }
+
+    // ==================== 金额阈值边界 ====================
+
+    @Test
+    void amountThresholdBoundary() {
+        BigDecimal threshold = BigDecimal.valueOf(ConfigUtils.getUnusualTimeMinAmount());
+        LocalDateTime night = LocalDateTime.of(2025, 3, 1, 23, 0);
+
+        assertEquals(1, unusualTimeCountAt(night, threshold.toPlainString(), "跨行转账"),
+                "金额等于阈值应命中");
+        assertEquals(0, unusualTimeCountAt(night, threshold.subtract(new BigDecimal("0.01")).toPlainString(), "跨行转账"),
+                "金额低于阈值 1 分钱不应命中");
+    }
+
+    private int unusualTimeCountAt(LocalDateTime time) {
+        return unusualTimeCountAt(time, "500000", "跨行转账");
+    }
+
+    private int unusualTimeCountAt(LocalDateTime time, String tradeType) {
+        return unusualTimeCountAt(time, "500000", tradeType);
+    }
+
+    private int unusualTimeCountAt(LocalDateTime time, String amount, String tradeType) {
+        TransactionRecord record = TransactionRecord.builder()
+                .name("张三")
+                .counterparty("李四")
+                .amount(new BigDecimal(amount))
+                .debitCredit("出")
+                .time(time)
+                .tradeType(tradeType)
+                .summary(tradeType)
+                .build();
+        AnomalyDetector detector = new AnomalyDetector();
+        detector.init(null);
+        return detector.detectFromRecords(Collections.singletonList(record))
+                .getUnusualTimeTransactions().size();
     }
 
     private int unusualTimeCount(TransactionRecord record) {
