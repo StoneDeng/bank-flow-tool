@@ -3,18 +3,15 @@ package com.bankflow.analysis;
 import com.bankflow.model.TransactionRecord;
 import com.bankflow.util.BankFlowLogger;
 import com.bankflow.util.DataFilterUtil;
-import com.bankflow.analysis.RelationshipAnalyzer;
 
 import java.math.BigDecimal;
-import java.util.ArrayList;
-import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.function.BiConsumer;
 
 /**
  * 分析服务类 - 分析器调度器（瘦门面层）
- * 负责注册、管理和调度所有分析器，并将业务编排委托给各专业子服务。
+ * 负责持有各专业分析器与子服务，并将业务编排委托给子服务。
  *
  * 子服务分工：
  * - FundFlowService        : 资金流向追踪
@@ -28,8 +25,6 @@ import java.util.function.BiConsumer;
 public class AnalysisService implements BankFlowAnalyzer {
 
     private static final BankFlowLogger logger = BankFlowLogger.getLogger(AnalysisService.class);
-
-    private final Map<String, Analyzer> analyzers = new LinkedHashMap<>();
 
     // ======== 基础分析器 ========
     private final BasicFlowAnalyzer basicAnalyzer;
@@ -47,22 +42,12 @@ public class AnalysisService implements BankFlowAnalyzer {
     private final AnomalyDetectionService anomalyDetectionService;
     private final AccountProfileService accountProfileService;
 
-    // ======== BankFlowAnalyzer 状态 ========
-    private double amountThreshold;
-    private BiConsumer<Integer, String> progressUpdater;
-
     public AnalysisService() {
         this.basicAnalyzer = new BasicFlowAnalyzer();
         this.fundFlowAnalyzer = new FundFlowAnalyzer();
         this.relationshipAnalyzer = new RelationshipAnalyzer();
         this.incomeExpenseAnalyzer = new IncomeExpenseAnalyzer();
-
-        // 注册策略分析器
-        registerAnalyzer(fundFlowAnalyzer);
-        registerAnalyzer(relationshipAnalyzer);
         AnomalyDetector anomalyDetector = new AnomalyDetector();
-        registerAnalyzer(anomalyDetector);
-        registerAnalyzer(incomeExpenseAnalyzer);
 
         // 初始化子服务
         this.fundFlowService = new FundFlowService(fundFlowAnalyzer);
@@ -73,67 +58,10 @@ public class AnalysisService implements BankFlowAnalyzer {
         logger.info("AnalysisService 初始化完成");
     }
 
-    // ======== 分析器注册/调度 ========
-
-    public void registerAnalyzer(Analyzer analyzer) {
-        analyzers.put(analyzer.getName(), analyzer);
-        logger.info("已注册分析器: " + analyzer.getName());
-    }
-
-    public AnalysisResult analyze(String analyzerName, List<List<String>> data, AnalysisContext context) {
-        Analyzer analyzer = analyzers.get(analyzerName);
-        if (analyzer == null) {
-            logger.warn("未知分析器: " + analyzerName);
-            throw new IllegalArgumentException("未知分析器: " + analyzerName);
-        }
-        logger.info("开始执行分析: " + analyzerName);
-        AnalysisResult result = analyzer.analyze(data, context);
-        return result;
-    }
-
-    public Map<String, AnalysisResult> analyzeAll(List<List<String>> data, AnalysisContext context) {
-        Map<String, AnalysisResult> results = new LinkedHashMap<>();
-        for (Analyzer analyzer : analyzers.values()) {
-            try {
-                AnalysisResult result = analyzer.analyze(data, context);
-                results.put(analyzer.getName(), result);
-            } catch (Exception e) {
-                logger.error("分析器 " + analyzer.getName() + " 执行失败: " + e.getMessage(), e);
-            }
-        }
-        return results;
-    }
-
-    public List<List<String>> getExportData(String analyzerName) {
-        Analyzer analyzer = analyzers.get(analyzerName);
-        return analyzer != null ? analyzer.getExportData() : new ArrayList<>();
-    }
-
-    public List<String> getRegisteredAnalyzerNames() {
-        return new ArrayList<>(analyzers.keySet());
-    }
-
-    public Analyzer getAnalyzer(String analyzerName) {
-        return analyzers.get(analyzerName);
-    }
-
-    public void clearAnalyzers() {
-        analyzers.clear();
-        logger.info("分析器已全部清除");
-    }
-
     // ======== 子服务访问 ========
-
-    public FundFlowService getFundFlowService() {
-        return fundFlowService;
-    }
 
     public RelationshipService getRelationshipService() {
         return relationshipService;
-    }
-
-    public AnomalyDetectionService getAnomalyDetectionService() {
-        return anomalyDetectionService;
     }
 
     public AccountProfileService getAccountProfileService() {
@@ -161,14 +89,6 @@ public class AnalysisService implements BankFlowAnalyzer {
         if (basicAnalyzer != null) basicAnalyzer.clear();
         if (incomeExpenseAnalyzer != null) incomeExpenseAnalyzer.clear();
 
-        for (Analyzer analyzer : analyzers.values()) {
-            try {
-                analyzer.clear();
-            } catch (Exception e) {
-                logger.warn("清理分析器 " + analyzer.getName() + " 失败: " + e.getMessage());
-            }
-        }
-
         logger.info("分析结果已清除");
     }
 
@@ -176,13 +96,11 @@ public class AnalysisService implements BankFlowAnalyzer {
 
     @Override
     public void setAmountThreshold(double amountThreshold) {
-        this.amountThreshold = amountThreshold;
         basicAnalyzer.setAmountThreshold(amountThreshold);
     }
 
     @Override
     public void setProgressUpdater(BiConsumer<Integer, String> updater) {
-        this.progressUpdater = updater;
         basicAnalyzer.setProgressUpdater(updater);
     }
 
@@ -202,11 +120,6 @@ public class AnalysisService implements BankFlowAnalyzer {
     @Override
     public Map<String, Object> getAnalysisResult() {
         return basicAnalyzer.getAnalysisResult();
-    }
-
-    @Override
-    public Map<String, Object> getDepositWithdrawalAnalysis() {
-        return basicAnalyzer.getDepositWithdrawalAnalysis();
     }
 
     // ======== 收支分析（薄代理） ========

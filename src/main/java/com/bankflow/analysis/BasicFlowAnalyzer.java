@@ -1,6 +1,5 @@
 package com.bankflow.analysis;
 
-import com.bankflow.exception.AnalysisException;
 import com.bankflow.model.TransactionRecord;
 import com.bankflow.util.BankFlowLogger;
 import com.bankflow.config.ConfigUtils;
@@ -795,11 +794,6 @@ public class BasicFlowAnalyzer implements BankFlowAnalyzer {
         Map<String, Object> result = new LinkedHashMap<>();
         analysisResult.forEach((key, value) -> result.put(key, value));
         return result;
-    }
-
-    @Override
-    public Map<String, Object> getDepositWithdrawalAnalysis() {
-        return buildGlobalCashStats();
     }
 
     public Map<String, Object> getGlobalSummary() {

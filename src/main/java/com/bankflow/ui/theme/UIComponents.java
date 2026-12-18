@@ -1,7 +1,6 @@
 package com.bankflow.ui.theme;
 
 import com.bankflow.ui.UIConstants;
-import com.bankflow.ui.visualization.TabUIHelper;
 
 import javax.swing.BorderFactory;
 import javax.swing.JButton;
@@ -266,6 +265,34 @@ public final class UIComponents {
         table.setDefaultRenderer(Object.class, new ZebraCellRenderer());
     }
 
+    /**
+     * 只设字体颜色的风险等级骨架：选中=黑字，未选中按风险等级变色（极高/高→DANGER_COLOR，中→WARNING_COLOR，低→SUCCESS_COLOR，空→默认黑）。
+     * 背景完全不动，留给调用方自己管（适合 SummaryFlowPanel 这种有追踪/穿透/核查标注等多层背景通道的复杂场景）。
+     */
+    public static void applyRiskForeground(Component c, String risk, boolean isSelected) {
+        if (isSelected) {
+            c.setForeground(Color.BLACK);
+        } else {
+            if ("极高".equals(risk) || "高".equals(risk)) c.setForeground(UIConstants.DANGER_COLOR);
+            else if ("中".equals(risk)) c.setForeground(UIConstants.WARNING_COLOR);
+            else if ("低".equals(risk)) c.setForeground(UIConstants.SUCCESS_COLOR);
+            else c.setForeground(Color.BLACK);
+        }
+    }
+
+    /**
+     * 完整的"风险等级驱动"行骨架：选中=TABLE_SELECTED_BG+黑字；未选中=纯白底+风险字体色（不做斑马纹）。
+     * 内部先调 applyRiskForeground 再补背景，适合三个子页签那种简单场景。
+     */
+    public static void applyRiskRowStyle(Component c, String risk, boolean isSelected) {
+        if (isSelected) {
+            c.setBackground(UIConstants.TABLE_SELECTED_BG);
+        } else {
+            c.setBackground(UIConstants.CARD_BG);
+        }
+        applyRiskForeground(c, risk, isSelected);
+    }
+
     /** 浅灰表头渲染器 */
     public static class ModernHeaderRenderer extends DefaultTableCellRenderer {
         public ModernHeaderRenderer() {
@@ -332,7 +359,7 @@ public final class UIComponents {
                                                        boolean hasFocus, int row, int column) {
             super.getTableCellRendererComponent(table, value, isSelected, hasFocus, row, column);
             String rowRisk = riskColumn >= 0 ? (String) table.getValueAt(row, riskColumn) : null;
-            TabUIHelper.applyRiskRowStyle(this, rowRisk, isSelected);
+            applyRiskRowStyle(this, rowRisk, isSelected);
             if (column == riskColumn) {
                 if (rowRisk != null && !rowRisk.isEmpty()) setFont(UIConstants.TABLE_BOLD_FONT);
             } else if (column == directionColumn) {

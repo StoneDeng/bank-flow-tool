@@ -18,7 +18,7 @@ import java.util.stream.Collectors;
  * 关联人识别分析器
  * 用于识别与目标人员有资金往来的关联人及关系网络
  */
-public class RelationshipAnalyzer implements Analyzer {
+public class RelationshipAnalyzer {
     
     private static final BankFlowLogger logger = BankFlowLogger.getLogger(RelationshipAnalyzer.class);
     
@@ -60,7 +60,6 @@ public class RelationshipAnalyzer implements Analyzer {
     private int tradeSummaryIndex = -1;  // 交易摘要列
     private int merchantIndex = -1;  // 商户名称列（空对手方时用于补全真实消费对手方）
 
-    @Override
     public void clear() {
         nameIndex = -1;
         counterpartyIndex = -1;
@@ -939,55 +938,6 @@ public class RelationshipAnalyzer implements Analyzer {
         public int getContactCount() { return contacts.size(); }
     }
     
-    @Override
-    public String getName() {
-        return "关联人分析";
-    }
 
-    @Override
-    public AnalysisResult analyze(List<List<String>> data, AnalysisContext context) {
-        AnalysisResult result = new AnalysisResult("关联人分析");
-        
-        if (context == null || context.getTargetName() == null) {
-            return result;
-        }
-        
-        List<Relationship> relationships = identifyRelationships(data, context.getTargetName());
-        
-        result.setRecordCount(relationships.size());
-        
-        List<List<String>> exportData = new ArrayList<>();
-        exportData.add(Arrays.asList("序号", "关联人姓名", "关系类型", "交易笔数", "交易金额(元)", "净流入(元)", "可疑度"));
-        
-        int index = 1;
-        for (Relationship rel : relationships) {
-            BigDecimal netFlow = rel.getNetFlow() != null ? rel.getNetFlow() : BigDecimal.ZERO;
-            String suspicionLevel = rel.getSuspicionLevel() != null ? rel.getSuspicionLevel() : "低";
-            exportData.add(Arrays.asList(
-                String.valueOf(index),
-                rel.getName(),
-                rel.getRelationshipType(),
-                String.valueOf(rel.getTransactionCount()),
-                rel.getTotalAmount().toPlainString(),
-                netFlow.toPlainString(),
-                suspicionLevel
-            ));
-            index++;
-        }
-        
-        result.setExportData(exportData);
-        
-        StringBuilder summary = new StringBuilder();
-        summary.append("【关联人分析】\n");
-        summary.append("  目标人员：").append(context.getTargetName()).append("\n");
-        summary.append("  发现关联人：").append(relationships.size()).append(" 人\n");
-        result.setSummary(summary.toString());
-        
-        return result;
-    }
 
-    @Override
-    public List<List<String>> getExportData() {
-        return new ArrayList<>();
-    }
 }

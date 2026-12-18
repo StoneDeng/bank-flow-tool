@@ -1,5 +1,6 @@
 package com.bankflow.annotation;
 
+import com.bankflow.io.CaseDirProvider;
 import com.bankflow.util.BankFlowLogger;
 import com.bankflow.util.ColumnIndexFinder;
 import com.bankflow.util.DateTimeParser;
@@ -45,6 +46,12 @@ public class AnnotationService {
 
     /** 当前案件目录（第一个输入路径）；null 表示尚未加载 */
     private static volatile Path caseDir;
+
+    /**
+     * io 层案件级文件（关注名单/人事档案缓存/交易分类手动调整）的默认目录来源。
+     * 读取同一个静态 caseDir，未显式注入 provider 时行为与改造前完全一致。
+     */
+    public static final CaseDirProvider DEFAULT_PROVIDER = AnnotationService::getCaseDir;
     /** 标注缓存：指纹 -> 记录 */
     private static Map<String, AnnotationRecord> annotations = new LinkedHashMap<>();
     /** 案件目录不可写时降级使用的文件 */

@@ -16,7 +16,7 @@ import java.util.stream.Collectors;
  * 异常交易检测分析器
  * 用于检测银行流水中的可疑交易模式
  */
-public class AnomalyDetector implements Analyzer {
+public class AnomalyDetector {
     
     private static final BankFlowLogger logger = BankFlowLogger.getLogger(AnomalyDetector.class);
     
@@ -48,7 +48,6 @@ public class AnomalyDetector implements Analyzer {
     
     private String keywordMatchMode;
     
-    @Override
     public void clear() {
         nameIndex = -1;
         accountIndex = -1;
@@ -877,50 +876,6 @@ public class AnomalyDetector implements Analyzer {
         public void setRelatedSourceRowIndices(List<Integer> relatedSourceRowIndices) { this.relatedSourceRowIndices = relatedSourceRowIndices; }
     }
 
-    @Override
-    public String getName() {
-        return "异常交易检测";
-    }
 
-    @Override
-    public AnalysisResult analyze(List<List<String>> data, AnalysisContext context) {
-        AnalysisResult result = new AnalysisResult("异常交易检测");
-        
-        if (context != null) {
-            if (context.getAmountThreshold() != null) {
-                this.largeAmountThreshold = context.getAmountThreshold();
-            }
-            if (context.getCashThreshold() != null) {
-                this.cashTransactionThreshold = context.getCashThreshold();
-            }
-            if (context.getSplittingTimeThreshold() > 0) {
-                this.splittingThreshold = context.getSplittingTimeThreshold();
-            }
-            if (context.getSplittingAmountThreshold() != null) {
-                this.splittingAmountThreshold = context.getSplittingAmountThreshold();
-            }
-        }
-        
-        AnomalyResult anomalyResult = detectAllAnomalies(data);
-        result.setRecordCount(anomalyResult.getTotalAnomalyCount());
-        
-        List<List<String>> exportData = new ArrayList<>();
-        exportData.add(Arrays.asList(
-            "异常类型", "风险等级", "交易金额", "借贷标志", "交易时间", "关键信息", "描述"
-        ));
-        
-        result.setExportData(exportData);
-        
-        StringBuilder summary = new StringBuilder();
-        summary.append("【异常交易检测】\n");
-        summary.append("  发现异常：").append(anomalyResult.getTotalAnomalyCount()).append(" 条\n");
-        result.setSummary(summary.toString());
-        
-        return result;
-    }
 
-    @Override
-    public List<List<String>> getExportData() {
-        return new ArrayList<>();
-    }
 }
