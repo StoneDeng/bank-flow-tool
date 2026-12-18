@@ -1,5 +1,6 @@
 package com.bankflow.risk.concern;
 
+import com.bankflow.model.DataSourceKey;
 import com.bankflow.model.DataSourceStatus;
 
 import java.util.Collections;
@@ -10,19 +11,19 @@ public class ConcernContext {
     private final String subject;
     private final int coverageStartYear;
     private final int coverageEndYear;
-    private final Map<String, DataSourceStatus> dataSourceStatuses;
+    private final Map<DataSourceKey, DataSourceStatus> dataSourceStatuses;
     private final String analysisRunId;
     private final String rulesetVersion;
     private final String metricSchemaVersion;
 
     public ConcernContext(String subject, int coverageStartYear, int coverageEndYear,
-                          Map<String, DataSourceStatus> dataSourceStatuses,
+                          Map<DataSourceKey, DataSourceStatus> dataSourceStatuses,
                           String analysisRunId, String rulesetVersion, String metricSchemaVersion) {
         this.subject = subject;
         this.coverageStartYear = coverageStartYear;
         this.coverageEndYear = coverageEndYear;
         this.dataSourceStatuses = dataSourceStatuses == null
-                ? Collections.<String, DataSourceStatus>emptyMap()
+                ? Collections.<DataSourceKey, DataSourceStatus>emptyMap()
                 : Collections.unmodifiableMap(new LinkedHashMap<>(dataSourceStatuses));
         this.analysisRunId = analysisRunId;
         this.rulesetVersion = rulesetVersion;
@@ -41,7 +42,7 @@ public class ConcernContext {
         return coverageEndYear;
     }
 
-    public Map<String, DataSourceStatus> getDataSourceStatuses() {
+    public Map<DataSourceKey, DataSourceStatus> getDataSourceStatuses() {
         return dataSourceStatuses;
     }
 

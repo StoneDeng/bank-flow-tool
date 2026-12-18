@@ -106,7 +106,7 @@ public class AnalysisResultStore {
     private List<com.bankflow.analysis.PlateCollisionAnalyzer.PlateCollisionResult> plateCollisions = new ArrayList<>();  // 车牌碰撞结果
     private List<com.bankflow.analysis.PlateCollisionAnalyzer.PlateEntry> plateEntries = new ArrayList<>();  // 车牌关联明细
     private Map<String, List<BankAccountInfo>> bankAccountInfoMap = new LinkedHashMap<>();  // 银行账户信息（按姓名分组）
-    private Map<String, DataSourceStatus> dataSourceStatusMap = new LinkedHashMap<>();  // 各多源数据源采集状态（已采集/未采集/解析失败）
+    private Map<DataSourceKey, DataSourceStatus> dataSourceStatusMap = new LinkedHashMap<>();  // 各多源数据源采集状态（已采集/未采集/解析失败）
     
     private Map<String, Integer> anomalyTypeCountMap = new LinkedHashMap<>();
     
@@ -958,16 +958,16 @@ public class AnalysisResultStore {
         this.bankAccountInfoMap = bankAccountInfoMap;
     }
 
-    public synchronized Map<String, DataSourceStatus> getDataSourceStatusMap() {
+    public synchronized Map<DataSourceKey, DataSourceStatus> getDataSourceStatusMap() {
         return dataSourceStatusMap;
     }
 
-    public synchronized void setDataSourceStatusMap(Map<String, DataSourceStatus> dataSourceStatusMap) {
+    public synchronized void setDataSourceStatusMap(Map<DataSourceKey, DataSourceStatus> dataSourceStatusMap) {
         this.dataSourceStatusMap = dataSourceStatusMap != null ? dataSourceStatusMap : new LinkedHashMap<>();
     }
 
     /** 取指定数据源的采集状态；从未记录时返回 null（调用方应视为未采集） */
-    public synchronized DataSourceStatus getDataSourceStatus(String key) {
+    public synchronized DataSourceStatus getDataSourceStatus(DataSourceKey key) {
         return dataSourceStatusMap.get(key);
     }
     

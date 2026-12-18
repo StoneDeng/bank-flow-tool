@@ -1,5 +1,6 @@
 package com.bankflow.io.multisource;
 
+import com.bankflow.model.DataSourceKey;
 import com.bankflow.model.PersonInfo;
 import com.bankflow.model.RelationshipInfo;
 import com.bankflow.util.BankFlowLogger;
@@ -28,6 +29,11 @@ public class EntryExitCompanionParser implements DataSourceParser {
     private static final String SHEET_NAME = "同出入境";
     private static final Pattern FILE_NAME_PATTERN = 
         Pattern.compile("^(.+?)_([\\d]{17}[\\dXx]?)_(.+)$");
+
+    @Override
+    public DataSourceKey getKey() {
+        return DataSourceKey.ENTRY_EXIT;
+    }
 
     @Override
     public String getDataSourceName() {

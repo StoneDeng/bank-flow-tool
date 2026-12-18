@@ -1,5 +1,6 @@
 package com.bankflow.io.multisource;
 
+import com.bankflow.model.DataSourceKey;
 import com.bankflow.model.PersonInfo;
 import com.bankflow.model.RelationshipInfo;
 import com.bankflow.util.BankFlowLogger;
@@ -33,6 +34,11 @@ public class RailwayCompanionParser implements DataSourceParser {
     private static final Set<String> SKIP_DETAIL_COLUMNS = new HashSet<>(Arrays.asList(
             "同行人序号", "同行人姓名", "姓名", "证件号码", "身份证号"
     ));
+
+    @Override
+    public DataSourceKey getKey() {
+        return DataSourceKey.RAILWAY;
+    }
 
     @Override
     public String getDataSourceName() {

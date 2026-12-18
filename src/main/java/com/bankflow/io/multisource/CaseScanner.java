@@ -1,5 +1,6 @@
 package com.bankflow.io.multisource;
 
+import com.bankflow.model.DataSourceKey;
 import com.bankflow.model.DataSourceStatus;
 import com.bankflow.model.PersonInfo;
 import com.bankflow.model.RelationshipInfo;
@@ -19,11 +20,15 @@ public class CaseScanner {
     
     private List<DataSourceParser> parsers;
 
+    /** 本轮分析的解析缓存上下文：每轮新建，解析器共用，避免静态缓存跨轮次脏读 */
+    private final DataSourceParseContext parseContext = new DataSourceParseContext();
+
     public CaseScanner() {
         this.parsers = new ArrayList<>();
         // 通过 ServiceLoader 自动发现解析器：新增数据源只需实现接口并在
         // META-INF/services/com.bankflow.io.multisource.DataSourceParser 中登记，无需改本类
         for (DataSourceParser parser : ServiceLoader.load(DataSourceParser.class, CaseScanner.class.getClassLoader())) {
+            parser.bind(parseContext);
             parsers.add(parser);
         }
         if (parsers.isEmpty()) {
@@ -122,7 +127,7 @@ public class CaseScanner {
             for (DataSourceParser parser : parsers) {
                 if (parser.canParse(subDir)) {
                     log.info("[CaseScanner] 扫描关系: " + parser.getDataSourceName() + " → " + subDir.getName());
-                    timed.add(sourceType(parser));
+                    timed.add(parser.getKey().getCode());
                     long startNanos = System.nanoTime();
                     int rows = 0;
                     try {
@@ -138,104 +143,18 @@ public class CaseScanner {
             }
         }
 
-        logMissingTimings("relations", timed);
+        logMissingTimings(parsers, "relations", timed);
         log.info("[CaseScanner] 关系扫描完成: " + relationships.size() + " 条关系");
         return relationships;
     }
 
-    /**
-     * 单次遍历目录，每个文件只解析一次，同时产出人物与关系。
-     * 目录/文件遍历规则、排除目录、人物去重规则与原有两阶段扫描完全一致。
-     */
-    public ScanResult scanBoth(File caseDir, Set<String> excludeDirs) {
-        ScanResult result = new ScanResult();
-        if (caseDir == null || !caseDir.isDirectory()) {
-            return result;
-        }
-
-        log.info("[CaseScanner] 开始单次扫描（人物+关系）...");
-        File[] subDirs = caseDir.listFiles(File::isDirectory);
-        if (subDirs == null) return result;
-
-        Set<String> timed = new HashSet<>();
-        Map<String, PersonInfo> personMap = new LinkedHashMap<>();
-
-        for (File subDir : subDirs) {
-            if (excludeDirs != null && excludeDirs.contains(subDir.getName())) {
-                log.info("[CaseScanner] 跳过目录: " + subDir.getName());
-                continue;
-            }
-
-            for (DataSourceParser parser : parsers) {
-                if (!parser.canParse(subDir)) continue;
-
-                log.info("[CaseScanner] 单次扫描: " + parser.getDataSourceName() + " → " + subDir.getName());
-                timed.add(sourceType(parser));
-                long startNanos = System.nanoTime();
-                int personRows = 0;
-                int relationshipRows = 0;
-                String parseError = null;
-                try {
-                    DataSourceParser.ParseResult one = parser.parseAll(subDir);
-                    List<PersonInfo> persons = one.getPersons();
-                    List<RelationshipInfo> relationships = one.getRelationships();
-                    personRows = persons.size();
-                    relationshipRows = relationships.size();
-                    result.relationships.addAll(relationships);
-
-                    for (PersonInfo person : persons) {
-                        String key = getPersonKey(person);
-                        PersonInfo existing = personMap.get(key);
-                        if (existing != null) {
-                            existing.merge(person);
-                        } else {
-                            personMap.put(key, person);
-                        }
-                    }
-                } catch (Exception e) {
-                    parseError = e.getMessage();
-                    log.warning("[CaseScanner] 单次扫描失败: " + subDir.getName() + " - " + e.getMessage());
-                }
-
-                int files = countDataFiles(subDir);
-                mergeStatus(result.sourceStatuses, parser, files, personRows + relationshipRows, parseError);
-                // 合并模式下一次解析的总耗时记在 relations 行；persons 行 ms=0 表示复用同一次解析
-                logTiming("relations", parser, startNanos, files, relationshipRows);
-                logTiming("persons", parser, 0, files, personRows);
-                break;
-            }
-        }
-
-        logMissingTimings("relations", timed);
-        logMissingTimings("persons", timed);
-        for (DataSourceParser parser : parsers) {
-            String type = sourceType(parser);
-            if (!result.sourceStatuses.containsKey(type)) {
-                result.sourceStatuses.put(type,
-                        DataSourceStatus.notCollected(type, sourceLabel(parser), "未匹配到目录"));
-            }
-        }
-        result.persons.addAll(personMap.values());
-        log.info("[CaseScanner] 单次扫描完成: " + result.persons.size() + " 人, "
-                + result.relationships.size() + " 条关系");
-        return result;
-    }
-
-    /** 单次扫描结果 */
-    public static final class ScanResult {
-        public final List<PersonInfo> persons = new ArrayList<>();
-        public final List<RelationshipInfo> relationships = new ArrayList<>();
-        /** 各数据源采集状态：source_type → 状态（已采集有数据/已采集为空/未采集/解析失败） */
-        public final Map<String, DataSourceStatus> sourceStatuses = new LinkedHashMap<>();
-    }
-
     /** 按数据源合并采集状态，同类型多批次累加文件数/记录数 */
-    private static void mergeStatus(Map<String, DataSourceStatus> target, DataSourceParser parser,
+    static void mergeStatus(Map<DataSourceKey, DataSourceStatus> target, DataSourceParser parser,
                                     int files, int rows, String parseError) {
-        String type = sourceType(parser);
+        DataSourceKey type = parser.getKey();
         DataSourceStatus incoming = parseError != null
-                ? DataSourceStatus.parseFailed(type, sourceLabel(parser), files, parseError)
-                : DataSourceStatus.collected(type, sourceLabel(parser), files, rows);
+                ? DataSourceStatus.parseFailed(type, files, parseError)
+                : DataSourceStatus.collected(type, files, rows);
         DataSourceStatus existing = target.get(type);
         if (existing == null) {
             target.put(type, incoming);
@@ -244,48 +163,28 @@ public class CaseScanner {
         }
     }
 
-    /** 数据源中文名（用于界面/报告展示） */
-    private static String sourceLabel(DataSourceParser parser) {
-        switch (sourceType(parser)) {
-            case "same_car": return "同车违章";
-            case "traffic_violation": return "机动车违章信息";
-            case "railway": return "铁路同行";
-            case "flight": return "航空同行";
-            case "tax": return "国税申报";
-            case "property": return "房产登记";
-            case "vehicle": return "车辆登记";
-            case "credit": return "征信报告";
-            case "entry_exit": return "出入境";
-            case "business": return "企业登记";
-            case "express": return "快递";
-            case "household": return "户籍";
-            case "bank_account": return "银行账户信息";
-            default: return parser.getDataSourceName();
-        }
-    }
-
     /**
      * 输出固定格式的逐数据源计时日志，便于 grep：
      * [TIMING] multisource.<source_type> ms=<毫秒> files=<文件数> rows=<记录数> phase=<relations|persons>
      */
-    private static void logTiming(String phase, DataSourceParser parser,
+    static void logTiming(String phase, DataSourceParser parser,
                                   long startNanos, int files, int rows) {
         long ms = startNanos <= 0 ? 0 : (System.nanoTime() - startNanos) / 1_000_000L;
-        log.info("[TIMING] multisource." + sourceType(parser) + " ms=" + ms
+        log.info("[TIMING] multisource." + parser.getKey().getCode() + " ms=" + ms
                 + " files=" + files + " rows=" + rows + " phase=" + phase);
     }
 
     /** 本阶段未被调用的数据源补一条 ms=0 files=0，便于对比哪些类型没有数据 */
-    private void logMissingTimings(String phase, Set<String> timed) {
+    static void logMissingTimings(List<DataSourceParser> parsers, String phase, Set<String> timed) {
         for (DataSourceParser parser : parsers) {
-            if (!timed.contains(sourceType(parser))) {
+            if (!timed.contains(parser.getKey().getCode())) {
                 logTiming(phase, parser, 0, 0, 0);
             }
         }
     }
 
     /** 统计目录下 Excel 数据文件数（单层 listFiles，不递归、不重新解析） */
-    private static int countDataFiles(File dir) {
+    static int countDataFiles(File dir) {
         if (dir == null || !dir.isDirectory()) return 0;
         File[] files = dir.listFiles();
         if (files == null) return 0;
@@ -296,24 +195,6 @@ public class CaseScanner {
             if (n.endsWith(".xlsx") || n.endsWith(".xls")) count++;
         }
         return count;
-    }
-
-    /** 固定的 source_type 名称，保证日志可 grep、不随类名变动 */
-    private static String sourceType(DataSourceParser parser) {
-        if (parser instanceof SameCarViolationParser) return "same_car";
-        if (parser instanceof TrafficViolationParser) return "traffic_violation";
-        if (parser instanceof RailwayCompanionParser) return "railway";
-        if (parser instanceof FlightCompanionParser) return "flight";
-        if (parser instanceof TaxInfoParser) return "tax";
-        if (parser instanceof PropertyParser) return "property";
-        if (parser instanceof VehicleParser) return "vehicle";
-        if (parser instanceof CreditReportParser) return "credit";
-        if (parser instanceof EntryExitCompanionParser) return "entry_exit";
-        if (parser instanceof BusinessRegistrationParser) return "business";
-        if (parser instanceof ExpressDeliveryParser) return "express";
-        if (parser instanceof HouseholdRegistrationParser) return "household";
-        if (parser instanceof BankAccountInfoParser) return "bank_account";
-        return parser.getClass().getSimpleName();
     }
 
     /**
@@ -341,7 +222,7 @@ public class CaseScanner {
 
             for (DataSourceParser parser : parsers) {
                 if (parser.canParse(subDir)) {
-                    timed.add(sourceType(parser));
+                    timed.add(parser.getKey().getCode());
                     long startNanos = System.nanoTime();
                     int rows = 0;
                     try {
@@ -365,7 +246,7 @@ public class CaseScanner {
             }
         }
 
-        logMissingTimings("persons", timed);
+        logMissingTimings(parsers, "persons", timed);
         log.info("[CaseScanner] 全量人物扫描完成: " + personMap.size() + " 人");
         return new ArrayList<>(personMap.values());
     }
@@ -374,7 +255,7 @@ public class CaseScanner {
      * 获取人物唯一键（用于去重）
      * 优先用身份证号，其次用姓名
      */
-    private String getPersonKey(PersonInfo person) {
+    static String getPersonKey(PersonInfo person) {
         if (person.getIdCard() != null && !person.getIdCard().isEmpty()) {
             return "ID:" + person.getIdCard();
         }
@@ -384,6 +265,18 @@ public class CaseScanner {
     /**
      * 获取已注册的解析器列表（用于调试/扩展）
      */
+    public DataSourceParseContext getParseContext() {
+        return parseContext;
+    }
+
+    /** 按数据源 key 取解析器实例（同一轮内共用同一实例与其缓存） */
+    public DataSourceParser getParser(DataSourceKey key) {
+        for (DataSourceParser parser : parsers) {
+            if (parser.getKey() == key) return parser;
+        }
+        return null;
+    }
+
     public List<DataSourceParser> getParsers() {
         return Collections.unmodifiableList(parsers);
     }

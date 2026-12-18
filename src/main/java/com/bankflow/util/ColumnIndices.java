@@ -1,8 +1,8 @@
 package com.bankflow.util;
 
-import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.concurrent.ConcurrentHashMap;
 
 /**
  * 列索引统一解析结果
@@ -19,9 +19,11 @@ import java.util.Map;
 public final class ColumnIndices {
 
     /** 内容相等缓存：同一个 header List（equals 语义）多次调用 fromHeader 时复用解析结果。
-     *  同一批数据预处理、FundFlowAnalyzer、RelationshipAnalyzer、Pipeline 都会传同一份 header 引用进来，
-     *  一次解析，后续全部命中缓存；HashMap 本身线程不安全，但 header 解析发生在 EDT 或单线程预处理阶段，不会并发。*/
-    private static final Map<List<String>, ColumnIndices> HEADER_CACHE = new java.util.HashMap<>(4);
+     *  FullAnalysisTask 会在工作线程中并发初始化分析器，因此使用 ConcurrentHashMap + computeIfAbsent 保证线程安全。
+     *
+     *  注意：header 会被直接作为缓存 key，调用方不得原地修改已传入的表头 List，
+     *  否则 key 的 hash 变化会导致缓存不可命中甚至串用。需要改表头时请构造新 List。 */
+    private static final Map<List<String>, ColumnIndices> HEADER_CACHE = new ConcurrentHashMap<>(4);
 
     // ====== 核心列（所有分析器共用）======
     /** 名称 */
@@ -107,16 +109,7 @@ public final class ColumnIndices {
      */
     public static ColumnIndices fromHeader(List<String> header) {
         if (header == null) return new ColumnIndices(java.util.Collections.emptyList());
-        ColumnIndices cached = HEADER_CACHE.get(header);
-        if (cached != null) return cached;
-        ColumnIndices fresh = new ColumnIndices(header);
-        HEADER_CACHE.put(header, fresh);
-        return fresh;
-    }
-
-    /** 清空缓存（切换案件或 target.headers 变更时调用） */
-    public static void clearCache() {
-        HEADER_CACHE.clear();
+        return HEADER_CACHE.computeIfAbsent(header, ColumnIndices::new);
     }
 
     /**

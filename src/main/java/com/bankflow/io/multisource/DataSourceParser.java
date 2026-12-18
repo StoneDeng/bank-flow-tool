@@ -1,5 +1,6 @@
 package com.bankflow.io.multisource;
 
+import com.bankflow.model.DataSourceKey;
 import com.bankflow.model.PersonInfo;
 import com.bankflow.model.RelationshipInfo;
 
@@ -12,7 +13,20 @@ import java.util.List;
  * 每个数据源类型（银行流水、同车违章等）实现此接口
  */
 public interface DataSourceParser {
-    
+
+    /**
+     * 数据源标识：采集状态、界面取数、规则判断统一按此枚举归类，
+     * 不再由调用方按解析器类型反推字符串。
+     */
+    DataSourceKey getKey();
+
+    /**
+     * 绑定本轮分析的解析上下文：支持按文件缓存的解析器共用同一份缓存，
+     * 生命周期随每轮分析的上下文结束，无需手工清理静态缓存。
+     */
+    default void bind(DataSourceParseContext context) {
+    }
+
     /**
      * 获取数据源名称（用于显示）
      * @return 如 "银行流水"、"同车违章"

@@ -2,14 +2,15 @@ package com.bankflow.analysis;
 
 import com.bankflow.io.multisource.BankAccountInfoParser;
 import com.bankflow.io.multisource.BusinessRegistrationParser;
+import com.bankflow.io.multisource.CaseScanIndex;
 import com.bankflow.io.multisource.CaseScanner;
 import com.bankflow.io.multisource.CounterpartyExtractor;
-import com.bankflow.io.multisource.FamilyAssetParser;
 import com.bankflow.model.AnalysisResultStore;
 import com.bankflow.model.BankAccountInfo;
 import com.bankflow.model.CompanyAffiliation;
 import com.bankflow.model.CompanyRegistration;
 import com.bankflow.model.CounterpartyRelation;
+import com.bankflow.model.DataSourceKey;
 import com.bankflow.model.DataSourceStatus;
 import com.bankflow.model.PersonInfo;
 import com.bankflow.model.PropertyRecord;
@@ -38,6 +39,9 @@ public class MultiSourceIntegrationService {
     private final AnalysisResultStore resultStore;
     private List<File> caseDirs;
 
+    /** 本轮分析的目录扫描索引（setCaseDirs 时重置） */
+    private CaseScanIndex scanIndex;
+
     /**
      * 单次扫描（人物+关系）产出的多源人物，供紧接着的 scanAllPersons 复用。
      * 一次性消费：用完置空，避免跨分析轮次复用陈旧数据。
@@ -50,28 +54,24 @@ public class MultiSourceIntegrationService {
 
     public void setCaseDirs(List<File> caseDirs) {
         this.caseDirs = caseDirs;
+        // 新一轮分析：丢弃上一轮的目录索引与解析缓存
+        this.scanIndex = null;
+    }
+
+    /**
+     * 本轮分析的目录索引：首次使用时按当前批次单遍遍历目录构建，
+     * 人物的关系扫描、家庭资产、账户、企业登记、违章等步骤共用同一份结果与解析缓存。
+     */
+    private CaseScanIndex scanIndex() {
+        if (scanIndex == null) {
+            scanIndex = new CaseScanIndex(new CaseScanner(), getEffectiveCaseDirs());
+        }
+        return scanIndex;
     }
 
     /** 获取有效的案件目录列表 */
     public List<File> getEffectiveCaseDirs() {
         return caseDirs != null ? caseDirs : Collections.emptyList();
-    }
-
-    /**
-     * 构建案件根目录下需排除的"银行流水"目录名集合（已单独分析）
-     */
-    private Set<String> buildBankFlowExcludeDirs(File caseRoot) {
-        Set<String> excludeDirs = new HashSet<>();
-        File[] subDirs = caseRoot.listFiles(File::isDirectory);
-        if (subDirs != null) {
-            for (File subDir : subDirs) {
-                String name = subDir.getName();
-                if (name.contains("银行") && name.contains("流水")) {
-                    excludeDirs.add(name);
-                }
-            }
-        }
-        return excludeDirs;
     }
 
     /**
@@ -88,20 +88,13 @@ public class MultiSourceIntegrationService {
         listener.onProgress(38, "扫描多源数据关系...");
         listener.onLog("开始多源数据关系扫描...\n");
 
-        // 新一轮分析开始：清空单次解析缓存，避免复用上一轮已被合并修改过的对象
-        BusinessRegistrationParser.clearCache();
-        com.bankflow.io.multisource.TaxInfoParser.clearCache();
-        // 房产/车辆的解析结果在 PropertyParser 与 FamilyAssetParser 之间共享，保证同一批文件只物理读一次
-        FamilyAssetParser.clearCache();
-
         try {
-            CaseScanner scanner = new CaseScanner();
+            CaseScanIndex index = scanIndex();
             List<RelationshipInfo> relationships = new ArrayList<>();
             List<PersonInfo> persons = new ArrayList<>();
             for (File caseRoot : dirs) {
                 if (!caseRoot.isDirectory()) continue;
-                Set<String> excludeDirs = buildBankFlowExcludeDirs(caseRoot);
-                CaseScanner.ScanResult part = scanner.scanBoth(caseRoot, excludeDirs);
+                CaseScanIndex.ScanResult part = index.scanMultiSource(caseRoot);
                 listener.onLog("  批次 " + caseRoot.getName() + "：" + part.relationships.size()
                         + " 条关系、" + part.persons.size() + " 人\n");
                 relationships.addAll(part.relationships);
@@ -154,12 +147,14 @@ public class MultiSourceIntegrationService {
                     pendingCombinedPersons = null;
                     listener.onLog("  复用单次扫描的多源人物：" + multiSourcePersons.size() + " 人\n");
                 } else {
-                    CaseScanner scanner = new CaseScanner();
+                    // 异常兜底：单次扫描结果不可用时，回退到逐目录解析（保留原有排除规则）
+                    CaseScanIndex index = scanIndex();
+                    CaseScanner scanner = index.scanner();
                     multiSourcePersons = new ArrayList<>();
                     for (File caseRoot : dirs) {
                         if (!caseRoot.isDirectory()) continue;
-                        Set<String> excludeDirs = buildBankFlowExcludeDirs(caseRoot);
-                        multiSourcePersons.addAll(scanner.scanExcluding(caseRoot, excludeDirs));
+                        multiSourcePersons.addAll(
+                                scanner.scanExcluding(caseRoot, index.bankFlowExcludeDirs(caseRoot)));
                     }
                 }
 
@@ -466,29 +461,23 @@ public class MultiSourceIntegrationService {
         }
         listener.onProgress(50, "解析家庭资产数据...");
         listener.onLog("开始解析家庭资产数据...\n");
-        int propertyFiles = 0;
-        int vehicleFiles = 0;
-        for (File caseRoot : dirs) {
-            if (!caseRoot.isDirectory()) continue;
-            propertyFiles += countFilesUnder(caseRoot, "自然资源部");
-            vehicleFiles += countFilesUnder(caseRoot, "公安部机动车", "违章", "违法");
-        }
         try {
+            CaseScanIndex index = scanIndex();
             List<PropertyRecord> properties = new ArrayList<>();
             List<VehicleRecord> vehicles = new ArrayList<>();
             List<com.bankflow.model.TaxIncomeRecord> taxIncomes = new ArrayList<>();
-            com.bankflow.io.multisource.TaxInfoParser taxParser = new com.bankflow.io.multisource.TaxInfoParser();
+            com.bankflow.io.multisource.TaxInfoParser taxParser =
+                    (com.bankflow.io.multisource.TaxInfoParser) index.parser(DataSourceKey.TAX);
             for (File caseRoot : dirs) {
                 if (!caseRoot.isDirectory()) continue;
-                properties.addAll(FamilyAssetParser.parseProperties(caseRoot));
-                vehicles.addAll(FamilyAssetParser.parseVehicles(caseRoot));
-                File[] subDirs = caseRoot.listFiles(File::isDirectory);
-                if (subDirs != null) {
-                    for (File subDir : subDirs) {
-                        if (taxParser.canParse(subDir)) {
-                            taxIncomes.addAll(taxParser.parseIncomeRecords(subDir));
-                        }
-                    }
+                for (CaseScanIndex.DirectoryMatch match : index.matches(caseRoot, DataSourceKey.PROPERTY)) {
+                    properties.addAll(index.familyAssets().parsePropertyDirectory(match.getDirectory()));
+                }
+                for (CaseScanIndex.DirectoryMatch match : index.matches(caseRoot, DataSourceKey.VEHICLE)) {
+                    vehicles.addAll(index.familyAssets().parseVehicleDirectory(match.getDirectory()));
+                }
+                for (CaseScanIndex.DirectoryMatch match : index.matches(caseRoot, DataSourceKey.TAX)) {
+                    taxIncomes.addAll(taxParser.parseIncomeRecords(match.getDirectory()));
                 }
             }
             resultStore.setPropertyRecords(properties);
@@ -507,28 +496,16 @@ public class MultiSourceIntegrationService {
             }
             resultStore.setTaxIncomeRecords(taxIncomes);
             listener.onLog("  个税申报月度收入：" + taxIncomes.size() + " 条\n");
-
-            // 记录采集状态：目录缺失/文件为 0 一律标“未采集”，不得混入“未发现”
-            putDataSourceStatus(propertyFiles > 0
-                    ? DataSourceStatus.collected("property", "房产登记", propertyFiles, properties.size())
-                    : DataSourceStatus.notCollected("property", "房产登记", "未找到自然资源部目录或目录内无 Excel"));
-            putDataSourceStatus(vehicleFiles > 0
-                    ? DataSourceStatus.collected("vehicle", "车辆登记", vehicleFiles, vehicles.size())
-                    : DataSourceStatus.notCollected("vehicle", "车辆登记", "未找到公安部机动车目录或目录内无 Excel"));
-            if (!taxIncomes.isEmpty()) {
-                putDataSourceStatus(DataSourceStatus.collected("tax", "国税申报", 0, taxIncomes.size()));
-            }
+            // 采集状态只由 CaseScanIndex 单次扫描产出，这里不再二次写入，避免文件数/记录数重复累加
             listener.onLog("家庭资产数据解析完成\n");
         } catch (Exception e) {
             listener.onLog("家庭资产解析失败：" + e.getMessage() + "\n");
             log.warning("家庭资产解析失败: " + e.getMessage());
-            putDataSourceStatus(DataSourceStatus.parseFailed("property", "房产登记", propertyFiles, e.getMessage()));
-            putDataSourceStatus(DataSourceStatus.parseFailed("vehicle", "车辆登记", vehicleFiles, e.getMessage()));
         }
     }
 
     /** 把单批数据源状态并入结果存储，同类型累加 */
-    private void mergeDataSourceStatuses(Map<String, DataSourceStatus> statuses) {
+    private void mergeDataSourceStatuses(Map<DataSourceKey, DataSourceStatus> statuses) {
         if (statuses == null || statuses.isEmpty()) return;
         for (DataSourceStatus s : statuses.values()) {
             putDataSourceStatus(s);
@@ -538,7 +515,7 @@ public class MultiSourceIntegrationService {
     /** 写入/合并单个数据源状态 */
     private void putDataSourceStatus(DataSourceStatus incoming) {
         if (incoming == null) return;
-        Map<String, DataSourceStatus> target = resultStore.getDataSourceStatusMap();
+        Map<DataSourceKey, DataSourceStatus> target = resultStore.getDataSourceStatusMap();
         if (target == null) {
             target = new LinkedHashMap<>();
             resultStore.setDataSourceStatusMap(target);
@@ -549,32 +526,6 @@ public class MultiSourceIntegrationService {
         } else {
             existing.merge(incoming);
         }
-    }
-
-    /** 统计目录下 Excel 文件数；excludeKeywords 中任一命中则排除该目录（如「违章」「违法」） */
-    private static int countFilesUnder(File caseRoot, String keyword, String... excludeKeywords) {
-        int count = 0;
-        File[] subDirs = caseRoot.listFiles(File::isDirectory);
-        if (subDirs == null) return 0;
-        for (File subDir : subDirs) {
-            String dirName = subDir.getName();
-            if (!dirName.contains(keyword)) continue;
-            boolean excluded = false;
-            for (String excludeKeyword : excludeKeywords) {
-                if (excludeKeyword != null && dirName.contains(excludeKeyword)) {
-                    excluded = true;
-                    break;
-                }
-            }
-            if (excluded) continue;
-            File[] files = subDir.listFiles();
-            if (files == null) continue;
-            for (File f : files) {
-                String n = f.getName().toLowerCase();
-                if (n.endsWith(".xlsx") || n.endsWith(".xls")) count++;
-            }
-        }
-        return count;
     }
 
     /**
@@ -588,23 +539,21 @@ public class MultiSourceIntegrationService {
         listener.onProgress(55, "解析银行账户信息...");
         listener.onLog("开始解析银行账户信息数据...\n");
         try {
-            BankAccountInfoParser parser = new BankAccountInfoParser();
+            CaseScanIndex index = scanIndex();
+            BankAccountInfoParser parser = (BankAccountInfoParser) index.parser(DataSourceKey.BANK_ACCOUNT);
             Map<String, List<BankAccountInfo>> allBankAccounts = new LinkedHashMap<>();
 
             for (File caseRoot : dirs) {
                 if (!caseRoot.isDirectory()) continue;
-                File[] subDirs = caseRoot.listFiles(File::isDirectory);
-                if (subDirs == null) continue;
 
-                for (File subDir : subDirs) {
-                    if (parser.canParse(subDir)) {
-                        Map<String, List<BankAccountInfo>> accounts = parser.parseBankAccountInfos(subDir);
-                        for (Map.Entry<String, List<BankAccountInfo>> entry : accounts.entrySet()) {
-                            allBankAccounts.computeIfAbsent(entry.getKey(), k -> new ArrayList<>())
-                                    .addAll(entry.getValue());
-                        }
-                        listener.onLog("  发现银行账户信息目录: " + subDir.getName() + "\n");
+                for (CaseScanIndex.DirectoryMatch match : index.matches(caseRoot, DataSourceKey.BANK_ACCOUNT)) {
+                    File subDir = match.getDirectory();
+                    Map<String, List<BankAccountInfo>> accounts = parser.parseBankAccountInfos(subDir);
+                    for (Map.Entry<String, List<BankAccountInfo>> entry : accounts.entrySet()) {
+                        allBankAccounts.computeIfAbsent(entry.getKey(), k -> new ArrayList<>())
+                                .addAll(entry.getValue());
                     }
+                    listener.onLog("  发现银行账户信息目录: " + subDir.getName() + "\n");
                 }
             }
 
@@ -635,17 +584,15 @@ public class MultiSourceIntegrationService {
         listener.onProgress(58, "解析人企任职关系...");
         listener.onLog("开始解析人企任职关系（主要人员 / 自然人出资）...\n");
         try {
-            BusinessRegistrationParser parser = new BusinessRegistrationParser();
+            CaseScanIndex index = scanIndex();
+            BusinessRegistrationParser parser =
+                    (BusinessRegistrationParser) index.parser(DataSourceKey.BUSINESS);
             Map<String, CompanyAffiliation> merged = new LinkedHashMap<>();
 
             for (File caseRoot : dirs) {
                 if (!caseRoot.isDirectory()) continue;
-                File[] subDirs = caseRoot.listFiles(File::isDirectory);
-                if (subDirs == null) continue;
-
-                for (File subDir : subDirs) {
-                    if (!parser.canParse(subDir)) continue;
-                    for (CompanyAffiliation a : parser.parseAffiliations(subDir)) {
+                for (CaseScanIndex.DirectoryMatch match : index.matches(caseRoot, DataSourceKey.BUSINESS)) {
+                    for (CompanyAffiliation a : parser.parseAffiliations(match.getDirectory())) {
                         String key = a.getCompanyName() + "|" + a.getPersonName() + "|"
                                 + a.getRole() + "|" + a.getDetail();
                         merged.putIfAbsent(key, a);
@@ -660,11 +607,8 @@ public class MultiSourceIntegrationService {
             Map<String, CompanyAffiliation> corpShareholders = new LinkedHashMap<>();
             for (File caseRoot : dirs) {
                 if (!caseRoot.isDirectory()) continue;
-                File[] subDirs = caseRoot.listFiles(File::isDirectory);
-                if (subDirs == null) continue;
-                for (File subDir : subDirs) {
-                    if (!parser.canParse(subDir)) continue;
-                    for (CompanyAffiliation a : parser.parseCompanyShareholders(subDir)) {
+                for (CaseScanIndex.DirectoryMatch match : index.matches(caseRoot, DataSourceKey.BUSINESS)) {
+                    for (CompanyAffiliation a : parser.parseCompanyShareholders(match.getDirectory())) {
                         String key = a.getCompanyName() + "|" + a.getPersonName() + "|" + a.getDetail();
                         corpShareholders.putIfAbsent(key, a);
                     }
@@ -691,26 +635,23 @@ public class MultiSourceIntegrationService {
         listener.onProgress(57, "解析企业登记信息...");
         listener.onLog("开始解析企业登记信息（统一社会信用代码）...\n");
         try {
-            BusinessRegistrationParser parser = new BusinessRegistrationParser();
+            CaseScanIndex index = scanIndex();
+            BusinessRegistrationParser parser =
+                    (BusinessRegistrationParser) index.parser(DataSourceKey.BUSINESS);
             Map<String, CompanyRegistration> merged = new LinkedHashMap<>();
             boolean matched = false;
 
             for (File caseRoot : dirs) {
                 if (!caseRoot.isDirectory()) continue;
-                File[] subDirs = caseRoot.listFiles(File::isDirectory);
-                if (subDirs == null) continue;
-
-                for (File subDir : subDirs) {
-                    if (parser.canParse(subDir)) {
-                        matched = true;
-                        Map<String, CompanyRegistration> regs = parser.parseCompanyRegistrations(subDir);
-                        for (Map.Entry<String, CompanyRegistration> entry : regs.entrySet()) {
-                            CompanyRegistration existing = merged.get(entry.getKey());
-                            if (existing == null) {
-                                merged.put(entry.getKey(), entry.getValue());
-                            } else {
-                                existing.mergeFrom(entry.getValue());
-                            }
+                for (CaseScanIndex.DirectoryMatch match : index.matches(caseRoot, DataSourceKey.BUSINESS)) {
+                    matched = true;
+                    Map<String, CompanyRegistration> regs = parser.parseCompanyRegistrations(match.getDirectory());
+                    for (Map.Entry<String, CompanyRegistration> entry : regs.entrySet()) {
+                        CompanyRegistration existing = merged.get(entry.getKey());
+                        if (existing == null) {
+                            merged.put(entry.getKey(), entry.getValue());
+                        } else {
+                            existing.mergeFrom(entry.getValue());
                         }
                     }
                 }
@@ -872,16 +813,22 @@ public class MultiSourceIntegrationService {
                 dirs = Collections.singletonList(caseDir);
             }
             int violationRows = 0;
+            CaseScanIndex index = scanIndex();
+            com.bankflow.io.multisource.TrafficViolationParser violationParser =
+                    (com.bankflow.io.multisource.TrafficViolationParser)
+                            index.parser(DataSourceKey.TRAFFIC_VIOLATION);
             for (File root : dirs) {
                 if (!root.isDirectory()) continue;
-                for (com.bankflow.model.TrafficViolationRecord record
-                        : com.bankflow.io.multisource.TrafficViolationParser.parseViolations(root)) {
-                    violationRows++;
-                    entries.add(new PlateCollisionAnalyzer.PlateEntry(
-                            record.getPersonName(), record.getPlateNumber(), record.getPlateType(),
-                            "机动车违章信息", "机动车违章", record.getViolationTime(),
-                            record.getViolationAddress(), record.getProcessOrg(),
-                            record.getViolationCode(), true));
+                for (CaseScanIndex.DirectoryMatch match : index.matches(root, DataSourceKey.TRAFFIC_VIOLATION)) {
+                    for (com.bankflow.model.TrafficViolationRecord record
+                            : violationParser.parseViolationsInDirectory(match.getDirectory())) {
+                        violationRows++;
+                        entries.add(new PlateCollisionAnalyzer.PlateEntry(
+                                record.getPersonName(), record.getPlateNumber(), record.getPlateType(),
+                                "机动车违章信息", "机动车违章", record.getViolationTime(),
+                                record.getViolationAddress(), record.getProcessOrg(),
+                                record.getViolationCode(), true));
+                    }
                 }
             }
 

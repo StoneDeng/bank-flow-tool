@@ -86,7 +86,7 @@ public class VisualizationPanel extends JPanel {
     private Map<String, com.bankflow.analysis.TransactionCategoryAnalyzer.Summary> pendingPersonCategorySummaries;
     private List<RelationshipInfo> pendingMultiSourceRelationships;
     private Map<String, List<BankAccountInfo>> pendingBankAccountInfoMap;  // 银行账户信息（定向查询）
-    private Map<String, com.bankflow.model.DataSourceStatus> pendingDataSourceStatuses; // 各数据源采集状态
+    private Map<com.bankflow.model.DataSourceKey, com.bankflow.model.DataSourceStatus> pendingDataSourceStatuses; // 各数据源采集状态
     private List<FundPath> pendingFundPaths;
     private List<AnomalyDetector.AnomalyTransaction> pendingAnomalyTransactions;
     private List<String> pendingHeaders;
@@ -683,7 +683,7 @@ public class VisualizationPanel extends JPanel {
     }
 
     /** 设置各数据源采集状态（未采集/已采集为空/解析失败），供人物画像空表格提示 */
-    public void setDataSourceStatuses(Map<String, com.bankflow.model.DataSourceStatus> statuses) {
+    public void setDataSourceStatuses(Map<com.bankflow.model.DataSourceKey, com.bankflow.model.DataSourceStatus> statuses) {
         this.pendingDataSourceStatuses = statuses;
         if (familyAssetTab != null) familyAssetTab.setDataSourceStatuses(statuses);
     }

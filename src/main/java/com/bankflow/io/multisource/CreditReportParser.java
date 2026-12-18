@@ -1,5 +1,6 @@
 package com.bankflow.io.multisource;
 
+import com.bankflow.model.DataSourceKey;
 import com.bankflow.model.PersonInfo;
 import com.bankflow.model.RelationshipInfo;
 import com.bankflow.util.BankFlowLogger;
@@ -39,6 +40,11 @@ public class CreditReportParser implements DataSourceParser {
     // 预编译正则（循环内频繁调用，避免每次重新编译）
     private static final Pattern FILE_EXT_PATTERN = Pattern.compile("\\.(xlsx|xls)$");
     private static final Pattern COMMA_WS_PATTERN = Pattern.compile("[,\\s]");
+
+    @Override
+    public DataSourceKey getKey() {
+        return DataSourceKey.CREDIT;
+    }
 
     @Override
     public String getDataSourceName() {

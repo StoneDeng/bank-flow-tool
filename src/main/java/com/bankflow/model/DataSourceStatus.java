@@ -24,36 +24,34 @@ public class DataSourceStatus {
         }
     }
 
-    private final String key;
-    private final String label;
+    private final DataSourceKey key;
     private State state;
     private int fileCount;
     private int rowCount;
     private String detail = "";
 
-    public DataSourceStatus(String key, String label) {
+    public DataSourceStatus(DataSourceKey key) {
         this.key = key;
-        this.label = label;
         this.state = State.NOT_COLLECTED;
     }
 
-    public static DataSourceStatus collected(String key, String label, int files, int rows) {
-        DataSourceStatus s = new DataSourceStatus(key, label);
+    public static DataSourceStatus collected(DataSourceKey key, int files, int rows) {
+        DataSourceStatus s = new DataSourceStatus(key);
         s.fileCount = Math.max(files, 0);
         s.rowCount = Math.max(rows, 0);
         s.state = s.rowCount > 0 ? State.COLLECTED : State.COLLECTED_EMPTY;
         return s;
     }
 
-    public static DataSourceStatus notCollected(String key, String label, String detail) {
-        DataSourceStatus s = new DataSourceStatus(key, label);
+    public static DataSourceStatus notCollected(DataSourceKey key, String detail) {
+        DataSourceStatus s = new DataSourceStatus(key);
         s.state = State.NOT_COLLECTED;
         s.detail = detail != null ? detail : "";
         return s;
     }
 
-    public static DataSourceStatus parseFailed(String key, String label, int files, String message) {
-        DataSourceStatus s = new DataSourceStatus(key, label);
+    public static DataSourceStatus parseFailed(DataSourceKey key, int files, String message) {
+        DataSourceStatus s = new DataSourceStatus(key);
         s.fileCount = Math.max(files, 0);
         s.state = State.PARSE_FAILED;
         s.detail = message != null ? message : "";
@@ -82,12 +80,12 @@ public class DataSourceStatus {
         }
     }
 
-    public String getKey() {
+    public DataSourceKey getKey() {
         return key;
     }
 
     public String getLabel() {
-        return label;
+        return key.getLabel();
     }
 
     public State getState() {
@@ -121,7 +119,7 @@ public class DataSourceStatus {
 
     @Override
     public String toString() {
-        return label + "：" + state.getLabel()
+        return getLabel() + "：" + state.getLabel()
                 + (fileCount > 0 || rowCount > 0 ? "（文件 " + fileCount + "，记录 " + rowCount + "）" : "")
                 + (detail.isEmpty() ? "" : " - " + detail);
     }

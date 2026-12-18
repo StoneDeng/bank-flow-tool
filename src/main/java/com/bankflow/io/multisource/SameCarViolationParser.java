@@ -1,5 +1,6 @@
 package com.bankflow.io.multisource;
 
+import com.bankflow.model.DataSourceKey;
 import com.bankflow.model.PersonInfo;
 import com.bankflow.model.RelationshipInfo;
 import com.bankflow.util.BankFlowLogger;
@@ -30,6 +31,11 @@ public class SameCarViolationParser implements DataSourceParser {
     // 文件名格式：姓名_身份证号_案件号__序号.xlsx
     private static final Pattern FILE_NAME_PATTERN = 
         Pattern.compile("^(.+?)_([\\d]{17}[\\dXx]?)_(.+)$");
+
+    @Override
+    public DataSourceKey getKey() {
+        return DataSourceKey.SAME_CAR;
+    }
 
     @Override
     public String getDataSourceName() {

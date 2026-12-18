@@ -1,5 +1,6 @@
 package com.bankflow.io.multisource;
 
+import com.bankflow.model.DataSourceKey;
 import com.bankflow.model.PersonInfo;
 import com.bankflow.model.RelationshipInfo;
 import com.bankflow.util.BankFlowLogger;
@@ -51,6 +52,11 @@ public class ExpressDeliveryParser implements DataSourceParser {
     private static final Pattern WS_PATTERN = Pattern.compile("\\s+");
     private static final Pattern PERSON_NAME_NOISE_PATTERN =
         Pattern.compile("[\\u200B-\\u200D\\uFEFF\\u200e\\u200f\\u200c\\u200d‍‎`'\"~]");
+
+    @Override
+    public DataSourceKey getKey() {
+        return DataSourceKey.EXPRESS;
+    }
 
     @Override
     public String getDataSourceName() {

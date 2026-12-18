@@ -1202,7 +1202,7 @@ public class OverviewTab extends JPanel {
 
     private static String dataStatusText(ConcernResult result) {
         List<String> missing = new ArrayList<>();
-        for (Map.Entry<String, com.bankflow.model.DataSourceStatus> entry : result.getDataStatuses().entrySet()) {
+        for (Map.Entry<com.bankflow.model.DataSourceKey, com.bankflow.model.DataSourceStatus> entry : result.getDataStatuses().entrySet()) {
             com.bankflow.model.DataSourceStatus status = entry.getValue();
             if (status != null && !status.isJudgable()) missing.add(status.getLabel() + "（" + status.getState().getLabel() + "）");
         }

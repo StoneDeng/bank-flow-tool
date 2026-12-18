@@ -2,6 +2,7 @@ package com.bankflow.analysis;
 
 import com.bankflow.model.AnalysisResultStore;
 import com.bankflow.model.BurstPeriod;
+import com.bankflow.model.DataSourceKey;
 import com.bankflow.model.DataSourceStatus;
 import com.bankflow.model.TransactionRecord;
 import com.bankflow.risk.concern.ConcernMetrics;
@@ -50,7 +51,7 @@ public final class ConcernMetricsAssembler {
 
     private static void fillIncome(ConcernMetrics metrics, IncomeGapAnalyzer.Result gap,
                                    TransactionCategoryAnalyzer.Summary category) {
-        DataSourceStatus taxSource = metrics.dataSourceStatuses.get("tax");
+        DataSourceStatus taxSource = metrics.dataSourceStatuses.get(DataSourceKey.TAX);
         metrics.taxDataStatus = sourceStatus(taxSource);
         metrics.hasTaxData = taxSource != null && taxSource.isJudgable();
         metrics.yearlyBalanceCount = 0;
@@ -164,8 +165,8 @@ public final class ConcernMetricsAssembler {
     }
 
     private static void fillAssets(ConcernMetrics metrics, AnalysisResultStore store) {
-        DataSourceStatus propertySource = metrics.dataSourceStatuses.get("property");
-        DataSourceStatus vehicleSource = metrics.dataSourceStatuses.get("vehicle");
+        DataSourceStatus propertySource = metrics.dataSourceStatuses.get(DataSourceKey.PROPERTY);
+        DataSourceStatus vehicleSource = metrics.dataSourceStatuses.get(DataSourceKey.VEHICLE);
         boolean propertyReady = propertySource != null && propertySource.isJudgable();
         boolean vehicleReady = vehicleSource != null && vehicleSource.isJudgable();
         metrics.assetStatus = propertyReady ? MetricStatus.AVAILABLE : MetricStatus.MISSING;

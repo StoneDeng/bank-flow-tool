@@ -1,5 +1,6 @@
 package com.bankflow.risk.concern;
 
+import com.bankflow.model.DataSourceKey;
 import com.bankflow.model.DataSourceStatus;
 
 import java.time.LocalDateTime;
@@ -12,18 +13,18 @@ import java.util.Map;
 public class ConcernResult {
     private final String subject;
     private final List<ConcernItem> items = new ArrayList<>();
-    private final Map<String, DataSourceStatus> dataStatuses;
+    private final Map<DataSourceKey, DataSourceStatus> dataStatuses;
     private final String analysisRunId;
     private final String rulesetVersion;
     private final String metricSchemaVersion;
     private final LocalDateTime generatedAt;
     private ConcernLevel overallLevel = ConcernLevel.NONE;
 
-    public ConcernResult(String subject, Map<String, DataSourceStatus> dataStatuses,
+    public ConcernResult(String subject, Map<DataSourceKey, DataSourceStatus> dataStatuses,
                          String analysisRunId, String rulesetVersion,
                          String metricSchemaVersion, LocalDateTime generatedAt) {
         this.subject = subject;
-        this.dataStatuses = dataStatuses == null ? Collections.<String, DataSourceStatus>emptyMap()
+        this.dataStatuses = dataStatuses == null ? Collections.<DataSourceKey, DataSourceStatus>emptyMap()
                 : Collections.unmodifiableMap(new LinkedHashMap<>(dataStatuses));
         this.analysisRunId = analysisRunId;
         this.rulesetVersion = rulesetVersion;
@@ -62,7 +63,7 @@ public class ConcernResult {
         return Collections.unmodifiableList(items);
     }
 
-    public Map<String, DataSourceStatus> getDataStatuses() {
+    public Map<DataSourceKey, DataSourceStatus> getDataStatuses() {
         return dataStatuses;
     }
 

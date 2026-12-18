@@ -1,5 +1,6 @@
 package com.bankflow.io.multisource;
 
+import com.bankflow.model.DataSourceKey;
 import com.bankflow.model.PersonInfo;
 import com.bankflow.util.BankFlowLogger;
 
@@ -17,7 +18,8 @@ import java.util.regex.Pattern;
  * Sheet2（预告登记）：预售商品房预告登记信息
  *
  * 房产Excel的解析结果复用 {@link FamilyAssetParser} 的按文件缓存，
- * 同一批源文件在主链路中只被物理打开一次。
+ * 同一批源文件在主链路中只被物理打开一次；缓存生命周期由本轮分析的
+ * {@link DataSourceParseContext} 决定。
  */
 public class PropertyParser implements DataSourceParser {
 
@@ -25,6 +27,19 @@ public class PropertyParser implements DataSourceParser {
     private static final String DIR_KEYWORD = "自然资源部";
     private static final Pattern FILE_NAME_PATTERN = 
         Pattern.compile("^(.+?)_([\\d]{17}[\\dXx]?)_(.+)$");
+
+    /** 未 bind 时使用独立上下文，避免静态缓存跨轮次残留 */
+    private FamilyAssetParser familyAssets = new FamilyAssetParser(new DataSourceParseContext());
+
+    @Override
+    public void bind(DataSourceParseContext context) {
+        this.familyAssets = new FamilyAssetParser(context);
+    }
+
+    @Override
+    public DataSourceKey getKey() {
+        return DataSourceKey.PROPERTY;
+    }
 
     @Override
     public String getDataSourceName() {
@@ -86,7 +101,7 @@ public class PropertyParser implements DataSourceParser {
         List<PersonInfo> coOwners = new ArrayList<>();
 
         try {
-            for (FamilyAssetParser.PropertyRow row : FamilyAssetParser.readPropertyRows(file)) {
+            for (FamilyAssetParser.PropertyRow row : familyAssets.readPropertyRows(file)) {
                 if (!"房地产权".equals(row.sheetType)) continue;
                 if (row.coOwnerName == null || row.coOwnerName.isEmpty()) continue;
 

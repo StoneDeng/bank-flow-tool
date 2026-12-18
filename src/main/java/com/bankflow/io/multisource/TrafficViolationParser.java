@@ -1,5 +1,6 @@
 package com.bankflow.io.multisource;
 
+import com.bankflow.model.DataSourceKey;
 import com.bankflow.model.PersonInfo;
 import com.bankflow.model.RelationshipInfo;
 import com.bankflow.model.TrafficViolationRecord;
@@ -29,8 +30,18 @@ public class TrafficViolationParser implements DataSourceParser {
     private static final Pattern FILE_NAME_PATTERN =
             Pattern.compile("^(.+?)_([\\d]{17}[\\dXx]?)_(.+)$");
 
-    /** 单文件解析缓存：同一批文件只物理读一次 */
-    private static final Map<String, CachedFile> CACHE = new HashMap<>();
+    /** 本轮分析的解析缓存上下文；未 bind 时使用独立上下文，避免跨轮次残留 */
+    private DataSourceParseContext parseContext = new DataSourceParseContext();
+
+    @Override
+    public void bind(DataSourceParseContext context) {
+        this.parseContext = context;
+    }
+
+    @Override
+    public DataSourceKey getKey() {
+        return DataSourceKey.TRAFFIC_VIOLATION;
+    }
 
     @Override
     public String getDataSourceName() {
@@ -95,7 +106,7 @@ public class TrafficViolationParser implements DataSourceParser {
     }
 
     /** 解析线索根目录下所有违章目录的违法记录（供车牌碰撞使用） */
-    public static List<TrafficViolationRecord> parseViolations(File caseRoot) {
+    public List<TrafficViolationRecord> parseViolations(File caseRoot) {
         List<TrafficViolationRecord> records = new ArrayList<>();
         if (caseRoot == null || !caseRoot.isDirectory()) return records;
         File[] subDirs = caseRoot.listFiles(File::isDirectory);
@@ -108,7 +119,7 @@ public class TrafficViolationParser implements DataSourceParser {
     }
 
     /** 解析单个违章目录 */
-    public static List<TrafficViolationRecord> parseViolationsInDirectory(File directory) {
+    public List<TrafficViolationRecord> parseViolationsInDirectory(File directory) {
         List<TrafficViolationRecord> records = new ArrayList<>();
         if (directory == null || !directory.isDirectory()) return records;
         File[] files = directory.listFiles((dir, name) -> name.endsWith(".xlsx") || name.endsWith(".xls"));
@@ -123,16 +134,10 @@ public class TrafficViolationParser implements DataSourceParser {
         return records;
     }
 
-    /** 读取单个违章 Excel（带缓存，按路径+大小+修改时间校验） */
-    private static synchronized List<TrafficViolationRecord> readViolationFile(File file) throws Exception {
-        String key = file.getAbsolutePath();
-        long stamp = file.lastModified() * 31 + file.length();
-        CachedFile cached = CACHE.get(key);
-        if (cached != null && cached.stamp == stamp) return cached.records;
-
-        List<TrafficViolationRecord> records = parseViolationRows(file);
-        CACHE.put(key, new CachedFile(stamp, records));
-        return records;
+    /** 读取单个违章 Excel（同一轮分析内同一文件只物理读一次） */
+    private List<TrafficViolationRecord> readViolationFile(File file) throws Exception {
+        return parseContext.getOrLoad("violation:" + file.getAbsolutePath(),
+                () -> parseViolationRows(file));
     }
 
     private static List<TrafficViolationRecord> parseViolationRows(File file) throws Exception {
@@ -213,13 +218,4 @@ public class TrafficViolationParser implements DataSourceParser {
         return extractor.getCleanValue(row.getCell(idx));
     }
 
-    private static final class CachedFile {
-        final long stamp;
-        final List<TrafficViolationRecord> records;
-
-        CachedFile(long stamp, List<TrafficViolationRecord> records) {
-            this.stamp = stamp;
-            this.records = records;
-        }
-    }
 }
