@@ -1,0 +1,289 @@
+diff --git a/src/main/java/com/bankflow/io/ExcelSheetHandlers.java b/src/main/java/com/bankflow/io/ExcelSheetHandlers.java
+index acaecd7..d1a1216 100644
+--- a/src/main/java/com/bankflow/io/ExcelSheetHandlers.java
++++ b/src/main/java/com/bankflow/io/ExcelSheetHandlers.java
+@@ -16,6 +16,8 @@ import org.xml.sax.helpers.DefaultHandler;
+ import java.math.BigDecimal;
+ import java.text.SimpleDateFormat;
+ import java.time.LocalDateTime;
++import java.time.format.DateTimeFormatter;
++import java.time.format.ResolverStyle;
+ import java.util.*;
+ 
+ /**
+@@ -404,6 +406,10 @@ public class ExcelSheetHandlers {
+         private final List<String> noScientificFields;
+         private final SimpleDateFormat dateFormat = new SimpleDateFormat("yyyy-MM-dd HH:mm:ss");
+ 
++        /** 14 位纯数字时间（yyyyMMddHHmmss），严格解析；非法日期回落到原格式列表 */
++        private static final DateTimeFormatter NUMERIC_14_FORMATTER =
++                DateTimeFormatter.ofPattern("uuuuMMddHHmmss").withResolverStyle(ResolverStyle.STRICT);
++
+         private String lastContents;
+         private boolean nextIsString;
+         private int currentRowNum = -1;
+@@ -667,6 +673,14 @@ public class ExcelSheetHandlers {
+                 return null;
+             }
+             String cleanTime = timeStr.trim();
++            // 14 位纯数字时间先单独尝试；非法日期不抛异常，继续走原格式列表
++            if (isNumeric14(cleanTime)) {
++                try {
++                    return LocalDateTime.parse(cleanTime, NUMERIC_14_FORMATTER);
++                } catch (Exception e) {
++                    // 非法日期：继续尝试原格式
++                }
++            }
+             List<java.time.format.DateTimeFormatter> formatters = Arrays.asList(
+                 java.time.format.DateTimeFormatter.ofPattern("yyyy-MM-dd"),
+                 java.time.format.DateTimeFormatter.ofPattern("yyyy/MM/dd"),
+@@ -690,5 +704,15 @@ public class ExcelSheetHandlers {
+                 return null;
+             }
+         }
++
++        /** 长度 14 且全为 ASCII 数字 */
++        private static boolean isNumeric14(String value) {
++            if (value == null || value.length() != 14) return false;
++            for (int i = 0; i < 14; i++) {
++                char c = value.charAt(i);
++                if (c < '0' || c > '9') return false;
++            }
++            return true;
++        }
+     }
+ }
+\ No newline at end of file
+diff --git a/src/main/java/com/bankflow/util/DataParser.java b/src/main/java/com/bankflow/util/DataParser.java
+index d0bb99b..c9482b7 100644
+--- a/src/main/java/com/bankflow/util/DataParser.java
++++ b/src/main/java/com/bankflow/util/DataParser.java
+@@ -1,9 +1,11 @@
+ package com.bankflow.util;
+ 
+ import java.math.BigDecimal;
++import java.time.DateTimeException;
+ import java.time.LocalDateTime;
+ import java.time.format.DateTimeFormatter;
+ import java.time.format.DateTimeParseException;
++import java.time.format.ResolverStyle;
+ import java.util.Arrays;
+ import java.util.List;
+ 
+@@ -31,6 +33,13 @@ public final class DataParser {
+         DateTimeFormatter.ofPattern("dd-MM-yyyy"),
+         DateTimeFormatter.ofPattern("yyyy年MM月dd日")
+     );
++
++    /**
++     * 14 位纯数字时间（yyyyMMddHHmmss，部分银行导出无分隔符）。
++     * 严格解析：非法月份/日期直接失败，由调用方继续尝试原格式列表。
++     */
++    private static final DateTimeFormatter NUMERIC_14_FORMATTER =
++            DateTimeFormatter.ofPattern("uuuuMMddHHmmss").withResolverStyle(ResolverStyle.STRICT);
+     
+     /**
+      * 安全解析金额
+@@ -64,7 +73,16 @@ public final class DataParser {
+         }
+         
+         String cleanTime = timeStr.trim();
+-        
++
++        // 14 位纯数字时间先单独尝试；非法日期不抛异常，继续走下面的原格式列表
++        if (isNumeric14(cleanTime)) {
++            try {
++                return LocalDateTime.parse(cleanTime, NUMERIC_14_FORMATTER);
++            } catch (DateTimeException e) {
++                // 非法日期：保持原有"解析失败返回 null"语义，交给后续格式继续尝试
++            }
++        }
++
+         for (DateTimeFormatter formatter : DATE_FORMATTERS) {
+             try {
+                 return LocalDateTime.parse(cleanTime, formatter);
+@@ -92,6 +110,16 @@ public final class DataParser {
+     public static String getValue(List<String> row, int index) {
+         return index >= 0 && index < row.size() ? row.get(index).trim() : "";
+     }
++
++    /** 长度 14 且全为 ASCII 数字 */
++    private static boolean isNumeric14(String value) {
++        if (value == null || value.length() != 14) return false;
++        for (int i = 0; i < 14; i++) {
++            char c = value.charAt(i);
++            if (c < '0' || c > '9') return false;
++        }
++        return true;
++    }
+     
+     /**
+      * 安全获取列表元素（带默认值）
+diff --git a/src/main/java/com/bankflow/util/DateTimeParser.java b/src/main/java/com/bankflow/util/DateTimeParser.java
+index 140cc22..4f51a78 100644
+--- a/src/main/java/com/bankflow/util/DateTimeParser.java
++++ b/src/main/java/com/bankflow/util/DateTimeParser.java
+@@ -1,8 +1,10 @@
+ package com.bankflow.util;
+ 
++import java.time.DateTimeException;
+ import java.time.LocalDateTime;
+ import java.time.format.DateTimeFormatter;
+ import java.time.format.DateTimeParseException;
++import java.time.format.ResolverStyle;
+ import java.util.*;
+ import java.util.concurrent.ConcurrentHashMap;
+ import java.util.function.Consumer;
+@@ -30,6 +32,13 @@ public class DateTimeParser {
+         DateTimeFormatter.ofPattern("yyyy年MM月dd日")
+     );
+ 
++    /**
++     * 14 位纯数字时间（yyyyMMddHHmmss，部分银行导出无分隔符）。
++     * 严格解析：非法月份/日期直接失败，由调用方继续尝试原格式列表。
++     */
++    private static final DateTimeFormatter NUMERIC_14_FORMATTER =
++            DateTimeFormatter.ofPattern("uuuuMMddHHmmss").withResolverStyle(ResolverStyle.STRICT);
++
+     /**
+      * 时间解析缓存（LRU）
+      */
+@@ -71,6 +80,17 @@ public class DateTimeParser {
+             return cached;
+         }
+         
++        // 14 位纯数字时间先单独尝试；非法日期不抛异常，继续走下面的原格式列表
++        if (isNumeric14(cleanTime)) {
++            try {
++                LocalDateTime result = LocalDateTime.parse(cleanTime, NUMERIC_14_FORMATTER);
++                parseCache.put(cleanTime, result);
++                return result;
++            } catch (DateTimeException e) {
++                // 非法日期：保持原有"解析失败返回 null"语义，交给后续格式继续尝试
++            }
++        }
++
+         // 尝试所有支持的格式
+         for (DateTimeFormatter formatter : DATE_FORMATTERS) {
+             try {
+@@ -206,4 +226,14 @@ public class DateTimeParser {
+             logger.accept("[DateTimeParser] " + msg);
+         }
+     }
++
++    /** 长度 14 且全为 ASCII 数字 */
++    private static boolean isNumeric14(String value) {
++        if (value == null || value.length() != 14) return false;
++        for (int i = 0; i < 14; i++) {
++            char c = value.charAt(i);
++            if (c < '0' || c > '9') return false;
++        }
++        return true;
++    }
+ }
+diff --git a/src/test/java/com/bankflow/analysis/TransactionCategoryAnalyzerNewSubtypeTest.java b/src/test/java/com/bankflow/analysis/TransactionCategoryAnalyzerNewSubtypeTest.java
+index e251d07..cddcc08 100644
+--- a/src/test/java/com/bankflow/analysis/TransactionCategoryAnalyzerNewSubtypeTest.java
++++ b/src/test/java/com/bankflow/analysis/TransactionCategoryAnalyzerNewSubtypeTest.java
+@@ -2,6 +2,7 @@ package com.bankflow.analysis;
+ 
+ import com.bankflow.analysis.RelationshipAnalyzer.Relationship;
+ import com.bankflow.model.TransactionRecord;
++import com.bankflow.util.DateTimeParser;
+ import org.junit.jupiter.api.Test;
+ 
+ import java.math.BigDecimal;
+@@ -11,6 +12,7 @@ import java.util.Collections;
+ 
+ import static org.junit.jupiter.api.Assertions.assertEquals;
+ import static org.junit.jupiter.api.Assertions.assertNotEquals;
++import static org.junit.jupiter.api.Assertions.assertTrue;
+ 
+ class TransactionCategoryAnalyzerNewSubtypeTest {
+ 
+@@ -102,6 +104,22 @@ class TransactionCategoryAnalyzerNewSubtypeTest {
+         assertClassified(TransactionCategoryAnalyzer.SUB_MISSING_PARTY, "", "普通转账");
+     }
+ 
++    @Test
++    void fourteenDigitNumericTimeFeedsPerRecordCategoryAmounts() {
++        TransactionRecord record = rec("高欣", "转账", "贷", "465000");
++        record.time = new DateTimeParser(null).parse("20200725161552");
++        assertEquals(LocalDateTime.of(2020, 7, 25, 16, 15, 52), record.time,
++                "14 位纯数字时间应能解析为逐笔记录时间");
++
++        TransactionCategoryAnalyzer.Summary summary = TransactionCategoryAnalyzer.analyze(
++                Collections.emptyList(), null, Collections.singletonList(record));
++
++        assertTrue(summary.totalIncome.signum() > 0, "时间可解析后逐笔分类应产生非 0 金额");
++        assertEquals(new BigDecimal("465000"), summary.totalIncome);
++        assertTrue(summary.majors.stream().anyMatch(m -> m.income.signum() > 0),
++                "六类中应至少有一类累计到非 0 收入");
++    }
++
+     private static void assertClassified(String expected, String counterparty, String summary) {
+         TransactionCategoryAnalyzer.Summary result = TransactionCategoryAnalyzer.analyze(
+                 Collections.emptyList(), null,
+diff --git a/src/test/java/com/bankflow/util/DataParserTest.java b/src/test/java/com/bankflow/util/DataParserTest.java
+index 3beba45..d2ee6b3 100644
+--- a/src/test/java/com/bankflow/util/DataParserTest.java
++++ b/src/test/java/com/bankflow/util/DataParserTest.java
+@@ -80,6 +80,21 @@ class DataParserTest {
+         assertEquals(LocalDateTime.of(2024, 1, 5, 0, 0), DataParser.parseTime("2024-01-05"));
+     }
+ 
++    @Test
++    void parseTime_supportsFourteenDigitNumericFormat() {
++        assertEquals(LocalDateTime.of(2020, 7, 25, 16, 15, 52),
++                DataParser.parseTime("20200725161552"));
++        assertEquals(LocalDateTime.of(2020, 7, 25, 16, 15, 52),
++                DataParser.parseTime("  20200725161552  "), "首尾空白应先 trim");
++    }
++
++    @Test
++    void parseTime_rejectsInvalidFourteenDigitDates() {
++        assertNull(DataParser.parseTime("20201325161552"), "13 月应返回 null");
++        assertNull(DataParser.parseTime("20200732161552"), "32 日应返回 null");
++        assertNull(DataParser.parseTime("20200230161552"), "2 月 30 日应返回 null");
++    }
++
+     @Test
+     void parseTime_returnsNullForBlankOrInvalidInput() {
+         assertNull(DataParser.parseTime(null));
+diff --git a/src/test/java/com/bankflow/util/DateTimeParserTest.java b/src/test/java/com/bankflow/util/DateTimeParserTest.java
+index 26838a6..2f86cf0 100644
+--- a/src/test/java/com/bankflow/util/DateTimeParserTest.java
++++ b/src/test/java/com/bankflow/util/DateTimeParserTest.java
+@@ -176,6 +176,32 @@ class DateTimeParserTest {
+         assertEquals(1, p.getCacheSize());
+     }
+ 
++    @Test
++    void parse_supportsFourteenDigitNumericFormatAndCachesIt() {
++        DateTimeParser p = parser();
++        LocalDateTime expected = LocalDateTime.of(2020, 7, 25, 16, 15, 52);
++        assertEquals(expected, p.parse("20200725161552"));
++        assertEquals(expected, p.parse("20200725161552"), "第二次命中缓存，结果一致");
++        assertEquals(1, p.getCacheSize());
++    }
++
++    @Test
++    void parse_rejectsInvalidFourteenDigitDates() {
++        DateTimeParser p = parser();
++        assertNull(p.parse("20201325161552"), "13 月应返回 null");
++        assertNull(p.parse("20200732161552"), "32 日应返回 null");
++        assertNull(p.parse("20200230161552"), "2 月 30 日应返回 null");
++        assertEquals(0, p.getCacheSize(), "非法日期不应写入缓存");
++    }
++
++    @Test
++    void parse_returnsNullForNullEmptyAndBlank() {
++        DateTimeParser p = parser();
++        assertNull(p.parse(null));
++        assertNull(p.parse(""));
++        assertNull(p.parse("   "));
++    }
++
+     private static List<String> timesOf(List<List<String>> rows) {
+         List<String> times = new ArrayList<>();
+         for (List<String> r : rows) {
