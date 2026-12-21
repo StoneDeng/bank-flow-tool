@@ -2,6 +2,7 @@ package com.bankflow.analysis;
 
 import com.bankflow.analysis.RelationshipAnalyzer.Relationship;
 import com.bankflow.model.TransactionRecord;
+import com.bankflow.util.DateTimeParser;
 import org.junit.jupiter.api.Test;
 
 import java.math.BigDecimal;
@@ -11,6 +12,7 @@ import java.util.Collections;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertNotEquals;
+import static org.junit.jupiter.api.Assertions.assertTrue;
 
 class TransactionCategoryAnalyzerNewSubtypeTest {
 
@@ -100,6 +102,22 @@ class TransactionCategoryAnalyzerNewSubtypeTest {
         assertClassified(TransactionCategoryAnalyzer.SUB_SALARY, "京:金融街储蓄所", "年终奖                              0");
         // 文本认不出时才落「对手方缺失」
         assertClassified(TransactionCategoryAnalyzer.SUB_MISSING_PARTY, "", "普通转账");
+    }
+
+    @Test
+    void fourteenDigitNumericTimeFeedsPerRecordCategoryAmounts() {
+        TransactionRecord record = rec("高欣", "转账", "贷", "465000");
+        record.time = new DateTimeParser(null).parse("20200725161552");
+        assertEquals(LocalDateTime.of(2020, 7, 25, 16, 15, 52), record.time,
+                "14 位纯数字时间应能解析为逐笔记录时间");
+
+        TransactionCategoryAnalyzer.Summary summary = TransactionCategoryAnalyzer.analyze(
+                Collections.emptyList(), null, Collections.singletonList(record));
+
+        assertTrue(summary.totalIncome.signum() > 0, "时间可解析后逐笔分类应产生非 0 金额");
+        assertEquals(new BigDecimal("465000"), summary.totalIncome);
+        assertTrue(summary.majors.stream().anyMatch(m -> m.income.signum() > 0),
+                "六类中应至少有一类累计到非 0 收入");
     }
 
     private static void assertClassified(String expected, String counterparty, String summary) {

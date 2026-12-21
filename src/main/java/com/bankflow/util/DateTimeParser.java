@@ -1,8 +1,10 @@
 package com.bankflow.util;
 
+import java.time.DateTimeException;
 import java.time.LocalDateTime;
 import java.time.format.DateTimeFormatter;
 import java.time.format.DateTimeParseException;
+import java.time.format.ResolverStyle;
 import java.util.*;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.function.Consumer;
@@ -29,6 +31,13 @@ public class DateTimeParser {
         DateTimeFormatter.ofPattern("dd-MM-yyyy"),
         DateTimeFormatter.ofPattern("yyyy年MM月dd日")
     );
+
+    /**
+     * 14 位纯数字时间（yyyyMMddHHmmss，部分银行导出无分隔符）。
+     * 严格解析：非法月份/日期直接失败，由调用方继续尝试原格式列表。
+     */
+    private static final DateTimeFormatter NUMERIC_14_FORMATTER =
+            DateTimeFormatter.ofPattern("uuuuMMddHHmmss").withResolverStyle(ResolverStyle.STRICT);
 
     /**
      * 时间解析缓存（LRU）
@@ -71,6 +80,17 @@ public class DateTimeParser {
             return cached;
         }
         
+        // 14 位纯数字时间先单独尝试；非法日期不抛异常，继续走下面的原格式列表
+        if (isNumeric14(cleanTime)) {
+            try {
+                LocalDateTime result = LocalDateTime.parse(cleanTime, NUMERIC_14_FORMATTER);
+                parseCache.put(cleanTime, result);
+                return result;
+            } catch (DateTimeException e) {
+                // 非法日期：保持原有"解析失败返回 null"语义，交给后续格式继续尝试
+            }
+        }
+
         // 尝试所有支持的格式
         for (DateTimeFormatter formatter : DATE_FORMATTERS) {
             try {
@@ -205,5 +225,15 @@ public class DateTimeParser {
         if (logger != null) {
             logger.accept("[DateTimeParser] " + msg);
         }
+    }
+
+    /** 长度 14 且全为 ASCII 数字 */
+    private static boolean isNumeric14(String value) {
+        if (value == null || value.length() != 14) return false;
+        for (int i = 0; i < 14; i++) {
+            char c = value.charAt(i);
+            if (c < '0' || c > '9') return false;
+        }
+        return true;
     }
 }

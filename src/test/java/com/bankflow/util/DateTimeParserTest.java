@@ -176,6 +176,32 @@ class DateTimeParserTest {
         assertEquals(1, p.getCacheSize());
     }
 
+    @Test
+    void parse_supportsFourteenDigitNumericFormatAndCachesIt() {
+        DateTimeParser p = parser();
+        LocalDateTime expected = LocalDateTime.of(2020, 7, 25, 16, 15, 52);
+        assertEquals(expected, p.parse("20200725161552"));
+        assertEquals(expected, p.parse("20200725161552"), "第二次命中缓存，结果一致");
+        assertEquals(1, p.getCacheSize());
+    }
+
+    @Test
+    void parse_rejectsInvalidFourteenDigitDates() {
+        DateTimeParser p = parser();
+        assertNull(p.parse("20201325161552"), "13 月应返回 null");
+        assertNull(p.parse("20200732161552"), "32 日应返回 null");
+        assertNull(p.parse("20200230161552"), "2 月 30 日应返回 null");
+        assertEquals(0, p.getCacheSize(), "非法日期不应写入缓存");
+    }
+
+    @Test
+    void parse_returnsNullForNullEmptyAndBlank() {
+        DateTimeParser p = parser();
+        assertNull(p.parse(null));
+        assertNull(p.parse(""));
+        assertNull(p.parse("   "));
+    }
+
     private static List<String> timesOf(List<List<String>> rows) {
         List<String> times = new ArrayList<>();
         for (List<String> r : rows) {

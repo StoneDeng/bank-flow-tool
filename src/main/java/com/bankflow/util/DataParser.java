@@ -1,9 +1,11 @@
 package com.bankflow.util;
 
 import java.math.BigDecimal;
+import java.time.DateTimeException;
 import java.time.LocalDateTime;
 import java.time.format.DateTimeFormatter;
 import java.time.format.DateTimeParseException;
+import java.time.format.ResolverStyle;
 import java.util.Arrays;
 import java.util.List;
 
@@ -31,6 +33,13 @@ public final class DataParser {
         DateTimeFormatter.ofPattern("dd-MM-yyyy"),
         DateTimeFormatter.ofPattern("yyyy年MM月dd日")
     );
+
+    /**
+     * 14 位纯数字时间（yyyyMMddHHmmss，部分银行导出无分隔符）。
+     * 严格解析：非法月份/日期直接失败，由调用方继续尝试原格式列表。
+     */
+    private static final DateTimeFormatter NUMERIC_14_FORMATTER =
+            DateTimeFormatter.ofPattern("uuuuMMddHHmmss").withResolverStyle(ResolverStyle.STRICT);
     
     /**
      * 安全解析金额
@@ -64,7 +73,16 @@ public final class DataParser {
         }
         
         String cleanTime = timeStr.trim();
-        
+
+        // 14 位纯数字时间先单独尝试；非法日期不抛异常，继续走下面的原格式列表
+        if (isNumeric14(cleanTime)) {
+            try {
+                return LocalDateTime.parse(cleanTime, NUMERIC_14_FORMATTER);
+            } catch (DateTimeException e) {
+                // 非法日期：保持原有"解析失败返回 null"语义，交给后续格式继续尝试
+            }
+        }
+
         for (DateTimeFormatter formatter : DATE_FORMATTERS) {
             try {
                 return LocalDateTime.parse(cleanTime, formatter);
@@ -91,6 +109,16 @@ public final class DataParser {
      */
     public static String getValue(List<String> row, int index) {
         return index >= 0 && index < row.size() ? row.get(index).trim() : "";
+    }
+
+    /** 长度 14 且全为 ASCII 数字 */
+    private static boolean isNumeric14(String value) {
+        if (value == null || value.length() != 14) return false;
+        for (int i = 0; i < 14; i++) {
+            char c = value.charAt(i);
+            if (c < '0' || c > '9') return false;
+        }
+        return true;
     }
     
     /**

@@ -16,6 +16,8 @@ import org.xml.sax.helpers.DefaultHandler;
 import java.math.BigDecimal;
 import java.text.SimpleDateFormat;
 import java.time.LocalDateTime;
+import java.time.format.DateTimeFormatter;
+import java.time.format.ResolverStyle;
 import java.util.*;
 
 /**
@@ -404,6 +406,10 @@ public class ExcelSheetHandlers {
         private final List<String> noScientificFields;
         private final SimpleDateFormat dateFormat = new SimpleDateFormat("yyyy-MM-dd HH:mm:ss");
 
+        /** 14 位纯数字时间（yyyyMMddHHmmss），严格解析；非法日期回落到原格式列表 */
+        private static final DateTimeFormatter NUMERIC_14_FORMATTER =
+                DateTimeFormatter.ofPattern("uuuuMMddHHmmss").withResolverStyle(ResolverStyle.STRICT);
+
         private String lastContents;
         private boolean nextIsString;
         private int currentRowNum = -1;
@@ -667,6 +673,14 @@ public class ExcelSheetHandlers {
                 return null;
             }
             String cleanTime = timeStr.trim();
+            // 14 位纯数字时间先单独尝试；非法日期不抛异常，继续走原格式列表
+            if (isNumeric14(cleanTime)) {
+                try {
+                    return LocalDateTime.parse(cleanTime, NUMERIC_14_FORMATTER);
+                } catch (Exception e) {
+                    // 非法日期：继续尝试原格式
+                }
+            }
             List<java.time.format.DateTimeFormatter> formatters = Arrays.asList(
                 java.time.format.DateTimeFormatter.ofPattern("yyyy-MM-dd"),
                 java.time.format.DateTimeFormatter.ofPattern("yyyy/MM/dd"),
@@ -689,6 +703,16 @@ public class ExcelSheetHandlers {
             } catch (Exception e) {
                 return null;
             }
+        }
+
+        /** 长度 14 且全为 ASCII 数字 */
+        private static boolean isNumeric14(String value) {
+            if (value == null || value.length() != 14) return false;
+            for (int i = 0; i < 14; i++) {
+                char c = value.charAt(i);
+                if (c < '0' || c > '9') return false;
+            }
+            return true;
         }
     }
 }

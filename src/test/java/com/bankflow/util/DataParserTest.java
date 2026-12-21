@@ -81,6 +81,21 @@ class DataParserTest {
     }
 
     @Test
+    void parseTime_supportsFourteenDigitNumericFormat() {
+        assertEquals(LocalDateTime.of(2020, 7, 25, 16, 15, 52),
+                DataParser.parseTime("20200725161552"));
+        assertEquals(LocalDateTime.of(2020, 7, 25, 16, 15, 52),
+                DataParser.parseTime("  20200725161552  "), "首尾空白应先 trim");
+    }
+
+    @Test
+    void parseTime_rejectsInvalidFourteenDigitDates() {
+        assertNull(DataParser.parseTime("20201325161552"), "13 月应返回 null");
+        assertNull(DataParser.parseTime("20200732161552"), "32 日应返回 null");
+        assertNull(DataParser.parseTime("20200230161552"), "2 月 30 日应返回 null");
+    }
+
+    @Test
     void parseTime_returnsNullForBlankOrInvalidInput() {
         assertNull(DataParser.parseTime(null));
         assertNull(DataParser.parseTime(""), "空串应返回 null，而不是当前时间");
